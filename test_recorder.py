@@ -1,0 +1,144 @@
+import socket
+import struct
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from recorder import Recorder, listen
+from test_telemetry import fixture
+
+
+class RecorderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rec = Recorder(Path(self.temp.name) / 'drives.sqlite3', interval=0)
+
+    def tearDown(self):
+        self.rec.close()
+        self.temp.cleanup()
+
+    def test_record_and_replay_across_restart(self):
+        session_id = self.rec.start()
+        packet = fixture()
+        self.rec.accept(packet)
+        struct.pack_into('<f', packet, 244, 150.0)
+        self.rec.accept(packet)
+        self.rec.stop()
+        detail = self.rec.detail(session_id)
+        self.assertEqual(detail['session']['point_count'], 2)
+        self.assertEqual([p['x'] for p in detail['points']], [100.5, 150.0])
+        self.assertGreater(detail['session']['distance_miles'], 0)
+        self.assertAlmostEqual(detail['session']['max_speed_mph'], 89.5, places=1)
+        self.rec.close()
+        self.rec = Recorder(Path(self.temp.name) / 'drives.sqlite3')
+        self.assertEqual(self.rec.detail(session_id)['session']['point_count'], 2)
+
+    def test_automatic_recording_stops_after_idle_and_can_resume(self):
+        self.rec.auto_record = True
+        self.rec.idle_seconds = 45
+        self.rec.accept(fixture(), current=100.0)
+        self.assertTrue(self.rec.status()['recording'])
+        self.rec.accept(fixture(), current=101.0)
+        self.rec.tick(current=145.0)
+        self.assertTrue(self.rec.status()['recording'])
+        self.rec.tick(current=146.0)
+        self.assertFalse(self.rec.status()['recording'])
+        self.assertEqual(len(self.rec.sessions()), 1)
+        self.rec.accept(fixture(), current=147.0)
+        self.assertTrue(self.rec.status()['recording'])
+        self.assertEqual(len(self.rec.sessions()), 2)
+
+    def test_complete_packets_are_preserved_across_restart(self):
+        session = self.rec.start(current=100)
+        packet = fixture()
+        self.rec.accept(packet, current=101)
+        packet[10] = 0
+        self.rec.stop()
+        self.rec.close()
+        self.rec = Recorder(Path(self.temp.name) / 'drives.sqlite3')
+        samples = self.rec.telemetry_samples(session)
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]['elapsed_seconds'], 1)
+        self.assertEqual(samples[0]['car_ordinal'], 123)
+        self.assertEqual(self.rec.telemetry_samples('bad'), [])
+        self.assertEqual(self.rec.telemetry_at(session, 1.2)['car_ordinal'], 123)
+        self.assertIsNone(self.rec.telemetry_at('bad', 0))
+
+    def test_manually_stopped_auto_session_stays_stopped_until_idle(self):
+        self.rec.auto_record = True
+        self.rec.idle_seconds = 45
+        self.rec.accept(fixture(), current=100.0)
+        self.rec.stop()
+        self.rec.accept(fixture(), current=101.0)
+        self.assertFalse(self.rec.status()['recording'])
+        self.rec.tick(current=146.0)
+        self.rec.accept(fixture(), current=147.0)
+        self.assertTrue(self.rec.status()['recording'])
+
+    def test_music_is_saved_once_per_change_and_only_during_drive(self):
+        track = {'state':'playing','title':'Example','artist':'Artist','source':'player',
+                 'observed_at':'2026-01-01T00:00:00+00:00'}
+        self.rec.record_music(track)
+        session = self.rec.start(current=100)
+        self.rec.record_music(track, current=102)
+        self.rec.record_music(track, current=103)
+        self.rec.record_music(dict(track, title='Next song'), current=104)
+        self.rec.record_music({'state':'stopped'}, current=104.5)
+        self.rec.record_music(dict(track, title='Next song'), current=104.75)
+        self.rec.record_music({'state':'unavailable'}, current=105)
+        self.rec.stop()
+        events = self.rec.detail(session)['music']
+        self.assertEqual([e['title'] for e in events], ['Example', 'Next song', 'Next song'])
+        self.assertEqual([e['elapsed_seconds'] for e in events], [2, 4, 4.75])
+        self.rec.record_music(track, current=106)
+        self.assertEqual(len(self.rec.detail(session)['music']), 3)
+
+    def test_recovery_ends_interrupted_session_at_last_sample(self):
+        from datetime import datetime
+        session = self.rec.start(current=100)
+        self.rec.accept(fixture(), current=103)
+        self.rec.db.close()  # Simulate abrupt process termination without stop().
+        self.rec = Recorder(Path(self.temp.name) / 'drives.sqlite3')
+        saved = self.rec.detail(session)['session']
+        elapsed = (datetime.fromisoformat(saved['ended_at']) - datetime.fromisoformat(saved['started_at'])).total_seconds()
+        self.assertEqual(elapsed, 3)
+
+    def test_invalid_packets_and_recording_state(self):
+        with self.assertRaises(ValueError):
+            self.rec.accept(b'bad')
+        self.assertEqual(self.rec.sessions(), [])
+        self.rec.start()
+        with self.assertRaises(ValueError):
+            self.rec.start()
+        self.rec.stop()
+        with self.assertRaises(ValueError):
+            self.rec.stop()
+        self.assertIsNone(self.rec.detail('../../bad'))
+
+    def test_real_udp_ingestion(self):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        stop = threading.Event()
+        worker = threading.Thread(target=listen, args=(self.rec, port, stop), daemon=True)
+        worker.start()
+        self.rec.start()
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                deadline = time.monotonic() + 3
+                while not self.rec.sessions()[0]['point_count'] and time.monotonic() < deadline:
+                    sender.sendto(bytes(fixture()), ('127.0.0.1', port))
+                    time.sleep(0.05)
+            self.assertTrue(self.rec.status()['receiving'])
+            self.assertGreater(self.rec.sessions()[0]['point_count'], 0)
+        finally:
+            stop.set()
+            worker.join(timeout=2)
+
+
+
+if __name__ == '__main__':
+    unittest.main()

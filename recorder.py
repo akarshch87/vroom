@@ -1,0 +1,269 @@
+"""Record and retrieve local Forza telemetry sessions."""
+import math
+import socket
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from telemetry import parse_packet
+
+ROOT = Path(__file__).resolve().parent
+MPH_PER_MPS = 2.2369362921
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Recorder:
+    def __init__(self, db_path, interval=0.2, auto_record=False, idle_seconds=45):
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT,
+          car_ordinal INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS points (
+          session_id TEXT NOT NULL REFERENCES sessions(id), elapsed_seconds REAL NOT NULL,
+          x REAL NOT NULL, z REAL NOT NULL, speed_mph REAL NOT NULL,
+          gear INTEGER NOT NULL, throttle REAL NOT NULL, brake REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS points_by_session ON points(session_id, elapsed_seconds);
+        CREATE TABLE IF NOT EXISTS telemetry_packets (
+          session_id TEXT NOT NULL REFERENCES sessions(id), elapsed_seconds REAL NOT NULL,
+          packet BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS telemetry_by_session ON telemetry_packets(session_id, elapsed_seconds);
+        CREATE TABLE IF NOT EXISTS music_events (
+          session_id TEXT NOT NULL REFERENCES sessions(id), elapsed_seconds REAL NOT NULL,
+          observed_at TEXT NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL,
+          artist TEXT NOT NULL, source TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS music_by_session ON music_events(session_id, elapsed_seconds);
+        ''')
+        # Close sessions left open by an unexpected shutdown at the last saved sample.
+        incomplete = self.db.execute('''SELECT s.id, s.started_at, COALESCE(MAX(p.elapsed_seconds), 0)
+            FROM sessions s LEFT JOIN points p ON p.session_id=s.id
+            WHERE s.ended_at IS NULL GROUP BY s.id''').fetchall()
+        for session_id, started_at, elapsed in incomplete:
+            try:
+                ended_at = (datetime.fromisoformat(started_at) + timedelta(seconds=elapsed)).isoformat()
+            except (ValueError, TypeError, OverflowError):
+                ended_at = started_at
+            self.db.execute('UPDATE sessions SET ended_at=? WHERE id=?', (ended_at, session_id))
+        self.db.commit()
+        self.interval = interval
+        self.auto_record = auto_record
+        self.idle_seconds = idle_seconds
+        self.auto_paused = False
+        self.automatic_session = False
+        self.last_music = None
+        self.session_id = None
+        self.started_monotonic = None
+        self.last_saved = None
+        self.latest = None
+        self.last_packet = None
+        self.receiver_error = None
+
+    def start(self, automatic=False, current=None):
+        with self.lock:
+            if self.session_id:
+                raise ValueError('A recording is already in progress')
+            session_id = uuid.uuid4().hex
+            self.db.execute('INSERT INTO sessions(id, started_at) VALUES (?, ?)', (session_id, now_iso()))
+            self.db.commit()
+            self.session_id = session_id
+            self.started_monotonic = time.monotonic() if current is None else current
+            self.automatic_session = automatic
+            self.last_music = None
+            self.last_saved = None
+            return session_id
+
+    def stop(self, pause_auto=True):
+        with self.lock:
+            if not self.session_id:
+                raise ValueError('No recording is in progress')
+            session_id = self.session_id
+            self.db.execute('UPDATE sessions SET ended_at=? WHERE id=?', (now_iso(), session_id))
+            self.db.commit()
+            self.session_id = None
+            self.automatic_session = False
+            self.auto_paused = self.auto_record and pause_auto
+            return session_id
+
+    def accept(self, packet, current=None):
+        data = parse_packet(packet)
+        if not data['active']:
+            return
+        current = time.monotonic() if current is None else current
+        point = {'x': data['position_x_m'], 'z': data['position_z_m'],
+                 'speed_mph': data['speed_mps'] * MPH_PER_MPS, 'gear': data['gear'],
+                 'throttle': data['throttle'], 'brake': data['brake']}
+        with self.lock:
+            self.tick(current)
+            self.last_packet = current
+            self.latest = point
+            if self.auto_record and not self.session_id and not self.auto_paused:
+                self.start(automatic=True, current=current)
+            if not self.session_id or (self.last_saved is not None and current - self.last_saved < self.interval):
+                return
+            elapsed = max(0.0, current - self.started_monotonic)
+            self.db.execute('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (self.session_id, elapsed, point['x'], point['z'], point['speed_mph'],
+                 point['gear'], point['throttle'], point['brake']))
+            self.db.execute('INSERT INTO telemetry_packets VALUES (?, ?, ?)',
+                            (self.session_id, elapsed, bytes(packet)))
+            self.db.execute('UPDATE sessions SET car_ordinal=COALESCE(car_ordinal, ?) WHERE id=?',
+                            (data['car_ordinal'], self.session_id))
+            self.db.commit()
+            self.last_saved = current
+
+    def record_music(self, media, current=None):
+        if not isinstance(media, dict):
+            return
+        if media.get('state') in ('idle', 'stopped'):
+            with self.lock:
+                self.last_music = None
+            return
+        if media.get('state') not in ('playing', 'paused'):
+            return
+        title = str(media.get('title') or '').strip()[:512]
+        if not title:
+            return
+        artist = str(media.get('artist') or '').strip()[:512]
+        source = str(media.get('source') or '').strip()[:512]
+        state = media['state']
+        key = (title, artist, source, state)
+        with self.lock:
+            if not self.session_id or key == self.last_music:
+                return
+            observed = str(media.get('observed_at') or now_iso())[:64]
+            current = time.monotonic() if current is None else current
+            elapsed = max(0.0, current - self.started_monotonic)
+            self.db.execute('INSERT INTO music_events VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            (self.session_id, elapsed, observed, state, title, artist, source))
+            self.db.commit()
+            self.last_music = key
+
+    def tick(self, current=None):
+        current = time.monotonic() if current is None else current
+        with self.lock:
+            if self.last_packet is None or current - self.last_packet < self.idle_seconds:
+                return
+            if self.session_id and self.automatic_session:
+                self.stop(pause_auto=False)
+            self.auto_paused = False
+            self.last_packet = None
+            self.latest = None
+
+    def status(self):
+        with self.lock:
+            receiving = self.last_packet is not None and time.monotonic() - self.last_packet < 3
+            return {'receiving': receiving, 'recording': bool(self.session_id),
+                    'latest': self.latest if receiving else None,
+                    'session_id': self.session_id, 'receiver_error': self.receiver_error,
+                    'auto_paused': self.auto_paused}
+
+    def sessions(self):
+        with self.lock:
+            rows = self.db.execute('''SELECT s.id,s.started_at,s.ended_at,s.car_ordinal,
+                COUNT(p.elapsed_seconds), COALESCE(MAX(p.elapsed_seconds),0),
+                COALESCE(MAX(p.speed_mph),0)
+                FROM sessions s LEFT JOIN points p ON p.session_id=s.id
+                GROUP BY s.id ORDER BY s.started_at DESC''').fetchall()
+            distances = {}
+            previous = {}
+            for sid, elapsed, x, z in self.db.execute(
+                    'SELECT session_id, elapsed_seconds, x, z FROM points ORDER BY session_id, elapsed_seconds'):
+                prev = previous.get(sid)
+                if prev is not None and 0 <= elapsed - prev[0] <= 2:
+                    step = math.hypot(x - prev[1], z - prev[2])
+                    # Exclude large jumps, which are often fast travel or interrupted telemetry.
+                    if step <= 250:
+                        distances[sid] = distances.get(sid, 0.0) + step
+                previous[sid] = (elapsed, x, z)
+            return [dict(id=r[0], started_at=r[1], ended_at=r[2], car_ordinal=r[3],
+                         point_count=r[4], duration_seconds=round(r[5], 1),
+                         max_speed_mph=round(r[6], 1),
+                         distance_miles=round(distances.get(r[0], 0.0) / 1609.344, 2)) for r in rows]
+
+    def detail(self, session_id):
+        if not isinstance(session_id, str) or not len(session_id) == 32 or any(c not in '0123456789abcdef' for c in session_id):
+            return None
+        with self.lock:
+            session = next((s for s in self.sessions() if s['id'] == session_id), None)
+            if not session:
+                return None
+            rows = self.db.execute('''SELECT elapsed_seconds,x,z,speed_mph,gear,throttle,brake
+                                    FROM points WHERE session_id=? ORDER BY elapsed_seconds''', (session_id,)).fetchall()
+            fields = ('elapsed_seconds', 'x', 'z', 'speed_mph', 'gear', 'throttle', 'brake')
+            music_rows = self.db.execute('''SELECT elapsed_seconds, observed_at, state, title, artist, source
+                                            FROM music_events WHERE session_id=? ORDER BY elapsed_seconds''', (session_id,)).fetchall()
+            music_fields = ('elapsed_seconds', 'observed_at', 'state', 'title', 'artist', 'source')
+            return {'session': session, 'points': [dict(zip(fields, row)) for row in rows],
+                    'music': [dict(zip(music_fields, row)) for row in music_rows]}
+
+    def close(self):
+        with self.lock:
+            if self.session_id:
+                self.stop(pause_auto=False)
+            self.db.close()
+
+    def telemetry_samples(self, session_id):
+        """Return decoded saved packets; recordings made before packet storage return []."""
+        if not isinstance(session_id, str) or len(session_id) != 32 or any(c not in '0123456789abcdef' for c in session_id):
+            return []
+        with self.lock:
+            rows = self.db.execute('SELECT elapsed_seconds, packet FROM telemetry_packets WHERE session_id=? ORDER BY elapsed_seconds', (session_id,)).fetchall()
+        result = []
+        for elapsed, packet in rows:
+            try:
+                sample = parse_packet(packet)
+            except (ValueError, TypeError):
+                continue
+            sample['elapsed_seconds'] = elapsed
+            result.append(sample)
+        return result
+
+    def telemetry_at(self, session_id, elapsed_seconds):
+        """Read the recorded telemetry sample closest to a replay position."""
+        if not isinstance(session_id, str) or len(session_id) != 32 or any(c not in '0123456789abcdef' for c in session_id):
+            return None
+        with self.lock:
+            row = self.db.execute('''SELECT elapsed_seconds,packet FROM telemetry_packets
+                WHERE session_id=? ORDER BY ABS(elapsed_seconds-?) LIMIT 1''',
+                (session_id, elapsed_seconds)).fetchone()
+        if row is None:
+            return None
+        sample = parse_packet(row[1])
+        sample['elapsed_seconds'] = row[0]
+        return sample
+
+
+def listen(recorder, port, stop_event, bound_socket=None):
+    try:
+        with bound_socket or socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            if bound_socket is None:
+                sock.bind(('127.0.0.1', port))
+            sock.settimeout(0.5)
+            while not stop_event.is_set():
+                try:
+                    payload, _ = sock.recvfrom(4096)
+                    try:
+                        recorder.accept(payload)
+                    except (ValueError, TypeError, OverflowError):
+                        continue
+                except socket.timeout:
+                    recorder.tick()
+                    continue
+    except OSError as exc:
+        with recorder.lock:
+            recorder.receiver_error = str(exc)
+
+

@@ -33,4 +33,3 @@ Run `python -m unittest -v`. Tests use generated telemetry; compatibility with a
 [Forza Horizon 6 telemetry documentation](https://support.forza.net/hc/en-us/articles/51744149102611-Forza-Horizon-6-Data-Out-Documentation)
 
 To build the launcher on Windows, run `build.ps1`. This does not bundle Python.
-
