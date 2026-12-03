@@ -26,10 +26,14 @@ jobs:
             vroom.exe
             vroom.ico
             desktop.py
+            details_window.py
+            memories.py
             recorder.py
+            stats_window.py
             telemetry.py
             music.py
             tray.py
             instance.py
             startup.py
             README.md
+
