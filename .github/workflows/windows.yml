@@ -33,6 +33,8 @@ jobs:
             phone_view.py
             clip_capture.py
             video_library.py
+            pill_button.py
+            stat_bubble.py
             car_catalog.json
             THIRD_PARTY_NOTICES.md
             details_window.py

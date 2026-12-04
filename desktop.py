@@ -26,15 +26,17 @@ from explore import garage_window, race_window, speed_chart, demo_window, dashbo
 from spotify_link import Spotify, REDIRECT
 from phone_view import PhoneView
 from video_library import VideoLibrary
+from pill_button import PillButton
+from stat_bubble import StatBubble
 
-BG = '#0c1112'
-PANEL = '#141d1c'
-SURFACE = '#1b2824'
-LINE = '#2c3b35'
-TEXT = '#edf3ed'
-MUTED = '#bbc9c0'
-ACCENT = '#c9ed78'
-RED = '#ee927c'
+BG = '#0b1012'
+PANEL = '#151e20'
+SURFACE = '#263235'
+LINE = '#344342'
+TEXT = '#f1f6f3'
+MUTED = '#aabbb3'
+ACCENT = '#c9ef82'
+RED = '#f19887'
 
 
 def enable_dpi_awareness():
@@ -131,8 +133,8 @@ class Vroom:
             root.iconbitmap(str(ROOT / 'vroom.ico'))
         except tk.TclError:
             pass
-        root.geometry('1120x720')
-        root.minsize(740, 540)
+        root.geometry('1260x780')
+        root.minsize(900, 650)
         root.protocol('WM_DELETE_WINDOW', self.hide_window)
         self._styles()
         self._build()
@@ -145,7 +147,7 @@ class Vroom:
         style = ttk.Style(self.root)
         style.theme_use('clam')
         style.configure('Drives.Treeview', background=PANEL, foreground=TEXT,
-                        fieldbackground=PANEL, borderwidth=0, rowheight=38,
+                        fieldbackground=PANEL, borderwidth=0, rowheight=46,
                         font=('Segoe UI', 10))
         style.map('Drives.Treeview', background=[('selected', '#344b35')],
                   foreground=[('selected', TEXT)])
@@ -158,9 +160,8 @@ class Vroom:
 
     def _button(self, parent, text, command, primary=False):
         bg, fg = (ACCENT, '#111910') if primary else (SURFACE, TEXT)
-        return tk.Button(parent, text=text, command=command, font=('Segoe UI', 10, 'bold'),
-                         relief='flat', borderwidth=0, bg=bg, fg=fg, activebackground='#dcf79a' if primary else LINE,
-                         activeforeground=fg, padx=16, pady=9, cursor='hand2', highlightthickness=0)
+        return PillButton(parent, text=text, command=command, fill=bg, foreground=fg,
+                          hover='#dcf79a' if primary else '#3a4b47')
 
     def _build(self):
         container = tk.Frame(self.root, bg=BG, padx=30, pady=20)
@@ -221,8 +222,8 @@ class Vroom:
         self.error_label.pack(fill='x')
         body = tk.Frame(container, bg=BG)
         body.pack(fill='both', expand=True)
-        sidebar = tk.Frame(body, bg=PANEL, width=265, highlightthickness=1, highlightbackground=LINE)
-        sidebar.pack(side='right', fill='y', padx=(14, 0))
+        sidebar = tk.Frame(body, bg=PANEL, width=285, highlightthickness=0)
+        sidebar.pack(side='left', fill='y', padx=(0, 16))
         sidebar.pack_propagate(False)
         tk.Label(sidebar, text='Saved drives', bg=PANEL, fg=TEXT, anchor='w',
                  font=('Segoe UI', 12, 'bold')).pack(fill='x', padx=16, pady=(16, 8))
@@ -230,11 +231,13 @@ class Vroom:
         self.tree = ttk.Treeview(sidebar, columns=('id',), show='tree', selectmode='browse', style='Drives.Treeview')
         self.tree.pack(fill='both', expand=True, padx=8, pady=(0, 8))
         self.tree.bind('<<TreeviewSelect>>', self._on_select)
-        self.favorite_button = self._button(sidebar, '☆ Favorite', self.toggle_favorite)
-        self.favorite_button.pack(fill='x', padx=12, pady=(0, 6))
-        self._button(sidebar, 'Drive details', lambda: show_details(self.root, self.recorder, self.selected_id, self.play_seconds)).pack(fill='x', padx=12, pady=(0, 6))
+        actions = tk.Frame(sidebar, bg=PANEL)
+        actions.pack(fill='x', padx=12, pady=(0, 6))
+        self.favorite_button = self._button(actions, '☆ Favorite', self.toggle_favorite)
+        self.favorite_button.pack(side='left', fill='x', expand=True, padx=(0, 4))
+        self._button(actions, 'Details', lambda: show_details(self.root, self.recorder, self.selected_id, self.play_seconds)).pack(side='left', fill='x', expand=True, padx=(4, 0))
         self._button(sidebar, 'Fastest moment', self.jump_fastest).pack(fill='x', padx=12, pady=(0, 6))
-        self.note_text = tk.Text(sidebar, height=4, wrap='word', bg=SURFACE, fg=TEXT,
+        self.note_text = tk.Text(sidebar, height=2, wrap='word', bg=SURFACE, fg=TEXT,
                                  insertbackground=TEXT, relief='flat', font=('Segoe UI', 9))
         self.note_text.pack(fill='x', padx=12, pady=(0, 6))
         self.note_button = self._button(sidebar, 'Save note', self.save_note)
@@ -242,7 +245,7 @@ class Vroom:
         self.favorite_button.configure(state='disabled')
         self.note_text.configure(state='disabled')
         self.note_button.configure(state='disabled')
-        content = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        content = tk.Frame(body, bg=PANEL, highlightthickness=0)
         content.pack(side='left', fill='both', expand=True)
         self.route_title = tk.StringVar(value='Route replay')
         title = tk.Label(content, textvariable=self.route_title, bg=PANEL, fg=TEXT,
@@ -285,13 +288,10 @@ class Vroom:
         metrics.pack(fill='x', padx=20, pady=(3, 18))
         self.metrics = {}
         for i, label in enumerate(('Duration', 'Top speed', 'Est. distance', 'Samples')):
-            column = tk.Frame(metrics, bg=PANEL)
-            column.grid(row=0, column=i, sticky='ew')
             metrics.grid_columnconfigure(i, weight=1)
-            self._label(column, label, 10, MUTED, anchor='w').pack(fill='x')
             v = tk.StringVar(value='—')
-            tk.Label(column, textvariable=v, bg=PANEL, fg=TEXT, anchor='w',
-                     font=('Segoe UI', 15, 'bold')).pack(fill='x')
+            tile = StatBubble(metrics, label, v)
+            tile.grid(row=0, column=i, sticky='ew', padx=(0, 8) if i < 3 else (0, 0))
             self.metrics[label] = v
         self.music_var = tk.StringVar(value='Music: checking')
         tk.Label(content, textvariable=self.music_var, bg=PANEL, fg=MUTED,
