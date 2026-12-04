@@ -26,6 +26,14 @@ jobs:
             vroom.exe
             vroom.ico
             desktop.py
+            analysis_tools.py
+            explore.py
+            garage.py
+            spotify_link.py
+            phone_view.py
+            clip_capture.py
+            car_catalog.json
+            THIRD_PARTY_NOTICES.md
             details_window.py
             memories.py
             recorder.py
@@ -36,4 +44,3 @@ jobs:
             instance.py
             startup.py
             README.md
-

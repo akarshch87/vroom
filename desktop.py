@@ -4,13 +4,14 @@ import ctypes
 import sys
 import bisect
 import math
+import queue
 import socket
 import threading
 import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox, ttk, simpledialog, filedialog
 
 from recorder import ROOT, Recorder, listen
 from memories import Memories
@@ -20,6 +21,11 @@ from instance import InstanceLock
 import startup
 from stats_window import show_stats
 from details_window import show_details
+from garage import Garage
+from explore import garage_window, race_window, speed_chart, demo_window, dashboard_window, compare_window
+from spotify_link import Spotify, REDIRECT
+from phone_view import PhoneView
+from clip_capture import capture_clip
 
 BG = '#0c1112'
 PANEL = '#141d1c'
@@ -82,10 +88,16 @@ class Vroom:
     def __init__(self, root, recorder, udp_port=5301, bound_socket=None, telemetry_error=None):
         self.root, self.recorder, self.udp_port = root, recorder, udp_port
         self.memories = Memories(recorder)
+        self.garage = Garage(recorder)
+        self.spotify = None
+        self.spotify_messages = queue.Queue()
+        self.forward_port = None
+        self.phone_view = None
         self.stop_event = threading.Event()
         self.listener = None
         if telemetry_error is None:
-            self.listener = threading.Thread(target=listen, args=(recorder, udp_port, self.stop_event, bound_socket), daemon=True)
+            self.listener = threading.Thread(target=listen, args=(recorder, udp_port, self.stop_event, bound_socket),
+                kwargs={'forward_to': lambda: ('127.0.0.1', self.forward_port) if self.forward_port else None}, daemon=True)
             self.listener.start()
         else:
             recorder.receiver_error = telemetry_error
@@ -93,11 +105,15 @@ class Vroom:
         self.selected_id = None
         self.points = []
         self.route_cache = None
+        self.map_image = None
+        self.map_bounds = None
+        self.map_cache = None
         self.point_times = []
         self.position = 0
         self.playing = False
         self.last_frame = None
         self.play_seconds = 0.0
+        self.playback_speed = tk.DoubleVar(value=1.0)
         self.dragging = False
         self.last_recording = False
         self.last_status = None
@@ -150,6 +166,27 @@ class Vroom:
         header.pack(fill='x')
         tk.Label(header, text='vroom', bg=BG, fg=TEXT,
                  font=('Segoe UI', 25, 'bold')).pack(side='left')
+        menu_button = tk.Menubutton(header, text='Explore', bg=SURFACE, fg=TEXT,
+                                    activebackground=LINE, relief='flat', padx=12, pady=5,
+                                    font=('Segoe UI', 10, 'bold'))
+        menu = tk.Menu(menu_button, tearoff=False)
+        menu.add_command(label='Garage', command=lambda: garage_window(self.root, self.garage))
+        menu.add_command(label='Lap history', command=lambda: race_window(self.root, self.recorder, self.selected_id))
+        menu.add_command(label='Compare drives', command=lambda: compare_window(self.root, self.recorder))
+        menu.add_command(label='Speed history', command=lambda: speed_chart(self.root, self.points))
+        menu.add_command(label='Live dashboard', command=lambda: dashboard_window(self.root, self.recorder))
+        menu.add_command(label='Demo', command=lambda: demo_window(self.root))
+        menu.add_command(label='Phone view', command=self.show_phone_view)
+        menu.add_command(label='Load map image', command=self.load_map)
+        menu.add_command(label='Clear map image', command=self.clear_map)
+        menu.add_command(label='Record 30 second clip', command=self.record_clip)
+        menu.add_command(label='Forward telemetry', command=self.configure_forwarding)
+        menu.add_separator()
+        menu.add_command(label='Connect Spotify', command=self.connect_spotify)
+        for label, action in (('Play', 'play'), ('Pause', 'pause'), ('Next track', 'next'), ('Previous track', 'previous')):
+            menu.add_command(label=label, command=lambda a=action: self.spotify_control(a))
+        menu_button.configure(menu=menu)
+        menu_button.pack(side='left', padx=20)
         self.status_dot = tk.Label(header, text='●', bg=BG, fg=MUTED, font=('Segoe UI', 11))
         self.status_dot.pack(side='right', padx=(8, 2))
         self.status_label = self._label(header, 'Waiting for game', 10, MUTED)
@@ -212,6 +249,8 @@ class Vroom:
         self.play_button = self._button(control, 'Play', self.toggle_play)
         self.play_button.configure(state='disabled', padx=12, pady=5)
         self.play_button.pack(side='left', padx=(0, 10))
+        speed_picker = ttk.Combobox(control, width=4, state='readonly', values=('0.5', '1.0', '2.0', '4.0'), textvariable=self.playback_speed)
+        speed_picker.pack(side='right', padx=(8, 0))
         self.slider_var = tk.DoubleVar(value=0)
         self.slider = ttk.Scale(control, from_=0, to=1, variable=self.slider_var,
                                 orient='horizontal', style='Vroom.Horizontal.TScale')
@@ -253,6 +292,122 @@ class Vroom:
             self.startup_var.set(not self.startup_var.get())
             messagebox.showerror('vroom', str(exc), parent=self.root)
 
+    def connect_spotify(self):
+        client_id = simpledialog.askstring('Connect Spotify',
+            'Spotify developer app client ID. Register this redirect URI first:\n' + REDIRECT, parent=self.root)
+        if not client_id:
+            return
+        try:
+            player = Spotify(client_id)
+        except ValueError as exc:
+            messagebox.showerror('Spotify', str(exc), parent=self.root)
+            return
+        def worker():
+            try:
+                player.connect()
+                self.spotify_messages.put(('connected', player))
+            except Exception as exc:
+                self.spotify_messages.put(('error', str(exc)))
+        threading.Thread(target=worker, name='vroom-spotify-login', daemon=True).start()
+
+    def configure_forwarding(self):
+        port = simpledialog.askinteger('Forward telemetry', 'Local destination port (0 disables forwarding)',
+                                       minvalue=0, maxvalue=65535, initialvalue=self.forward_port or 0, parent=self.root)
+        if port is None:
+            return
+        if port == self.udp_port:
+            messagebox.showerror('vroom', 'Choose a different port from the telemetry input.', parent=self.root)
+            return
+        self.forward_port = port or None
+
+    def show_phone_view(self):
+        if self.phone_view:
+            messagebox.showinfo('Phone view', 'Phone view is already running. Stop it before starting again.', parent=self.root)
+            return
+        try:
+            server = PhoneView(self.recorder)
+            url = server.start()
+        except OSError as exc:
+            messagebox.showerror('Phone view', str(exc), parent=self.root)
+            return
+        self.phone_view = server
+        window = tk.Toplevel(self.root)
+        window.title('Phone view')
+        ttk.Label(window, text='Open this address on your phone on the same Wi-Fi.').pack(padx=16, pady=(16, 8))
+        address = ttk.Entry(window, width=75)
+        address.insert(0, url)
+        address.configure(state='readonly')
+        address.pack(padx=16, pady=8)
+        def close():
+            if self.phone_view is server:
+                self.phone_view = None
+                server.close()
+            window.destroy()
+        ttk.Button(window, text='Stop phone view', command=close).pack(pady=12)
+        window.protocol('WM_DELETE_WINDOW', close)
+
+    def load_map(self):
+        filename = filedialog.askopenfilename(parent=self.root, filetypes=[('PNG image', '*.png')])
+        if not filename:
+            return
+        bounds = simpledialog.askstring('Map calibration',
+            'Enter world coordinates: left X, right X, top Z, bottom Z', parent=self.root)
+        if bounds is None:
+            return
+        try:
+            values = tuple(float(value.strip()) for value in bounds.split(','))
+            if len(values) != 4 or not all(math.isfinite(x) for x in values) or values[0] == values[1] or values[2] == values[3]:
+                raise ValueError('Four distinct finite bounds are required')
+            picture = tk.PhotoImage(file=filename)
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showerror('Map', str(exc), parent=self.root)
+            return
+        self.map_image, self.map_bounds, self.map_cache = picture, values, None
+        self.route_cache = None
+        self.draw_route()
+
+    def clear_map(self):
+        self.map_image, self.map_bounds, self.map_cache, self.route_cache = None, None, None, None
+        self.draw_route()
+
+    def record_clip(self):
+        filename = filedialog.asksaveasfilename(parent=self.root, title='Save 30 seconds of desktop video without audio', defaultextension='.mp4',
+                                                filetypes=[('MP4 video', '*.mp4')])
+        if not filename:
+            return
+        try:
+            process = capture_clip(filename)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('Video capture', str(exc), parent=self.root)
+            return
+        def monitor():
+            code = process.wait()
+            self.spotify_messages.put(('clip_done' if code == 0 else 'error',
+                                       'Clip saved.' if code == 0 else 'Video capture failed. Check FFmpeg and display capture support.'))
+        threading.Thread(target=monitor, name='vroom-clip', daemon=True).start()
+
+    def spotify_control(self, action):
+        if not self.spotify:
+            messagebox.showinfo('Spotify', 'Connect Spotify first.', parent=self.root)
+            return
+        def worker():
+            try:
+                self.spotify.control(action)
+            except Exception:
+                self.spotify_messages.put(('error', 'Spotify could not control playback.'))
+        threading.Thread(target=worker, name='vroom-spotify-control', daemon=True).start()
+
+    def poll_spotify(self):
+        while not self.spotify_messages.empty():
+            kind, value = self.spotify_messages.get_nowait()
+            if kind == 'connected':
+                self.spotify = value
+                self.music_monitor.fetch = value.now_playing
+            elif kind == 'clip_done':
+                messagebox.showinfo('Video capture', value, parent=self.root)
+            else:
+                messagebox.showerror('Spotify', value, parent=self.root)
+
     def show_sample(self, point):
         if not point:
             self.sample_var.set('')
@@ -262,6 +417,7 @@ class Vroom:
     def refresh_status(self):
         if self.closed:
             return
+        self.poll_spotify()
         status = self.recorder.status()
         recording, receiving = status['recording'], status['receiving']
         if status.get('receiver_error'):
@@ -269,7 +425,7 @@ class Vroom:
             self.status_dot.configure(fg=RED)
             self.error_var.set('Telemetry port unavailable: ' + status['receiver_error'])
         else:
-            self.error_var.set('')
+            self.error_var.set('Forwarding unavailable' if status.get('forward_error') and self.forward_port else '')
             self.status_label.configure(text=('Recording' if recording else 'Paused' if status.get('auto_paused') else 'Connected') if receiving else
                                         ('Recording · waiting for game' if recording else 'Waiting for game'))
             self.status_dot.configure(fg=RED if recording else ACCENT if receiving else MUTED)
@@ -420,7 +576,7 @@ class Vroom:
         if self.playing and self.points:
             now = time.monotonic()
             if self.last_frame is not None:
-                self.play_seconds += now - self.last_frame
+                self.play_seconds += (now - self.last_frame) * self.playback_speed.get()
             self.last_frame = now
             end = self.point_times[-1]
             if self.play_seconds >= end:
@@ -441,7 +597,19 @@ class Vroom:
         if not self.points:
             canvas.create_text(w / 2, h / 2, text='No drive selected', fill=MUTED, font=('Segoe UI', 11))
             return
-        if self.route_cache is None or self.route_cache[0] != (w, h):
+        if self.map_image and self.map_bounds:
+            if self.map_cache is None or self.map_cache[0] != (w, h):
+                factor = max(1, math.ceil(self.map_image.width() / max(w, 1)), math.ceil(self.map_image.height() / max(h, 1)))
+                image = self.map_image.subsample(factor, factor)
+                self.map_cache = ((w, h), image)
+            image = self.map_cache[1]
+            left, top = (w-image.width())/2, (h-image.height())/2
+            canvas.create_image(left, top, image=image, anchor='nw')
+            if self.route_cache is None or self.route_cache[0] != (w, h):
+                x1, x2, z1, z2 = self.map_bounds
+                mapped = [(left + (p['x']-x1)/(x2-x1)*image.width(), top + (p['z']-z1)/(z2-z1)*image.height()) for p in self.points]
+                self.route_cache = ((w, h), mapped)
+        elif self.route_cache is None or self.route_cache[0] != (w, h):
             self.route_cache = ((w, h), project_route(self.points, w, h))
         path = self.route_cache[1]
         if not path:
@@ -480,6 +648,9 @@ class Vroom:
         if self.closed:
             return
         self.closed = True
+        if self.phone_view:
+            self.phone_view.close()
+            self.phone_view = None
         self.stop_event.set()
         if self.listener is not None:
             self.listener.join(timeout=2)

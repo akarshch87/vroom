@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from recorder import Recorder, listen
+from recorder import Recorder, demo_packet, listen, run_demo
 from test_telemetry import fixture
 
 
@@ -137,6 +137,46 @@ class RecorderTests(unittest.TestCase):
         finally:
             stop.set()
             worker.join(timeout=2)
+
+    def test_udp_forwarding_relays_original_datagram(self):
+        destination = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        destination.bind(('127.0.0.1', 0))
+        destination.settimeout(2)
+        port = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        port.bind(('127.0.0.1', 0))
+        listen_port = port.getsockname()[1]
+        port.close()
+        stop = threading.Event()
+        worker = threading.Thread(target=listen,
+            args=(self.rec, listen_port, stop),
+            kwargs={'forward_to': destination.getsockname()}, daemon=True)
+        worker.start()
+        payload = bytes(fixture())
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                sender.sendto(payload, ('127.0.0.1', listen_port))
+            forwarded, _ = destination.recvfrom(4096)
+            self.assertEqual(forwarded, payload)
+            self.assertTrue(self.rec.status()['receiving'])
+        finally:
+            stop.set()
+            worker.join(timeout=2)
+            destination.close()
+
+    def test_demo_mode_generates_recordable_packets(self):
+        self.rec.auto_record = True
+        stop = threading.Event()
+        worker = threading.Thread(target=run_demo, args=(self.rec, stop, 0.01), daemon=True)
+        worker.start()
+        time.sleep(0.08)
+        stop.set()
+        worker.join(timeout=2)
+        self.assertTrue(self.rec.status()['recording'])
+        session = self.rec.status()['session_id']
+        samples = self.rec.telemetry_samples(session)
+        self.assertGreaterEqual(len(samples), 2)
+        self.assertEqual(samples[0]['position_x_m'], 0.0)
+        self.assertEqual(samples[0]['car_ordinal'], 123)
 
 
 

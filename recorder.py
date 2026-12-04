@@ -70,6 +70,7 @@ class Recorder:
         self.latest = None
         self.last_packet = None
         self.receiver_error = None
+        self.forward_error = None
 
     def start(self, automatic=False, current=None):
         with self.lock:
@@ -104,7 +105,7 @@ class Recorder:
         current = time.monotonic() if current is None else current
         point = {'x': data['position_x_m'], 'z': data['position_z_m'],
                  'speed_mph': data['speed_mps'] * MPH_PER_MPS, 'gear': data['gear'],
-                 'throttle': data['throttle'], 'brake': data['brake']}
+                 'throttle': data['throttle'], 'brake': data['brake'], 'rpm': data['rpm']}
         with self.lock:
             self.tick(current)
             self.last_packet = current
@@ -114,14 +115,14 @@ class Recorder:
             if not self.session_id or (self.last_saved is not None and current - self.last_saved < self.interval):
                 return
             elapsed = max(0.0, current - self.started_monotonic)
-            self.db.execute('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (self.session_id, elapsed, point['x'], point['z'], point['speed_mph'],
-                 point['gear'], point['throttle'], point['brake']))
-            self.db.execute('INSERT INTO telemetry_packets VALUES (?, ?, ?)',
-                            (self.session_id, elapsed, bytes(packet)))
-            self.db.execute('UPDATE sessions SET car_ordinal=COALESCE(car_ordinal, ?) WHERE id=?',
-                            (data['car_ordinal'], self.session_id))
-            self.db.commit()
+            with self.db:
+                self.db.execute('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    (self.session_id, elapsed, point['x'], point['z'], point['speed_mph'],
+                     point['gear'], point['throttle'], point['brake']))
+                self.db.execute('INSERT INTO telemetry_packets VALUES (?, ?, ?)',
+                                (self.session_id, elapsed, bytes(packet)))
+                self.db.execute('UPDATE sessions SET car_ordinal=COALESCE(car_ordinal, ?) WHERE id=?',
+                                (data['car_ordinal'], self.session_id))
             self.last_saved = current
 
     def record_music(self, media, current=None):
@@ -168,7 +169,7 @@ class Recorder:
             return {'receiving': receiving, 'recording': bool(self.session_id),
                     'latest': self.latest if receiving else None,
                     'session_id': self.session_id, 'receiver_error': self.receiver_error,
-                    'auto_paused': self.auto_paused}
+                    'auto_paused': self.auto_paused, 'forward_error': self.forward_error}
 
     def sessions(self):
         with self.lock:
@@ -246,7 +247,12 @@ class Recorder:
         return sample
 
 
-def listen(recorder, port, stop_event, bound_socket=None):
+def listen(recorder, port, stop_event, bound_socket=None, forward_to=None):
+    """Receive telemetry, optionally forwarding each datagram to ``(host, port)``.
+
+    Forwarding uses the bound socket so packets retain the local receiver as
+    their source. Invalid packets are still forwarded for transparent relays.
+    """
     try:
         with bound_socket or socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             if bound_socket is None:
@@ -255,6 +261,15 @@ def listen(recorder, port, stop_event, bound_socket=None):
             while not stop_event.is_set():
                 try:
                     payload, _ = sock.recvfrom(4096)
+                    destination = forward_to() if callable(forward_to) else forward_to
+                    if destination is not None:
+                        try:
+                            sock.sendto(payload, destination)
+                            with recorder.lock:
+                                recorder.forward_error = None
+                        except OSError as exc:
+                            with recorder.lock:
+                                recorder.forward_error = str(exc)
                     try:
                         recorder.accept(payload)
                     except (ValueError, TypeError, OverflowError):
@@ -262,8 +277,38 @@ def listen(recorder, port, stop_event, bound_socket=None):
                 except socket.timeout:
                     recorder.tick()
                     continue
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         with recorder.lock:
             recorder.receiver_error = str(exc)
+
+
+def demo_packet(sample_index=0):
+    """Create a valid synthetic FH6 packet for previewing recorder behavior."""
+    import struct
+    from telemetry import PACKET_SIZE
+
+    packet = bytearray(PACKET_SIZE)
+    struct.pack_into('<iI', packet, 0, 1, int(sample_index * 50) & 0xffffffff)
+    struct.pack_into('<3f', packet, 8, 9000.0, 900.0, 4500.0)
+    struct.pack_into('<24f', packet, 20, *([0.0] * 24))
+    struct.pack_into('<5i', packet, 212, 123, 1, 700, 0, 6)
+    struct.pack_into('<I', packet, 232, 0)
+    struct.pack_into('<2f', packet, 236, 0.0, 0.0)
+    struct.pack_into('<4f', packet, 244, float(sample_index), 0.0, 0.0, 30.0)
+    struct.pack_into('<2f', packet, 260, 100000.0, 250.0)
+    struct.pack_into('<4f', packet, 268, *([80.0] * 4))
+    struct.pack_into('<3f', packet, 284, 0.0, 0.8, float(sample_index))
+    struct.pack_into('<4f', packet, 296, 0.0, 0.0, 0.0, 0.0)
+    struct.pack_into('<HBBBBBBb', packet, 312, 1, 1, 0, 0, 0, 0, 3, 0)
+    return bytes(packet)
+
+
+def run_demo(recorder, stop_event, interval=0.05):
+    """Feed a moving synthetic drive until ``stop_event`` is set."""
+    index = 0
+    while not stop_event.is_set():
+        recorder.accept(demo_packet(index))
+        index += 1
+        stop_event.wait(interval)
 
 
