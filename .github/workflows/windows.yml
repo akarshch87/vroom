@@ -32,6 +32,7 @@ jobs:
             spotify_link.py
             phone_view.py
             clip_capture.py
+            video_library.py
             car_catalog.json
             THIRD_PARTY_NOTICES.md
             details_window.py

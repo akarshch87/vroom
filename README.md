@@ -18,7 +18,9 @@ Drive details shows the telemetry sample nearest the replay position, including 
 
 The Explore menu includes a garage grouped by car, a live dashboard, speed graph, drive comparison, lap observations, replay speed controls, and an isolated animated demo. The included car catalog is partial; unknown cars can be named in the garage. A name applies to its ordinal for future sessions. Lap observations show the game's running best lap and do not establish race results or individual lap completion times.
 
-To display routes on a map, load a PNG in Explore and provide its world coordinate bounds: left X, right X, top Z and bottom Z. No map image is included. Map calibration is temporary for the current run. Record 30 second clip captures the Windows desktop without audio to a chosen MP4, requires FFmpeg on PATH, and may not capture games in exclusive fullscreen. It starts recording when selected; it is not a rolling replay buffer.
+To display routes on a map, load a PNG in More and provide its world coordinate bounds: left X, right X, top Z and bottom Z. No map image is included. Map calibration is temporary for the current run.
+
+Record video captures the Windows desktop without audio while a drive is recording. It requires FFmpeg on PATH and may not capture games in exclusive fullscreen. Select a drive and choose Watch video to open its recording in the default Windows media player. Videos are local and excluded from Git. This feature is opt in and does not capture video from before you press Record video.
 
 Explore can forward incoming datagrams to a different port on the same computer for other telemetry tools. Forwarding is off by default and resets when vroom exits. Phone view is an optional live speed and gear display on your local network. Open its private link on your phone using the same Wi-Fi; close the window to stop sharing. It uses unencrypted HTTP, so only use it on a network you trust and do not share the link.
 
@@ -26,11 +28,11 @@ Explore can forward incoming datagrams to a different port on the same computer 
 
 vroom attempts to read current Windows media session metadata while a drive is recording. It stores track title, artist, source and approximate observation time, not audio. Some players do not expose media sessions, and Windows can deny access. If access is unavailable, the app shows Music unavailable and continues recording the drive.
 
-For Spotify, create a Spotify developer application, register `http://127.0.0.1:8765/callback` as its redirect URI, then choose Connect Spotify in Explore and enter its client ID. Sign in and grant the requested playback permissions in the browser. vroom keeps tokens only in memory, so sign in again after restarting. Spotify developer restrictions and account settings apply. Playback controls require an active Spotify player. This connection has not yet been validated against a live Spotify account.
+For Spotify, create a Spotify developer application, register `http://127.0.0.1:8765/callback` as its redirect URI, then choose More, Music, Connect Spotify and enter its client ID. Sign in and grant the requested playback permissions in the browser. vroom keeps tokens only in memory, so sign in again after restarting. Spotify developer restrictions and account settings apply. Playback controls require an active Spotify player. This connection has not yet been validated against a live Spotify account.
 
 ## Data
 
-Recordings are saved locally in `drivebook.sqlite3` inside the app folder. The route uses game coordinates rather than a geographic map. Distance is an estimate and skips large jumps and long gaps. This prototype supports Horizon 6 only. It does not record video or sync Steam.
+Recordings are saved locally in `drivebook.sqlite3` inside the app folder. Video files are saved in the local `videos` folder. The route uses game coordinates rather than a geographic map unless you load a calibrated image. Distance is an estimate and skips large jumps and long gaps. This prototype supports Horizon 6 only. It does not sync Steam.
 
 ## Display
 

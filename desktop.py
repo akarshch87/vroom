@@ -25,7 +25,7 @@ from garage import Garage
 from explore import garage_window, race_window, speed_chart, demo_window, dashboard_window, compare_window
 from spotify_link import Spotify, REDIRECT
 from phone_view import PhoneView
-from clip_capture import capture_clip
+from video_library import VideoLibrary
 
 BG = '#0c1112'
 PANEL = '#141d1c'
@@ -93,6 +93,9 @@ class Vroom:
         self.spotify_messages = queue.Queue()
         self.forward_port = None
         self.phone_view = None
+        self.video_library = VideoLibrary(ROOT / 'videos')
+        self.video_session = None
+        self.video_stopping = False
         self.stop_event = threading.Event()
         self.listener = None
         if telemetry_error is None:
@@ -166,25 +169,29 @@ class Vroom:
         header.pack(fill='x')
         tk.Label(header, text='vroom', bg=BG, fg=TEXT,
                  font=('Segoe UI', 25, 'bold')).pack(side='left')
-        menu_button = tk.Menubutton(header, text='Explore', bg=SURFACE, fg=TEXT,
+        menu_button = tk.Menubutton(header, text='More', bg=SURFACE, fg=TEXT,
                                     activebackground=LINE, relief='flat', padx=12, pady=5,
                                     font=('Segoe UI', 10, 'bold'))
         menu = tk.Menu(menu_button, tearoff=False)
-        menu.add_command(label='Garage', command=lambda: garage_window(self.root, self.garage))
-        menu.add_command(label='Lap history', command=lambda: race_window(self.root, self.recorder, self.selected_id))
-        menu.add_command(label='Compare drives', command=lambda: compare_window(self.root, self.recorder))
-        menu.add_command(label='Speed history', command=lambda: speed_chart(self.root, self.points))
-        menu.add_command(label='Live dashboard', command=lambda: dashboard_window(self.root, self.recorder))
-        menu.add_command(label='Demo', command=lambda: demo_window(self.root))
-        menu.add_command(label='Phone view', command=self.show_phone_view)
-        menu.add_command(label='Load map image', command=self.load_map)
-        menu.add_command(label='Clear map image', command=self.clear_map)
-        menu.add_command(label='Record 30 second clip', command=self.record_clip)
-        menu.add_command(label='Forward telemetry', command=self.configure_forwarding)
-        menu.add_separator()
-        menu.add_command(label='Connect Spotify', command=self.connect_spotify)
+        drives_menu = tk.Menu(menu, tearoff=False)
+        drives_menu.add_command(label='Garage', command=lambda: garage_window(self.root, self.garage))
+        drives_menu.add_command(label='Lap history', command=lambda: race_window(self.root, self.recorder, self.selected_id))
+        drives_menu.add_command(label='Compare drives', command=lambda: compare_window(self.root, self.recorder))
+        drives_menu.add_command(label='Speed history', command=lambda: speed_chart(self.root, self.points))
+        menu.add_cascade(label='Drive analysis', menu=drives_menu)
+        tools_menu = tk.Menu(menu, tearoff=False)
+        tools_menu.add_command(label='Live dashboard', command=lambda: dashboard_window(self.root, self.recorder))
+        tools_menu.add_command(label='Phone view', command=self.show_phone_view)
+        tools_menu.add_command(label='Load map image', command=self.load_map)
+        tools_menu.add_command(label='Clear map image', command=self.clear_map)
+        tools_menu.add_command(label='Forward telemetry', command=self.configure_forwarding)
+        tools_menu.add_command(label='Demo', command=lambda: demo_window(self.root))
+        menu.add_cascade(label='Tools', menu=tools_menu)
+        music_menu = tk.Menu(menu, tearoff=False)
+        music_menu.add_command(label='Connect Spotify', command=self.connect_spotify)
         for label, action in (('Play', 'play'), ('Pause', 'pause'), ('Next track', 'next'), ('Previous track', 'previous')):
-            menu.add_command(label=label, command=lambda a=action: self.spotify_control(a))
+            music_menu.add_command(label=label, command=lambda a=action: self.spotify_control(a))
+        menu.add_cascade(label='Music', menu=music_menu)
         menu_button.configure(menu=menu)
         menu_button.pack(side='left', padx=20)
         self.status_dot = tk.Label(header, text='●', bg=BG, fg=MUTED, font=('Segoe UI', 11))
@@ -195,7 +202,7 @@ class Vroom:
         intro.pack(fill='x')
         tk.Label(intro, text='Your drives', bg=BG, fg=TEXT,
                  font=('Segoe UI', 20, 'bold')).pack(side='left')
-        self.record_button = self._button(intro, 'Start recording', self.toggle_record, primary=True)
+        self.record_button = self._button(intro, 'Start drive', self.toggle_record, primary=True)
         self.record_button.pack(side='right')
         self._button(intro, 'Quit', self.quit_app).pack(side='right', padx=(0, 8))
         try:
@@ -237,10 +244,20 @@ class Vroom:
         self.note_button.configure(state='disabled')
         content = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
         content.pack(side='left', fill='both', expand=True)
-        self.route_title = tk.StringVar(value='Route')
+        self.route_title = tk.StringVar(value='Route replay')
         title = tk.Label(content, textvariable=self.route_title, bg=PANEL, fg=TEXT,
                          anchor='w', font=('Segoe UI', 12, 'bold'))
         title.pack(fill='x', padx=20, pady=(16, 8))
+        video_controls = tk.Frame(content, bg=PANEL)
+        video_controls.pack(fill='x', padx=20, pady=(0, 8))
+        self.video_button = self._button(video_controls, 'Record video', self.toggle_video)
+        self.video_button.configure(padx=12, pady=5)
+        self.video_button.pack(side='left')
+        self.watch_button = self._button(video_controls, 'Watch video', self.watch_video)
+        self.watch_button.configure(padx=12, pady=5)
+        self.watch_button.pack(side='left', padx=8)
+        self.video_status = self._label(video_controls, 'Desktop video • no audio', 9, MUTED)
+        self.video_status.pack(side='left', padx=4)
         self.canvas = tk.Canvas(content, bg='#101a18', highlightthickness=0)
         self.canvas.pack(fill='both', expand=True, padx=16, pady=(0, 12))
         self.canvas.bind('<Configure>', lambda event: self.draw_route())
@@ -370,21 +387,57 @@ class Vroom:
         self.map_image, self.map_bounds, self.map_cache, self.route_cache = None, None, None, None
         self.draw_route()
 
-    def record_clip(self):
-        filename = filedialog.asksaveasfilename(parent=self.root, title='Save 30 seconds of desktop video without audio', defaultextension='.mp4',
-                                                filetypes=[('MP4 video', '*.mp4')])
-        if not filename:
+    def toggle_video(self):
+        if self.video_stopping:
+            return
+        if self.video_session:
+            self.stop_video()
+            return
+        if not self.video_library.available().get('ffmpeg'):
+            messagebox.showerror('Video recording', 'FFmpeg is required for video recording and was not found.', parent=self.root)
+            return
+        status = self.recorder.status()
+        session_id = status.get('session_id')
+        if not session_id:
+            try:
+                session_id = self.recorder.start()
+            except ValueError as exc:
+                messagebox.showerror('Video recording', str(exc), parent=self.root)
+                return
+        try:
+            self.video_library.start(session_id)
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror('Video recording', str(exc), parent=self.root)
+            return
+        self.video_session = session_id
+        self.video_button.configure(text='Stop video', bg=RED)
+        self.video_status.configure(text='Recording desktop • no audio')
+
+    def stop_video(self):
+        if not self.video_session or self.video_stopping:
+            return
+        self.video_stopping = True
+        self.video_button.configure(state='disabled')
+        self.video_status.configure(text='Saving video')
+        def worker():
+            try:
+                self.video_library.stop()
+                self.spotify_messages.put(('video_saved', self.video_session))
+            except (OSError, RuntimeError) as exc:
+                self.spotify_messages.put(('video_error', str(exc)))
+        threading.Thread(target=worker, name='vroom-video-save', daemon=True).start()
+
+    def watch_video(self):
+        if not self.selected_id:
+            messagebox.showinfo('Video', 'Select a saved drive first.', parent=self.root)
+            return
+        if self.selected_id == self.video_session:
+            messagebox.showinfo('Video', 'Stop recording and wait for the video to save first.', parent=self.root)
             return
         try:
-            process = capture_clip(filename)
+            self.video_library.playback(self.selected_id)
         except (OSError, ValueError) as exc:
-            messagebox.showerror('Video capture', str(exc), parent=self.root)
-            return
-        def monitor():
-            code = process.wait()
-            self.spotify_messages.put(('clip_done' if code == 0 else 'error',
-                                       'Clip saved.' if code == 0 else 'Video capture failed. Check FFmpeg and display capture support.'))
-        threading.Thread(target=monitor, name='vroom-clip', daemon=True).start()
+            messagebox.showerror('Video', str(exc), parent=self.root)
 
     def spotify_control(self, action):
         if not self.spotify:
@@ -403,8 +456,13 @@ class Vroom:
             if kind == 'connected':
                 self.spotify = value
                 self.music_monitor.fetch = value.now_playing
-            elif kind == 'clip_done':
-                messagebox.showinfo('Video capture', value, parent=self.root)
+            elif kind in ('video_saved', 'video_error'):
+                self.video_stopping = False
+                self.video_session = None
+                self.video_button.configure(text='Record video', bg=SURFACE, state='normal')
+                self.video_status.configure(text='Video saved' if kind == 'video_saved' else 'Video could not be saved')
+                if kind == 'video_error':
+                    messagebox.showerror('Video recording', value, parent=self.root)
             else:
                 messagebox.showerror('Spotify', value, parent=self.root)
 
@@ -420,6 +478,8 @@ class Vroom:
         self.poll_spotify()
         status = self.recorder.status()
         recording, receiving = status['recording'], status['receiving']
+        if self.video_session and (status.get('session_id') != self.video_session or not self.video_library.is_recording):
+            self.stop_video()
         if status.get('receiver_error'):
             self.status_label.configure(text='Connection unavailable')
             self.status_dot.configure(fg=RED)
@@ -429,7 +489,7 @@ class Vroom:
             self.status_label.configure(text=('Recording' if recording else 'Paused' if status.get('auto_paused') else 'Connected') if receiving else
                                         ('Recording · waiting for game' if recording else 'Waiting for game'))
             self.status_dot.configure(fg=RED if recording else ACCENT if receiving else MUTED)
-        self.record_button.configure(text='Stop recording' if recording else 'Start recording',
+        self.record_button.configure(text='Stop drive' if recording else 'Start drive',
                                      bg=RED if recording else ACCENT)
         if self.last_recording and not recording:
             self.refresh_sessions()
@@ -464,7 +524,7 @@ class Vroom:
 
     def refresh_status_now(self):
         status = self.recorder.status()
-        self.record_button.configure(text='Stop recording' if status['recording'] else 'Start recording',
+        self.record_button.configure(text='Stop drive' if status['recording'] else 'Start drive',
                                      bg=RED if status['recording'] else ACCENT)
 
     def refresh_sessions(self, select=None):
@@ -508,7 +568,7 @@ class Vroom:
         for event in detail.get('music', []):
             label = event['title'] + ((' • ' + event['artist']) if event.get('artist') else '')
             self.music_list.insert(tk.END, format_time(event['elapsed_seconds']) + '  ' + label)
-        self.route_title.set(nice_date(s['started_at']))
+        self.route_title.set('Route replay  •  ' + nice_date(s['started_at']))
         self.metrics['Duration'].set(format_time(s['duration_seconds']))
         self.metrics['Top speed'].set(f"{s['max_speed_mph']:.0f} mph")
         self.metrics['Est. distance'].set(f"{s['distance_miles']:.1f} mi")
@@ -595,7 +655,7 @@ class Vroom:
         canvas.delete('all')
         w, h = canvas.winfo_width(), canvas.winfo_height()
         if not self.points:
-            canvas.create_text(w / 2, h / 2, text='No drive selected', fill=MUTED, font=('Segoe UI', 11))
+            canvas.create_text(w / 2, h / 2, text='Choose a drive to see your route', fill=MUTED, font=('Segoe UI', 11))
             return
         if self.map_image and self.map_bounds:
             if self.map_cache is None or self.map_cache[0] != (w, h):
@@ -648,6 +708,11 @@ class Vroom:
         if self.closed:
             return
         self.closed = True
+        try:
+            if self.video_session and not self.video_stopping:
+                self.video_library.close()
+        except (OSError, RuntimeError) as exc:
+            messagebox.showerror('Video recording', str(exc), parent=self.root)
         if self.phone_view:
             self.phone_view.close()
             self.phone_view = None
