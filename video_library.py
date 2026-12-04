@@ -107,6 +107,14 @@ class VideoLibrary:
             raise RuntimeError("FFmpeg did not produce a finalized video file")
         return path
 
+    def has_video(self, session_id):
+        """Report whether the drive has a nonempty video on disk."""
+        path = self._session_path(session_id)
+        try:
+            return path.is_file() and path.stat().st_size > 0
+        except OSError:
+            return False
+
     def playback(self, session_id):
         """Open the saved drive video in the Windows default media player."""
         path = self._session_path(session_id)
