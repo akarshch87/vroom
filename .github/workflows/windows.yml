@@ -13,13 +13,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - run: python -m unittest -v
       - name: Build launcher
         shell: pwsh
         run: .\build.ps1
+      - name: Install desktop dependencies
+        working-directory: app
+        run: npm ci
+      - name: Package Electron desktop
+        working-directory: app
+        run: npm run package
       - uses: actions/upload-artifact@v4
         with:
-          name: vroom-windows
+          name: vroom-studio-windows
+          path: app/release/vroom-win32-x64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vroom-legacy-windows
           path: |
             vroom.exe
             vroom_replay.exe

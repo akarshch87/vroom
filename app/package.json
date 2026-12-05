@@ -1,0 +1,24 @@
+{
+  "name": "vroom",
+  "version": "0.2.0",
+  "private": true,
+  "main": "main.cjs",
+  "description": "Forza drive recorder and replay studio",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --base ./",
+    "start": "electron .",
+    "package": "npm run build && node package-windows.cjs"
+  },
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "electron": "45.6.1",
+    "typescript": "5.9.3",
+    "vite": "7.2.2"
+  }
+}

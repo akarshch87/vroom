@@ -9,6 +9,28 @@ internal static class VroomLauncher
     private static void Main(string[] args)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
+        string studio = Path.Combine(root, @"app\release\vroom-win32-x64\vroom.exe");
+        bool background = Array.IndexOf(args, "--background") >= 0;
+        if (File.Exists(studio))
+        {
+            try
+            {
+                var start = new ProcessStartInfo
+                {
+                    FileName = studio,
+                    Arguments = background ? "--background" : "",
+                    WorkingDirectory = root,
+                    UseShellExecute = false
+                };
+                start.EnvironmentVariables["VROOM_DATA_DIR"] = root;
+                Process.Start(start);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, "Unable to start vroom", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return;
+        }
         string script = Path.Combine(root, "desktop.py");
         if (!File.Exists(script))
         {
@@ -20,7 +42,7 @@ internal static class VroomLauncher
             Process.Start(new ProcessStartInfo
             {
                 FileName = "pythonw.exe",
-                Arguments = "\"" + script + "\"" + (Array.IndexOf(args, "--background") >= 0 ? " --background" : ""),
+                Arguments = "\"" + script + "\"" + (background ? " --background" : ""),
                 WorkingDirectory = root,
                 UseShellExecute = false,
                 CreateNoWindow = true

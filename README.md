@@ -4,7 +4,9 @@ A Windows app for recording and replaying drives in Forza Horizon 6. Your data s
 
 ## Run
 
-Open `vroom.exe` in the app folder, or run `python desktop.py`. The launcher uses Python 3.10 or later. Keep `vroom_replay.exe` alongside the app for embedded video and its HUD. For the online Japan map and ghost exports, install Pillow with `python -m pip install Pillow`.
+Download and extract the `vroom-studio-windows` artifact from the Windows checks workflow, then open `vroom.exe` inside it. The recorder needs Python 3.10 or later on PATH. If you built the app in this repository, open the root `vroom.exe` to use the existing drive library.
+
+The desktop shell uses Electron, React, and TypeScript. The original Tkinter UI remains available through `python desktop.py` and can read the same drive library when the studio is closed.
 
 In Forza Horizon 6, open Settings, then HUD and Gameplay. Turn Data Out on and set the IP address to `127.0.0.1` and the port to `5301`. vroom and the game must run on the same PC. Open Forza setup in vroom for a reminder of these values.
 
@@ -12,7 +14,7 @@ For telemetry relay integrations, `recorder.listen` accepts an optional `forward
 
 vroom starts recording when driving data arrives. An automatic recording ends after 45 seconds without telemetry. Closing the window keeps the app running in the system tray when available, or minimized on the taskbar otherwise. Use Quit to stop it. Select Start with Windows if you want vroom to launch in the background when you sign in. If the port is in use, close the other telemetry app first. Reopening vroom while it is already running does not create another recording process.
 
-Pick a saved drive and choose Play replay. Select a telemetry gauge to plot it, and seek using the graph or timeline. The HUD switch turns the overlay on or off. Scroll Soundtrack and double-click a song to jump to when it was logged. Drive options contains the name and note editors, fastest moment, and drive details.
+Pick a saved drive and choose Play replay. Gameplay and the map follow the same timeline. Click the route, timeline, or a song to seek. Open the cockpit to see gauges and choose channels for the telemetry traces. Use Drive details to edit the name, notes, and video start offset.
 
 ## Races
 
@@ -40,11 +42,7 @@ For Spotify, create a Spotify developer application, register `http://127.0.0.1:
 
 ## Data
 
-Recordings are saved locally in `drivebook.sqlite3` inside the app folder. Video files are saved in the local `videos` folder. The online basemap requests tiles for the visible area. Distance is an estimate that skips large jumps and long gaps.
-
-## Display
-
-vroom requests per monitor DPI awareness before opening its window. Display scaling behavior can vary with the installed version of Tk.
+The standalone studio stores `drivebook.sqlite3` and the `videos` folder under `%APPDATA%\vroom`. The root launcher uses the repository folder, so it can open drives recorded with earlier versions. You can point the studio at an existing library with `--data-dir=<folder>` while the earlier vroom is closed. The online basemap requests tiles for the visible area. Distance is an estimate that skips large jumps and long gaps.
 
 ## Checks
 
@@ -52,4 +50,4 @@ Run `python -m unittest -v`. Tests use generated telemetry; compatibility with a
 
 [Forza Horizon 6 telemetry documentation](https://support.forza.net/hc/en-us/articles/51744149102611-Forza-Horizon-6-Data-Out-Documentation)
 
-Run `build.ps1` on Windows to build the launcher and its embedded video player.
+From `app`, run `npm ci` and `npm run package` with Node.js 24 and x64 Windows. The standalone package is generated at `app/release/vroom-win32-x64`. Run `build.ps1` in the repository root to compile the launcher and the legacy replay player.

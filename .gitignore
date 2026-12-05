@@ -7,3 +7,7 @@ __pycache__/
 *.exe
 *.lock
 videos/
+app/.build-tools/
+app/node_modules/
+app/dist/
+app/release/
