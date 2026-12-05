@@ -2,6 +2,8 @@
 import tkinter as tk
 from tkinter import font as tkfont
 
+from menu_tiles import squircle
+
 
 class PillButton(tk.Canvas):
     def __init__(self, parent, text, command, fill, foreground, hover, font=None, **kwargs):
@@ -14,6 +16,7 @@ class PillButton(tk.Canvas):
         self._entered = False
         self._font = font or tkfont.Font(root=parent, family='Segoe UI', size=-14, weight='bold')
         self._padding = 32
+        self._scale = 1.0
         super().__init__(parent, height=42, width=self._font.measure(text) + self._padding,
                          bg=parent.cget('bg'), highlightthickness=0, bd=0, cursor='hand2',
                          takefocus=True, **kwargs)
@@ -45,10 +48,11 @@ class PillButton(tk.Canvas):
         options.update(kwargs)
         if not options:
             return super().configure()
-        old = self._text, self._fill, self._hover, self._disabled
+        old = self._text, self._fill, self._hover, self._disabled, self._foreground
         self._text = options.pop('text', self._text)
         self._fill = options.pop('bg', self._fill)
         self._hover = options.pop('hover', self._hover)
+        self._foreground = options.pop('foreground', self._foreground)
         if 'state' in options:
             self._disabled = options.pop('state') == 'disabled'
         if old[0] != self._text:
@@ -57,12 +61,13 @@ class PillButton(tk.Canvas):
             options.update(cursor='' if self._disabled else 'hand2', takefocus=not self._disabled)
         if options:
             super().configure(**options)
-        if old != (self._text, self._fill, self._hover, self._disabled):
+        if old != (self._text, self._fill, self._hover, self._disabled, self._foreground):
             self._draw()
 
     config = configure
 
     def resize(self, scale):
+        self._scale = scale
         self._padding = round(32 * scale)
         super().configure(height=round(42 * scale),
                           width=self._font.measure(self._text) + self._padding)
@@ -73,19 +78,9 @@ class PillButton(tk.Canvas):
             return
         self.delete('all')
         w, h = max(self.winfo_width(), 2), max(self.winfo_height(), 2)
-        color = '#242938' if self._disabled else self._hover if self._entered else self._fill
+        color = '#e0e3d9' if self._disabled else self._hover if self._entered else self._fill
         focused = self.focus_get() == self and not self._disabled
-        if focused:
-            self._pill(w, h, 1, '#beccff')
-        self._pill(w, h, 3 if focused else 1, color)
+        squircle(self, 1, 1, w - 1, h - 1, 12 * self._scale, fill=color,
+                 outline='#6534b3' if focused else '', width=max(1, 2 * self._scale))
         self.create_text(w/2, h/2, text=self._text, font=self._font,
-                         fill='#8992aa' if self._disabled else self._foreground)
-
-    def _pill(self, w, h, inset, color):
-        if w <= 2 * inset or h <= 2 * inset:
-            return
-        radius = min(w, h) / 2 - inset
-        left, right = inset + radius, w - inset - radius
-        self.create_rectangle(left, inset, right, h - inset, fill=color, outline='')
-        self.create_oval(inset, inset, left + radius, h - inset, fill=color, outline='')
-        self.create_oval(right - radius, inset, w - inset, h - inset, fill=color, outline='')
+                         fill='#6a7773' if self._disabled else self._foreground)

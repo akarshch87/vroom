@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
 
 
@@ -16,8 +17,18 @@ _SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
 def find_ffmpeg():
-    """Return the FFmpeg executable on PATH, or None."""
-    return shutil.which("ffmpeg")
+    """Find the installed or app-local FFmpeg executable."""
+    installed = shutil.which("ffmpeg")
+    if installed:
+        return installed
+    local = Path(__file__).resolve().parent / "tools" / "ffmpeg.exe"
+    if local.is_file():
+        return str(local)
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        return get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        return None
 
 
 class VideoLibrary:
@@ -114,6 +125,20 @@ class VideoLibrary:
             return path.is_file() and path.stat().st_size > 0
         except OSError:
             return False
+
+    def clip_path(self, session_id):
+        return self._session_path(session_id) if self.has_video(session_id) else None
+
+    @staticmethod
+    def estimate_start(path, session):
+        """Recover the approximate start time of older Windows desktop captures."""
+        try:
+            info = path.stat()
+            created = getattr(info, 'st_birthtime', info.st_ctime)
+            offset = created - datetime.fromisoformat(session['started_at']).timestamp()
+            return min(max(0.0, offset), session['duration_seconds']) if -3 <= offset <= session['duration_seconds'] + 3 else 0.0
+        except (OSError, ValueError, OverflowError):
+            return 0.0
 
     def playback(self, session_id):
         """Open the saved drive video in the Windows default media player."""

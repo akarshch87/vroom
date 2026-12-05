@@ -16,14 +16,13 @@ jobs:
       - run: python -m unittest -v
       - name: Build launcher
         shell: pwsh
-        run: |
-          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /win32icon:vroom.ico /out:vroom.exe launcher.cs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: .\build.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: vroom-windows
           path: |
             vroom.exe
+            vroom_replay.exe
             vroom.ico
             desktop.py
             analysis_tools.py
@@ -40,6 +39,16 @@ jobs:
             details_window.py
             memories.py
             recorder.py
+            replay_map.py
+            replay_video.py
+            forza_tiles.py
+            inspector.py
+            menu_tiles.py
+            telemetry_panel.py
+            race_history.py
+            race_view.py
+            race_export.py
+            fh6_tracks.json
             stats_window.py
             telemetry.py
             music.py

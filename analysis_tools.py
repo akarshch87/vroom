@@ -2,6 +2,23 @@
 from collections import defaultdict
 
 
+def replay_summary(points, telemetry):
+    """Summarize measured speeds and game-reported power and lap times."""
+    moving_sum = covered_seconds = 0.0
+    for first, second in zip(points, points[1:]):
+        gap = second['elapsed_seconds'] - first['elapsed_seconds']
+        if 0 < gap <= 2:
+            moving_sum += gap * (first['speed_mph'] + second['speed_mph']) / 2
+            covered_seconds += gap
+    average = (moving_sum / covered_seconds if covered_seconds else
+               sum(point['speed_mph'] for point in points) / len(points) if points else None)
+    peak_watts = max((sample['power_w'] for sample in telemetry), default=0)
+    best_lap = min((sample['best_lap_s'] for sample in telemetry if sample['best_lap_s'] > 0),
+                   default=None)
+    return {'average_mph': average, 'peak_hp': peak_watts / 745.699872 if peak_watts > 0 else None,
+            'best_lap_s': best_lap}
+
+
 def lap_summary(samples):
     """Group lap observations; time is game-reported and may be incomplete."""
     laps = {}

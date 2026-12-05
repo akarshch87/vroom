@@ -46,6 +46,10 @@ class Recorder:
           artist TEXT NOT NULL, source TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS music_by_session ON music_events(session_id, elapsed_seconds);
+        CREATE TABLE IF NOT EXISTS video_offsets (
+          session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+          start_seconds REAL NOT NULL
+        );
         ''')
         # Close sessions left open by an unexpected shutdown at the last saved sample.
         incomplete = self.db.execute('''SELECT s.id, s.started_at, COALESCE(MAX(p.elapsed_seconds), 0)
@@ -68,6 +72,7 @@ class Recorder:
         self.started_monotonic = None
         self.last_saved = None
         self.latest = None
+        self.latest_packet = None
         self.last_packet = None
         self.receiver_error = None
         self.forward_error = None
@@ -110,6 +115,7 @@ class Recorder:
             self.tick(current)
             self.last_packet = current
             self.latest = point
+            self.latest_packet = data
             if self.auto_record and not self.session_id and not self.auto_paused:
                 self.start(automatic=True, current=current)
             if not self.session_id or (self.last_saved is not None and current - self.last_saved < self.interval):
@@ -163,13 +169,34 @@ class Recorder:
             self.last_packet = None
             self.latest = None
 
-    def status(self):
+    def status(self, detailed=False):
         with self.lock:
             receiving = self.last_packet is not None and time.monotonic() - self.last_packet < 3
+            latest = self.latest if receiving else None
+            if detailed and latest is not None:
+                latest = {**self.latest_packet, **latest}
             return {'receiving': receiving, 'recording': bool(self.session_id),
-                    'latest': self.latest if receiving else None,
+                    'latest': latest,
                     'session_id': self.session_id, 'receiver_error': self.receiver_error,
                     'auto_paused': self.auto_paused, 'forward_error': self.forward_error}
+
+    def capture_offset(self, session_id):
+        with self.lock:
+            if session_id != self.session_id or self.started_monotonic is None:
+                raise ValueError('Start a drive before recording video')
+            return max(0.0, time.monotonic() - self.started_monotonic)
+
+    def video_offset(self, session_id):
+        with self.lock:
+            row = self.db.execute('SELECT start_seconds FROM video_offsets WHERE session_id=?',
+                                  (session_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_video_offset(self, session_id, seconds):
+        if not math.isfinite(seconds):
+            raise ValueError('The clip start time must be a finite number')
+        with self.lock, self.db:
+            self.db.execute('INSERT OR REPLACE INTO video_offsets VALUES (?, ?)', (session_id, seconds))
 
     def sessions(self):
         with self.lock:
@@ -216,8 +243,8 @@ class Recorder:
                 self.stop(pause_auto=False)
             self.db.close()
 
-    def telemetry_samples(self, session_id):
-        """Return decoded saved packets; recordings made before packet storage return []."""
+    def telemetry_samples(self, session_id, fields=None):
+        """Decode saved packets, optionally retaining only the requested fields."""
         if not isinstance(session_id, str) or len(session_id) != 32 or any(c not in '0123456789abcdef' for c in session_id):
             return []
         with self.lock:
@@ -229,7 +256,7 @@ class Recorder:
             except (ValueError, TypeError):
                 continue
             sample['elapsed_seconds'] = elapsed
-            result.append(sample)
+            result.append(sample if fields is None else {field: sample[field] for field in fields})
         return result
 
     def telemetry_at(self, session_id, elapsed_seconds):

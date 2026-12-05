@@ -22,27 +22,29 @@ class MemoriesTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_notes_and_favorites_are_per_drive_and_partial_updates_preserve_fields(self):
-        self.assertEqual(self.memories.get(self.first), {'note': '', 'favorite': False})
+        self.assertEqual(self.memories.get(self.first), {'note': '', 'favorite': False, 'name': ''})
         self.memories.save(self.first, note='Smooth lap; try a later brake point')
         self.memories.save(self.first, favorite=True)
         self.memories.save(self.second, note='Rainy conditions')
         self.assertEqual(self.memories.get(self.first),
-                         {'note': 'Smooth lap; try a later brake point', 'favorite': True})
-        self.assertEqual(self.memories.get(self.second), {'note': 'Rainy conditions', 'favorite': False})
+                         {'note': 'Smooth lap; try a later brake point', 'favorite': True, 'name': ''})
+        self.assertEqual(self.memories.get(self.second),
+                         {'note': 'Rainy conditions', 'favorite': False, 'name': ''})
         self.memories.save(self.first, note='')
-        self.assertEqual(self.memories.get(self.first), {'note': '', 'favorite': True})
+        self.assertEqual(self.memories.get(self.first), {'note': '', 'favorite': True, 'name': ''})
 
     def test_memories_survive_restart_without_changing_recorded_sessions(self):
         before = self.recorder.sessions()
-        self.memories.save(self.first, note='Keep this route', favorite=True)
+        self.memories.save(self.first, note='Keep this route', favorite=True, name='  Sunset run  ')
         self.recorder.close()
         self.recorder = Recorder(self.path)
         self.memories = Memories(self.recorder)
-        self.assertEqual(self.memories.get(self.first), {'note': 'Keep this route', 'favorite': True})
+        self.assertEqual(self.memories.get(self.first),
+                         {'note': 'Keep this route', 'favorite': True, 'name': 'Sunset run'})
         self.assertEqual(self.recorder.sessions(), before)
 
     def test_unknown_and_malformed_ids_are_handled(self):
-        self.assertEqual(self.memories.get('bad'), {'note': '', 'favorite': False})
+        self.assertEqual(self.memories.get('bad'), {'note': '', 'favorite': False, 'name': ''})
         with self.assertRaises(ValueError):
             self.memories.save('bad', note='no')
         with self.assertRaises(ValueError):
