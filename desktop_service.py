@@ -20,6 +20,7 @@ from race_history import RaceHistory, corner_comparison, input_share, sector_com
 from recorder import Recorder, listen
 from replay_map import ReplayMap, validate_bounds
 from spotify_link import Spotify
+import startup
 from video_library import VideoLibrary, find_ffmpeg
 
 
@@ -42,6 +43,7 @@ def drive_id(value):
 
 class DesktopService:
     def __init__(self, directory, port):
+        self.directory = directory
         self.recorder = Recorder(directory / 'drivebook.sqlite3', auto_record=True)
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
@@ -231,6 +233,11 @@ class DesktopService:
             raise ValueError('Enter a different UDP port from 1 to 65535.')
         self.forward_port = port
 
+    def start_with_windows(self, enabled=None):
+        if enabled is not None:
+            startup.set_enabled(self.directory, bool(enabled))
+        return startup.enabled(self.directory)
+
     def custom_map(self):
         record = self.maps.load()
         if record:
@@ -262,6 +269,7 @@ class DesktopService:
             'raceExport': self.start_export, 'phone': self.phone_toggle, 'forward': self.forward,
             'map': self.custom_map, 'mapImport': self.import_map, 'mapClear': self.maps.clear,
             'spotify': self.spotify_connect,
+            'startup': self.start_with_windows,
             'spotifyControl': lambda action: self.spotify.control(action) if self.spotify else None,
         }
         return routes[method](*params)

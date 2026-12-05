@@ -26,7 +26,7 @@ cpSync(join(appDir, 'dist'), join(shell, 'dist'), { recursive: true });
 for (const file of [
   'analysis_tools.py', 'car_catalog.json', 'desktop_service.py', 'fh6_tracks.json', 'garage.py', 'instance.py',
   'memories.py', 'music.py', 'phone_view.py', 'race_export.py', 'race_history.py', 'recorder.py',
-  'replay_map.py', 'spotify_link.py', 'telemetry.py', 'video_library.py', 'vroom_icon.png'
+  'replay_map.py', 'spotify_link.py', 'startup.py', 'telemetry.py', 'video_library.py', 'vroom_icon.png'
 ]) copyFileSync(join(root, file), join(backend, file));
 for (const file of ['README.md', 'THIRD_PARTY_NOTICES.md']) copyFileSync(join(root, file), join(release, file));
 console.log('Packaged vroom at ' + join(release, 'vroom.exe'));

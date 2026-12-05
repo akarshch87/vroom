@@ -23,6 +23,7 @@ internal static class VroomLauncher
                     UseShellExecute = false
                 };
                 start.EnvironmentVariables["VROOM_DATA_DIR"] = root;
+                start.EnvironmentVariables["VROOM_ROOT_LAUNCHER"] = "1";
                 Process.Start(start);
             }
             catch (Exception error)

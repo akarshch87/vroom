@@ -120,6 +120,7 @@ async function videoResponse(request) {
 
 function login(enabled) {
   if (process.platform !== 'win32') return false;
+  if (process.env.VROOM_ROOT_LAUNCHER === '1') return call('startup', [enabled ?? null]);
   const args = app.isPackaged ? ['--background', '--data-dir=' + data] : [__dirname, '--background', '--data-dir=' + data];
   if (typeof enabled === 'boolean') app.setLoginItemSettings({ openAtLogin: enabled, args });
   return app.getLoginItemSettings({ args }).openAtLogin;
