@@ -204,10 +204,7 @@ h3 svg { color: var(--mint); }
 .list-row { display: flex; width: 100%; min-height: 37px; justify-content: space-between; text-align: left; white-space: normal; }
 .list-row span { color: var(--quiet); font-size: 12px; }
 .list-row time { margin-left: auto; }
-.race-toolbar, .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.race-map { overflow: hidden; }
-.race-map .route-map { height: clamp(255px, 37vh, 500px); }
-.race-controls { padding: 9px; }
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .timing-row { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 8px; background: #111923; border-radius: 12px; }
 .timing-row i { height: 28px; width: 4px; background: var(--acid); border-radius: 4px; }
 .timing-row.ghost i { background: #aabaff; }

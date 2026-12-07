@@ -1,6 +1,7 @@
 """In-app route history and synchronized two-run comparison."""
 import tkinter as tk
 from tkinter import filedialog, ttk
+from datetime import datetime
 from pathlib import Path
 import queue
 import threading
@@ -8,7 +9,7 @@ import time
 
 from forza_tiles import ForzaTiles
 from menu_tiles import Entry, INK, MUTED, VIOLET, TileGrid
-from race_history import corner_comparison, input_share, matched_point, sector_comparison
+from race_history import clock, corner_comparison, input_share, matched_point, same_course, sector_comparison
 from replay_map import project_route
 from race_export import export_ghost
 
@@ -16,6 +17,11 @@ from race_export import export_ghost
 def timecode(seconds):
     minutes, milliseconds = divmod(round(seconds * 1000), 60000)
     return f'{minutes}:{milliseconds / 1000:06.3f}'
+
+
+def attempt_label(run):
+    date = datetime.fromisoformat(run.started_at).astimezone().strftime('%b %d, %Y %H:%M:%S')
+    return f'{date}  ·  {run.verdict}  ·  {timecode(run.elapsed)}'
 
 
 def pace_color(value, magnitude, mode):
@@ -47,7 +53,7 @@ class RaceView:
         app._label(left, 'Courses', 11, VIOLET, bold=True, display=True).pack(anchor='w', pady=(0, 5))
         tools = tk.Frame(left, bg=self.bg)
         tools.pack(side='bottom', fill='x', pady=(6, 0))
-        add = app._button(tools, 'Add saved drive', self.add)
+        add = app._button(tools, 'Identify race', self.add)
         add.configure(state='normal' if app.selected_id and app.points else 'disabled')
         add.pack(fill='x')
         self.courses = TileGrid(left, self.open, app._font(14, True), app._font(11))
@@ -66,16 +72,40 @@ class RaceView:
         self.groups = self.history.groups(self.app.sessions)
         self.active_index = min(self.active_index, max(0, len(self.groups) - 1))
         self.courses.populate([
-            Entry(str(index), name, f'{len(runs)} attempts', timecode(min(run.elapsed for run in runs)))
+            Entry(str(index), name, f'{len(runs)} attempts', '')
             for index, (name, runs) in enumerate(self.groups)
         ], str(self.active_index), 'No recorded courses')
         self.open(str(self.active_index))
 
     def add(self):
-        self.history.add_drive(self.app.selected_id)
-        self.refresh()
-        if not any(run.session == self.app.selected_id for _, runs in self.groups for run in runs):
-            self.notice.configure(text='Choose a saved drive with a continuous route to add it.')
+        session = next((item for item in self.app.sessions if item['id'] == self.app.selected_id), None)
+        candidates = self.history.candidates(session) if session else []
+        if candidates:
+            self.assign(candidates)
+        else:
+            self.notice.configure(text='No race telemetry was detected in that drive.')
+
+    def assign(self, attempts):
+        routes = self.history.routes()
+        dialog = tk.Toplevel(self.body)
+        dialog.title('Identify race attempt')
+        dialog.transient(self.body.winfo_toplevel())
+        ttk.Label(dialog, text='Detected attempt').pack(anchor='w', padx=12, pady=(12, 4))
+        attempt = ttk.Combobox(dialog, values=[attempt_label(run) for run in attempts], state='readonly', width=49)
+        attempt.current(0)
+        attempt.pack(fill='x', padx=12)
+        ttk.Label(dialog, text='Official race').pack(anchor='w', padx=12, pady=(12, 4))
+        course = ttk.Combobox(dialog, values=[route['name'] for route in routes], state='readonly')
+        course.pack(fill='x', padx=12)
+
+        def save():
+            if course.current() < 0:
+                return
+            self.history.rename(attempts[attempt.current()], routes[course.current()]['id'])
+            dialog.destroy()
+            self.refresh()
+
+        ttk.Button(dialog, text='Save race', command=save).pack(anchor='e', padx=12, pady=12)
 
     def on_destroy(self, event):
         if event.widget is self.body:
@@ -88,13 +118,14 @@ class RaceView:
 
     def open(self, key):
         self.stop()
+        self.run = self.reference = None
         if self.surface:
             self.surface.close()
             self.surface = None
         for widget in self.detail.winfo_children():
             widget.destroy()
         if not self.groups:
-            self.notice = self.label(self.detail, 'FH6 events appear here once you drive them. Add a saved drive to start a custom course.', 10,
+            self.notice = self.label(self.detail, 'Named Forza races appear here when the telemetry matches the course.', 10,
                                      color=MUTED, wraplength=300, justify='left', anchor='w', width=1)
             self.notice.pack(fill='x', anchor='w')
             return
@@ -105,21 +136,10 @@ class RaceView:
         header.pack(fill='x')
         self.notice = self.label(header, name, 15, bold=True, display=True, anchor='w', width=1)
         self.notice.pack(side='left', fill='x', expand=True)
-        rename = tk.Frame(self.detail, bg=self.bg)
-        field = ttk.Entry(rename, font=self.app._font(14))
-        field.insert(0, name)
-        field.pack(side='left', fill='x', expand=True)
-
-        def save_name():
-            self.history.rename(min(runs, key=lambda run: (run.date, run.path[0].t)), field.get())
-            self.refresh()
-
-        self.app._button(rename, 'Save', save_name, primary=True).pack(side='right', padx=(5, 0))
-        self.app._button(header, 'Rename', lambda: rename.pack(fill='x', before=pickers)).pack(side='right')
+        self.app._button(header, 'Identify', lambda: self.assign([self.run])).pack(side='right')
         pickers = tk.Frame(self.detail, bg=self.bg)
         pickers.pack(fill='x', pady=4)
-        names = [f'{item.date[5:16].replace("T", " ")}  ·  {timecode(item.elapsed)}  ·  {self.car(item)}'
-                 for item in runs]
+        names = [attempt_label(item) for item in runs]
         self.pickers = []
         for label in ('Attempt', 'Reference'):
             row = tk.Frame(pickers, bg=self.bg)
@@ -131,11 +151,8 @@ class RaceView:
             picker.bind('<<ComboboxSelected>>', self.compare)
             self.pickers.append(picker)
         self.pickers[0].current(0)
-        same_car = [i for i, run in enumerate(runs) if run.car == runs[0].car]
-        best = min(same_car, key=lambda i: (runs[i].verdict == 'Finish unconfirmed', runs[i].elapsed))
-        if best == 0 and len(runs) > 1:
-            alternatives = [i for i in same_car if i != 0] or list(range(1, len(runs)))
-            best = min(alternatives, key=lambda i: (runs[i].verdict == 'Finish unconfirmed', runs[i].elapsed))
+        best = min((i for i, run in enumerate(runs) if i > 0 and run.comparable),
+                   key=lambda i: (runs[i].car != runs[0].car, runs[i].elapsed), default=0)
         self.pickers[1].current(best)
         footer = tk.Frame(self.detail, bg=self.bg)
         footer.pack(side='bottom', fill='x')
@@ -145,7 +162,8 @@ class RaceView:
         controls.pack(fill='x')
         self.play = self.app._button(controls, 'Play ghosts', self.toggle, primary=True)
         self.play.pack(side='left')
-        self.app._button(controls, 'Export 9:16', self.export).pack(side='right', padx=(5, 0))
+        self.export_button = self.app._button(controls, 'Export 9:16', self.export)
+        self.export_button.pack(side='right', padx=(5, 0))
         self.app._button(controls, 'Open replay', self.open_attempt).pack(side='right', padx=(5, 0))
         self.progress = ttk.Scale(controls, variable=self.speed, from_=0, to=1,
                                   command=lambda value: self.draw_ghosts(), style='Vroom.Horizontal.TScale')
@@ -198,21 +216,28 @@ class RaceView:
 
     def compare(self, event=None):
         self.stop()
-        self.run, self.reference = (self.runs[picker.current()] for picker in self.pickers)
-        self.map_paths = ([], [])
+        self.run, reference = (self.runs[picker.current()] for picker in self.pickers)
+        matches = (self.run.key != reference.key and self.run.comparable and reference.comparable
+                   and same_course(self.run, reference))
+        self.reference = reference if matches else None
+        self.play.configure(state='normal' if matches else 'disabled')
+        self.export_button.configure(state='normal' if matches else 'disabled')
+        self.map_paths = ()
         self.speed.set(0)
-        self.duration = max(self.run.elapsed, self.reference.elapsed)
+        self.duration = max(run.elapsed for run in self.visible_runs())
         self.progress.configure(to=max(self.duration, 0.1))
-        self.corners = corner_comparison(self.run, self.reference)
-        self.sectors = sector_comparison(self.run, self.reference)
-        a, b = input_share(self.run), input_share(self.reference)
-        self.usage.configure(text='  ·  '.join(f'{label} {first:.0%}/{second:.0%}'
-                             for label, first, second in zip(('Full gas', 'Brake', 'Coast'), a, b)))
-        best = min((run for run in self.runs if run.car == self.run.car),
-                   key=lambda run: (run.verdict == 'Finish unconfirmed', run.elapsed))
-        delta = self.run.elapsed - self.reference.elapsed
-        self.result.configure(text=f'{timecode(self.run.elapsed)} vs {timecode(self.reference.elapsed)}'
-                                   f'  ·  {delta:+.3f}s  ·  Car best {timecode(best.elapsed)}')
+        self.corners = corner_comparison(self.run, reference) if matches else []
+        self.sectors = sector_comparison(self.run, reference) if matches else []
+        a = input_share(self.run)
+        b = input_share(reference) if matches else ()
+        shares = [f'{left:.0%}/{right:.0%}' for left, right in zip(a, b)] if matches else [f'{value:.0%}' for value in a]
+        self.usage.configure(text='  ·  '.join(f'{label} {value}'
+                                               for label, value in zip(('Full gas', 'Brake', 'Coast'), shares)))
+        result = self.car(self.run)
+        if matches:
+            delta = self.run.elapsed - reference.elapsed
+            result = f'{timecode(self.run.elapsed)} vs {timecode(reference.elapsed)}  ·  {delta:+.3f}s'
+        self.result.configure(text=result)
         children = self.turns.get_children()
         if children:
             self.turns.delete(*children)
@@ -230,24 +255,32 @@ class RaceView:
         self.draw_traces()
         self.draw_ghosts()
 
+    def visible_runs(self):
+        return (self.run, self.reference) if self.reference else (self.run,)
+
     def draw_map(self):
         if not self.run:
             return
         self.surface.cancel()
         self.map.delete('all')
         width, height = self.map.winfo_width(), self.map.winfo_height()
-        points = [dict(x=p.x, z=p.z) for attempt in (self.run, self.reference) for p in attempt.path]
+        points = [dict(x=p.x, z=p.z) for attempt in self.visible_runs() for p in attempt.path]
         path = self.surface.show(points, width, height) or project_route(points, width, height)
         count = len(self.run.path)
         self.map_paths = (path[:count], path[count:])
         if not path:
             return
-        self.map.create_line(*[coordinate for p in path[count:] for coordinate in p], fill='#faf4e6', width=2)
+        if self.reference:
+            self.map.create_line(*[coordinate for p in path[count:] for coordinate in p], fill='#faf4e6', width=2)
         peak = self.run.peak
+        mode = self.mode if self.reference else 'Speed'
         for index, (point, end) in enumerate(zip(path[:count-1], path[1:count])):
-            a, b = self.run.path, self.reference.path
-            value = a[index].mph if self.mode == 'Speed' else (a[index+1].t-a[index].t)-(b[index+1].t-b[index].t)
-            self.map.create_line(*point, *end, fill=pace_color(value, peak, self.mode), width=4,
+            a = self.run.path
+            value = a[index].mph
+            if mode == 'Time delta':
+                b = self.reference.path
+                value = (clock(a[index+1])-clock(a[index])) - (clock(b[index+1])-clock(b[index]))
+            self.map.create_line(*point, *end, fill=pace_color(value, peak, mode), width=4,
                                  capstyle='round')
         for corner in self.corners:
             x, y = path[corner.turn]
@@ -255,7 +288,7 @@ class RaceView:
             self.map.create_oval(x-10, y-10, x+10, y+10, fill='#17353c', outline='#ffd070', tags=tag)
             self.map.create_text(x, y, text=str(corner.number), fill='#fff1c2', font=self.app._font(9), tags=tag)
             self.map.tag_bind(tag, '<Button-1>', lambda event, i=corner.turn: self.seek_index(i))
-        legend = 'Low speed  ·  Medium  ·  High' if self.mode == 'Speed' else 'Mint gains time  ·  Pink loses time'
+        legend = 'Low speed  ·  Medium  ·  High' if mode == 'Speed' else 'Mint gains time  ·  Pink loses time'
         self.map.create_rectangle(7, height-23, min(width-6, 235), height-5, fill='#17353c', outline='')
         self.map.create_text(12, height-14, text=legend, anchor='w', fill='#fff1c2',
                              font=self.app._font(11))
@@ -269,7 +302,7 @@ class RaceView:
         pad = 10
         if w < 35 or h < 40:
             return
-        both = self.run.path + self.reference.path
+        both = [point for run in self.visible_runs() for point in run.path]
         channels = (('Speed', 'mph', max(self.run.peak, self.reference.peak, 1), '#73edce'),
                     ('Throttle', 'throttle', 1, '#8ccaff'), ('Brake', 'brake', 1, '#ff859e'),
                     ('RPM', 'rpm', max(1, max(p.rpm for p in both)), '#ffcb78'),
@@ -281,7 +314,9 @@ class RaceView:
             self.scope.create_text(pad, top + 5, text=label, anchor='nw', fill='#e0eada',
                                    font=self.app._font(11, True))
             self.scope.create_line(pad, bottom - pad, w - pad, bottom - pad, fill='#46666a')
-            for run, color in ((self.reference, '#a0aead'), (self.run, tint)):
+            for run, color in zip(self.visible_runs(), (tint, '#a0aead')):
+                if len(run.path) < 2:
+                    continue
                 points = [(pad + index * (w - 2 * pad) / (len(run.path)-1),
                            bottom - pad - ((getattr(point, key) + 1) / 2 if key == 'steering'
                                            else getattr(point, key) / maximum) * max(1, height - 23))
@@ -294,7 +329,7 @@ class RaceView:
         self.seek_index(round((count - 1) * fraction))
 
     def seek_index(self, index):
-        self.speed.set(self.run.path[index].t - self.run.path[0].t)
+        self.speed.set(clock(self.run.path[index]) - clock(self.run.path[0]))
         self.draw_ghosts()
 
     def draw_ghosts(self):
@@ -303,7 +338,7 @@ class RaceView:
         self.map.delete('ghost')
         seconds = self.speed.get()
         values = []
-        for run, path, fill in zip((self.run, self.reference), self.map_paths, ('#62f5cc', '#fff3ab')):
+        for run, path, fill in zip(self.visible_runs(), self.map_paths, ('#62f5cc', '#fff3ab')):
             index, following, mix = matched_point(run, seconds)
             position = run.path[index].mph * (1-mix) + run.path[following].mph * mix
             values.append(position)
@@ -311,11 +346,12 @@ class RaceView:
                 a, b = path[index], path[following]
                 x, y = a[0]*(1-mix)+b[0]*mix, a[1]*(1-mix)+b[1]*mix
                 self.map.create_oval(x-5, y-5, x+5, y+5, fill=fill, outline='#182a34', tags='ghost')
-        self.output.configure(text=f'{timecode(seconds)}  ·  {values[0]:.0f} / {values[1]:.0f} mph  ·  {self.run.verdict}')
+        speeds = ' / '.join(f'{value:.0f}' for value in values)
+        self.output.configure(text=f'{timecode(seconds)}  ·  {speeds} mph  ·  {self.run.verdict}')
         self.scope.delete('cursor')
         index, following, fraction = matched_point(self.run, seconds)
         w = self.scope.winfo_width()
-        x = 10 + (index + fraction) * max(1, w - 20) / (len(self.run.path) - 1)
+        x = 10 + (index + fraction) * max(1, w - 20) / max(1, len(self.run.path) - 1)
         self.scope.create_line(x, 0, x, self.scope.winfo_height(), fill='#fff3ab', tags='cursor')
 
     def corner_detail(self, event=None):
@@ -325,13 +361,14 @@ class RaceView:
         if selected[0].startswith('S'):
             start, end, delta = self.sectors[int(selected[0][1:])-1]
             self.seek_index(start)
-            self.corner_notice.configure(text=f'{selected[0]} · {self.run.path[end].t-self.run.path[start].t:.2f}s · {delta:+.2f}s vs reference')
+            duration = clock(self.run.path[end]) - clock(self.run.path[start])
+            self.corner_notice.configure(text=f'{selected[0]} · {duration:.2f}s · {delta:+.2f}s vs reference')
             return
         corner = self.corners[int(selected[0])-1]
         self.seek_index(corner.turn)
         before, after = self.run.path[corner.start], self.run.path[corner.end]
         packet = self.app.recorder.telemetry_at(self.run.session, self.run.path[corner.turn].t)
-        detail = f'T{corner.number} · {after.t-before.t:.2f}s · entry {before.mph:.0f} mph'
+        detail = f'T{corner.number} · {clock(after)-clock(before):.2f}s · entry {before.mph:.0f} mph'
         if packet:
             wheel_names = ('front_left', 'front_right', 'rear_left', 'rear_right')
             stats = ('tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m')
@@ -341,9 +378,10 @@ class RaceView:
         self.corner_notice.configure(text=detail)
 
     def open_attempt(self, event=None):
-        target = self.run.path[0].t + self.speed.get()
+        before, after, mix = matched_point(self.run, self.speed.get())
+        target = self.run.path[before].t * (1 - mix) + self.run.path[after].t * mix
         self.app.open_session(self.run.session)
-        self.app._seek(min(target, self.run.path[-1].t))
+        self.app._seek(max(self.run.start_seconds, min(target, self.run.end_seconds)))
 
     def toggle(self):
         if self.running:

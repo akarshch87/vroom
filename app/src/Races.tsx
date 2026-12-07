@@ -1,130 +1,172 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, Flag, Pencil, Play, Pause } from 'lucide-react';
-import { call, clock, date, delta, number, racePoints, valueAt, type Comparison, type MapImage, type Race, type Run, type State } from './model';
+import { ArrowUpRight, Download, Flag, MapPin, Timer } from 'lucide-react';
+import { Replay } from './Replay';
 import { RouteMap } from './RouteMap';
+import { call, clock, delta, indexAt, number, raceDate, racePoints, raceStatus, valueAt,
+  type Comparison, type Drive, type MapImage, type Race, type RaceSelection, type Run, type State } from './model';
+import './races.css';
 
-export function Races({ custom, state, fail, openDrive }: { custom: MapImage | null; state: State | null;
-  fail: (error: unknown) => void; openDrive: (id: string) => void }) {
-  const [groups, setGroups] = useState<Race[]>([]);
-  const [groupId, setGroupId] = useState('');
-  const [runId, setRunId] = useState('');
-  const [refId, setRefId] = useState('');
-  const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [time, setTime] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [rename, setRename] = useState(false);
-  const [name, setName] = useState('');
-  const [finishedLoading, setFinishedLoading] = useState(false);
-  const group = groups.find(item => item.id === groupId) ?? groups[0];
-  const run = group?.runs.find(item => item.key === runId) ?? group?.runs[0];
-  const timed = (item: Run) => item.verdict === 'Timed lap' || item.verdict === 'Finish detected';
-  const fastest = (runs: Run[]) => runs.filter(timed).sort((a, b) => a.elapsed - b.elapsed)[0];
-  const alternatives = group?.runs.filter(item => item.key !== run?.key) ?? [];
-  const reference = alternatives.find(item => item.key === refId) ?? fastest(alternatives.filter(item => item.car === run?.car))
-    ?? fastest(alternatives) ?? alternatives[0];
-  const bests = new Map<number, Run>();
-  for (const attempt of group?.runs ?? []) {
-    const old = bests.get(attempt.car);
-    if (timed(attempt) && (!old || old.elapsed > attempt.elapsed)) bests.set(attempt.car, attempt);
-  }
-  const points = useMemo(() => run ? racePoints(run) : [], [run]);
-  const ghost = useMemo(() => reference ? racePoints(reference) : undefined, [reference]);
-  const differences = useMemo(() => ghost?.length === points.length ? points.map((p, i) => p.elapsed_seconds - ghost[i].elapsed_seconds) : undefined, [points, ghost]);
+const carName = (run: Run) => run.car_name || (run.car == null ? 'Unknown car' : `Car ${run.car}`);
+const attemptLabel = (run: Run) => `${raceDate(run.started_at)} · ${raceStatus[run.status]} · ${clock(run.elapsed, true)}`;
+
+function RaceReplay({ group, run, drive, custom, state, fail }: { group: Race; run: Run; drive: Drive;
+  custom: MapImage | null; state: State | null; fail: (error: unknown) => void }) {
+  const [referenceId, setReferenceId] = useState('');
+  const [requested, setRequested] = useState<{ time: number }>();
+  const [position, setPosition] = useState(run.start_seconds);
+  const [result, setResult] = useState<{ key: string; data?: Comparison }>();
+  const alternatives = run.comparable ? group.runs.filter(item => item.comparable && item.key !== run.key) : [];
+  const ranked = [...alternatives].sort((a, b) => Number(b.car === run.car) - Number(a.car === run.car) || a.elapsed - b.elapsed);
+  const reference = alternatives.find(item => item.key === referenceId) ?? ranked[0];
+  const comparisonKey = reference ? `${run.key}|${reference.key}` : '';
+  const comparison = result?.key === comparisonKey ? result.data : undefined;
+  const range = useMemo(() => ({ start: run.start_seconds, end: run.end_seconds }), [run.start_seconds, run.end_seconds]);
+  const replayDrive = useMemo(() => !run.video && drive.clip ? { ...drive, clip: null } : drive, [drive, run.video]);
+  const points = useMemo(() => racePoints(run), [run]);
+  const recordedRoute = useMemo(() => drive.points.filter(point => point.elapsed_seconds >= range.start && point.elapsed_seconds <= range.end)
+    .map(point => ({ ...point, elapsed_seconds: point.elapsed_seconds - range.start })), [drive.points, range]);
+  const activePoints = useMemo(() => racePoints(run, true), [run]);
+  const ghost = useMemo(() => reference ? racePoints(reference, true) : undefined, [reference]);
+  const differences = useMemo(() => ghost?.length === activePoints.length
+    ? activePoints.map((point, i) => point.elapsed_seconds - ghost[i].elapsed_seconds) : undefined, [activePoints, ghost]);
   const markers = useMemo(() => comparison?.corners.map(corner => ({ index: corner.turn, label: String(corner.number) })), [comparison]);
-  const end = Math.max(.01, points.at(-1)?.elapsed_seconds ?? 0, ghost?.at(-1)?.elapsed_seconds ?? 0);
+  const moments = useMemo(() => [
+    { time: run.start_seconds, label: 'Race start' },
+    { time: run.end_seconds, label: { finished: 'Finish', restarted: 'Restart', incomplete: 'Attempt ended' }[run.status] }
+  ], [run.start_seconds, run.end_seconds, run.status]);
 
-  const reload = () => call<Race[]>('races').then(setGroups).catch(fail).finally(() => setFinishedLoading(true));
-  useEffect(() => { void reload(); }, []);
   useEffect(() => {
-    if (!run || !reference) return;
+    if (!reference) return;
     let active = true;
-    call<Comparison>('compare', run.key, reference.key).then(data => { if (active) setComparison(data); }).catch(fail);
+    void call<Comparison>('compare', run.key, reference.key).then(data => {
+      if (active) setResult({ key: comparisonKey, data });
+    }).catch(error => {
+      if (active) { setResult({ key: comparisonKey }); fail(error); }
+    });
     return () => { active = false; };
-  }, [run, reference]);
-  useEffect(() => {
-    if (!playing) return;
-    let frame: number;
-    let last = performance.now(), elapsed = 0;
-    const step = (now: number) => {
-      if (now - last >= 45) {
-        elapsed = (now - last) / 1000;
-        last = now;
-        const increment = elapsed;
-        setTime(prev => Math.min(end, prev + increment));
-      }
-      frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, end]);
-  useEffect(() => { if (time >= end) setPlaying(false); }, [time, end]);
-  const reset = () => { setTime(0); setPlaying(false); setComparison(null); };
-  if (!group || !run) return <div className="card empty roomy"><Flag size={35} /><strong>{finishedLoading ? 'No race attempts yet' : 'Loading race history…'}</strong>
-    {finishedLoading && <span>Play a race with Data Out on, or add a saved drive from its replay.</span>}</div>;
+  }, [run.key, reference?.key, comparisonKey, fail]);
 
-  return <div className="race-page">
-    <div className="race-toolbar">
-      <select aria-label="Race or route" value={group.id} onChange={e => { reset(); setGroupId(e.target.value); setRunId(''); setRefId(''); }}>
-        {groups.map(item => <option key={item.id} value={item.id}>{item.name} · {item.runs.length}</option>)}
-      </select>
-      {rename ? <form onSubmit={event => {
-        event.preventDefault();
-        void call('raceName', run.key, name).then(() => { setRename(false); return reload(); }).catch(fail);
-      }} className="inline-form"><input aria-label="Race name" value={name} onChange={e => setName(e.target.value)} maxLength={80} />
-        <button className="primary">Save</button><button type="button" onClick={() => setRename(false)}>Cancel</button></form>
-        : <button onClick={() => { setName(group.name); setRename(true); }}><Pencil size={15} /> Rename route</button>}
-      <button disabled={!reference || !state?.ffmpeg || state.export?.state === 'running'}
-        onClick={() => reference && window.vroom.exportRace(group.name, run.key, reference.key).catch(fail)}><Download size={15} /> Export ghost</button>
-    </div>
-    {state?.export && <p className="export-state">{state.export.state === 'running' ? 'Exporting ghost replay…'
-      : state.export.state === 'done' ? 'Saved ' + state.export.name : state.export.message}</p>}
-    <div className="race-grid">
-      <section className="card race-map">
-        <header className="panel-heading"><h3><Flag size={16} /> {group.name}</h3><span>{number(run.length / 1609.344, 2)} mi</span></header>
-        <RouteMap key={group.id} points={points} other={ghost} differences={differences}
-          markers={reference ? markers : undefined} time={time} seek={setTime} custom={custom} />
-        <div className="transport race-controls">
-          <button className="primary" onClick={() => { if (time >= end) setTime(0); setPlaying(!playing); }}>
-            {playing ? <Pause size={16} /> : <Play size={16} />}{playing ? 'Pause' : 'Play ghost'}
-          </button>
-          <input type="range" aria-label="Ghost position" min={0} max={end} step={0.01} value={time}
-            onChange={e => setTime(Number(e.target.value))} />
-          <output>{clock(time, true)}</output>
-        </div>
-      </section>
+  const gameClock = (wallTime: number) => {
+    const index = indexAt(points, wallTime);
+    if (index < 0) return 0;
+    const current = activePoints[index].elapsed_seconds;
+    const next = points[index + 1];
+    if (!next || next.elapsed_seconds <= points[index].elapsed_seconds) return current;
+    const fraction = (wallTime - points[index].elapsed_seconds) / (next.elapsed_seconds - points[index].elapsed_seconds);
+    return current + (activePoints[index + 1].elapsed_seconds - current) * fraction;
+  };
+  const jump = (index: number) => {
+    const point = points[index];
+    if (point) setRequested({ time: range.start + point.elapsed_seconds });
+  };
+  const exportState = state?.export;
+  return <>
+    <Replay drive={replayDrive} custom={custom} range={range} moments={moments} seekRequest={requested}
+      onPositionChange={reference ? setPosition : undefined}
+      route={(time: number, seek: (seconds: number) => void) => <section className="card stage-card">
+        <header className="panel-heading"><h3><MapPin size={16} /> Race route</h3><span>{number(run.length / 1609.344, 2)} mi</span></header>
+        <RouteMap points={comparison || !recordedRoute.length ? points : recordedRoute} other={comparison ? ghost : undefined}
+          differences={comparison ? differences : undefined} markers={markers} custom={custom}
+          time={time - range.start} otherTime={gameClock(time - range.start)} seek={offset => seek(range.start + offset)} />
+      </section>} />
+    {reference && <div className="race-grid race-comparison">
       <section className="card list-panel timing">
-        <h3>Timing tower</h3>
-        <div className="timing-row"><i /><div><strong>{run.car_name || 'Car ' + run.car}</strong><span>Selected run · {run.verdict}</span></div>
-          <b>{number(valueAt(points, time)?.speed_mph)} mph</b></div>
-        <div className="timing-row ghost"><i /><div><strong>{reference?.car_name || (reference ? 'Car ' + reference.car : 'Reference run')}</strong>
-          <span>{reference ? date(reference.date) : 'Record another attempt to compare'}</span></div><b>{number(ghost && valueAt(ghost, time)?.speed_mph)} mph</b></div>
-        {!!alternatives.length && <select aria-label="Reference run" value={reference?.key ?? ''} onChange={e => { reset(); setRefId(e.target.value); }}>
-          {alternatives.map(item => <option key={item.key} value={item.key}>{clock(item.elapsed, true)} · {item.car_name || 'Car ' + item.car} · {date(item.date)}</option>)}
-        </select>}
-        <button onClick={() => openDrive(run.session)}>Open full drive</button>
-        <div className="mini-metrics"><span>Top speed <b>{number(run.peak)} mph</b></span>
-          <span>Full throttle <b>{number(run.inputs[0] * 100)}%</b></span><span>Braking <b>{number(run.inputs[1] * 100)}%</b></span></div>
-      </section>
-    </div>
-    <div className="race-grid">
-      <section className="card list-panel">
-        <h3>Attempts</h3>
-        {group.runs.map(item => <button className={'list-row ' + (item.key === run.key ? 'selected' : '')} key={item.key}
-          onClick={() => { reset(); setRunId(item.key); setRefId(''); }}>
-          <b>{clock(item.elapsed, true)}</b><span>{item.car_name || 'Car ' + item.car}</span>
-          <span>{bests.get(item.car)?.key === item.key ? 'Car best' : item.verdict}</span><time>{date(item.date)}</time>
-        </button>)}
+        <h3><Timer size={17} /> Compare finished attempts</h3>
+        <label className="race-field">Reference attempt
+          <select value={reference.key} onChange={event => setReferenceId(event.target.value)}>
+            {alternatives.map(item => <option key={item.key} value={item.key}>{attemptLabel(item)} · {carName(item)}</option>)}
+          </select>
+        </label>
+        <div className="timing-row"><i /><div><strong>{carName(run)}</strong><span>Selected attempt</span></div>
+          <b>{number(valueAt(points, position - range.start)?.speed_mph)} mph</b></div>
+        <div className="timing-row ghost"><i /><div><strong>{carName(reference)}</strong><span>Reference attempt</span></div>
+          <b>{number(ghost && valueAt(ghost, gameClock(position - range.start))?.speed_mph)} mph</b></div>
+        <button className="race-export" disabled={!comparison || !state?.ffmpeg || exportState?.state === 'running'}
+          onClick={() => { void window.vroom.exportRace(group.name, run.key, reference.key).catch(fail); }}><Download size={15} /> Export ghost</button>
+        {exportState && <p className="export-state" role="status">{exportState.state === 'running' ? 'Exporting ghost replay.'
+          : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message}</p>}
       </section>
       <section className="card list-panel">
-        <h3>Sector & corner deltas</h3>
-        {reference && comparison ? <>
-          {comparison.sectors.map(([start, , change], i) => <button className="list-row" key={start} onClick={() => setTime(points[start]?.elapsed_seconds ?? 0)}>
+        <h3>Sector and corner deltas</h3>
+        {comparison ? <>
+          {comparison.sectors.map(([start, , change], i) => <button type="button" className="list-row" key={start} onClick={() => jump(start)}>
             <b>Sector {i + 1}</b><strong className={change < 0 ? 'gain' : 'loss'}>{delta(change)}</strong></button>)}
-          {comparison.corners.map(corner => <button className="list-row corner" key={corner.number} onClick={() => setTime(points[corner.turn]?.elapsed_seconds ?? 0)}>
+          {comparison.corners.map(corner => <button type="button" className="list-row" key={corner.number} onClick={() => jump(corner.turn)}>
             <b>Turn {corner.number}</b><span>Apex {number(corner.apex_mph)} / {number(corner.best_apex_mph)} mph</span>
             <strong className={corner.delta < 0 ? 'gain' : 'loss'}>{delta(corner.delta)}</strong></button>)}
-        </> : <p className="muted">Two attempts are needed to calculate deltas.</p>}
+        </> : <p className="muted">{result?.key === comparisonKey ? 'Could not load comparison' : 'Loading comparison…'}</p>}
       </section>
-    </div>
+    </div>}
+  </>;
+}
+
+export function Races({ custom, state, fail, openDrive, selected, select, revision }: {
+  custom: MapImage | null; state: State | null; fail: (error: unknown) => void;
+  openDrive: (id: string, time: number) => void; selected: RaceSelection;
+  select: (value: RaceSelection) => void; revision: number;
+}) {
+  const [groups, setGroups] = useState<Race[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [driveResult, setDriveResult] = useState<{ session: string; drive?: Drive }>();
+  const group = groups.find(item => item.runs.some(run => run.key === selected.attempt))
+    ?? groups.find(item => item.id === selected.raceId) ?? groups[0];
+  const run = group?.runs.find(item => item.key === selected.attempt) ?? group?.runs[0];
+  const session = run?.session;
+  const video = run?.video;
+  const drive = driveResult?.session === session ? driveResult?.drive : undefined;
+
+  useEffect(() => {
+    let active = true;
+    void call<Race[]>('races').then(items => {
+      if (active) setGroups(items.filter(item => item.runs.length).sort((a, b) => a.name.localeCompare(b.name)));
+    }).catch(error => { if (active) fail(error); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [revision, fail]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    void call<Drive>('drive', session).then(data => {
+      if (active) setDriveResult({ session, drive: data });
+    }).catch(error => {
+      if (active) { setDriveResult({ session }); fail(error); }
+    });
+    return () => { active = false; };
+  }, [session, video, revision, fail]);
+
+  if (!group || !run) return <div className="card empty roomy"><Flag size={35} />
+    <strong>{loading ? 'Loading race history…' : 'No named race attempts yet'}</strong>
+    {!loading && <span>Start an official race in Forza with Data Out enabled.</span>}
+  </div>;
+
+  const unavailable = (selected.raceId && !groups.some(item => item.id === selected.raceId))
+    || (selected.attempt && run.key !== selected.attempt);
+  return <div className="race-page race-review">
+    <section className="card race-picker" aria-label="Race review selection">
+      <label className="race-field">Race
+        <select value={group.id} onChange={event => {
+          const race = groups.find(item => item.id === event.target.value);
+          if (race) select({ raceId: race.id, attempt: race.runs[0]?.key });
+        }}>
+          {groups.map(item => <option key={item.id} value={item.id}>{item.name} · {item.runs.length} {item.runs.length === 1 ? 'attempt' : 'attempts'}</option>)}
+        </select>
+      </label>
+      <label className="race-field">Attempt
+        <select value={run.key} onChange={event => select({ raceId: group.id, attempt: event.target.value })}>
+          {group.runs.map(item => <option key={item.key} value={item.key}>{attemptLabel(item)}</option>)}
+        </select>
+      </label>
+      <button type="button" className="race-open-drive" onClick={() => openDrive(run.session, run.start_seconds)}>
+        <ArrowUpRight size={16} /> Open full drive
+      </button>
+      <div className="race-selection-meta">
+        <strong>{carName(run)}</strong><span>{run.video ? 'Gameplay and telemetry' : 'Telemetry recorded'}</span>
+      </div>
+    </section>
+    {unavailable && <p className="notice" role="status">That race or attempt is no longer available. Select an attempt to review it.</p>}
+    {drive ? <RaceReplay key={run.key} group={group} run={run} drive={drive} custom={custom} state={state} fail={fail} />
+      : <div className="card empty roomy"><Flag size={35} /><strong>
+        {driveResult?.session === session ? 'Could not load race replay' : 'Loading race replay…'}
+      </strong></div>}
   </div>;
 }

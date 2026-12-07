@@ -1,10 +1,14 @@
+import json
+import socket
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from analysis_tools import garage_summary, lap_summary
 from garage import Garage
-from recorder import Recorder
+from recorder import Recorder, demo_packet, listen
 from spotify_link import Spotify
 from phone_view import PhoneView
 from urllib.request import urlopen
@@ -48,19 +52,47 @@ class ExploreTests(unittest.TestCase):
         with self.assertRaises(ValueError): Spotify('bad id')
         with self.assertRaises(ValueError): Spotify('valid').control('destroy')
 
-    def test_phone_view_requires_secret_and_only_exposes_live_sample(self):
-        class FakeRecorder:
-            def status(self):
-                return {'latest': {'speed_mph': 50, 'gear': 3}, 'session_id': 'private'}
-        phone = PhoneView(FakeRecorder())
-        phone.thread.start()
-        address = f'http://127.0.0.1:{phone.server.server_port}'
-        try:
-            with self.assertRaises(HTTPError):
-                urlopen(address + '/data?token=wrong', timeout=3)
-            with urlopen(address + '/data?token=' + phone.secret, timeout=3) as response:
-                body = response.read().decode()
-                self.assertIn('speed_mph', body)
-                self.assertNotIn('session_id', body)
-        finally:
-            phone.close()
+    def test_phone_stream_shows_live_udp_telemetry_and_clears_idle_samples(self):
+        def event(response):
+            for line in response:
+                if line.startswith(b'data: '):
+                    return json.loads(line[6:])
+            self.fail('Live telemetry stream ended before the next event.')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = Recorder(Path(tmp) / 'drivebook.sqlite3', auto_record=True)
+            phone = PhoneView(recorder)
+            bound = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            bound.bind(('127.0.0.1', 0))
+            udp_address = bound.getsockname()
+            cancel = threading.Event()
+            receiver = threading.Thread(target=listen, args=(recorder, 0, cancel, bound), daemon=True)
+            receiver.start()
+            phone.thread.start()
+            phone.publisher.start()
+            address = f'http://127.0.0.1:{phone.server.server_port}'
+            try:
+                for path in ('/data', '/stream'):
+                    with self.assertRaises(HTTPError) as failure:
+                        urlopen(address + path + '?token=wrong', timeout=3)
+                    self.assertEqual(failure.exception.code, 404)
+                with urlopen(address + '/stream?token=' + phone.secret, timeout=3) as stream:
+                    self.assertEqual(event(stream), {'latest': None})
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                        sender.sendto(demo_packet(42), udp_address)
+                    frame = event(stream)
+                    self.assertEqual(set(frame), {'latest'})
+                    self.assertEqual(frame['latest']['timestamp_ms'], 2100)
+                    self.assertEqual(frame['latest']['rpm_max'], 9000)
+                    self.assertEqual(frame['latest']['tire_temperature_front_left'], 80)
+                    self.assertNotIn('position_x_m', frame['latest'])
+                    with urlopen(address + '/data?token=' + phone.secret, timeout=3) as response:
+                        self.assertEqual(json.load(response), frame)
+                    with recorder.lock:
+                        recorder.last_packet = time.monotonic() - 4
+                    self.assertEqual(event(stream), {'latest': None})
+            finally:
+                phone.close()
+                cancel.set()
+                receiver.join(2)
+                recorder.close()

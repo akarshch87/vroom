@@ -1,6 +1,6 @@
 # vroom
 
-A Windows app for recording and replaying drives in Forza Horizon 6. Your data stays on your computer.
+A Windows app for recording and replaying drives in Forza Horizon 6. Drives are stored locally by default.
 
 ## Run
 
@@ -14,11 +14,13 @@ For telemetry relay integrations, `recorder.listen` accepts an optional `forward
 
 vroom starts recording when driving data arrives. An automatic recording ends after 45 seconds without telemetry. Closing the window keeps the app running in the system tray when available, or minimized on the taskbar otherwise. Use Quit to stop it. Select Start with Windows if you want vroom to launch in the background when you sign in. If the port is in use, close the other telemetry app first. Reopening vroom while it is already running does not create another recording process.
 
-Pick a saved drive and choose Play replay. Gameplay and the map follow the same timeline. Click the route, timeline, or a song to seek. Open the cockpit to see gauges and choose channels for the telemetry traces. Use Drive details to edit the name, notes, and video start offset.
+Pick a saved drive and choose Play replay. Gameplay, telemetry, and the route share a drive clock. Click a marker, a song, or a point on the route to seek. Nearby moments share a numbered marker and remain individually selectable. Scroll over the map to zoom around the pointer. **Center on car** keeps the current zoom, and **Fit entire route** shows the whole drive. Use Drive details to edit the name, notes, and video start offset.
+
+Gameplay can go fullscreen and zoom up to 4×. Drag a zoomed video to pan. The optional HUD adds inputs, power, boost, and G-forces in the upper right. On the telemetry traces, drag to scrub, scroll to zoom, and switch to **Pan** to move the visible time window. **Follow** keeps the playhead in view.
 
 ## Races
 
-Races groups runs passively from saved event telemetry and compares attempts over the same distance. vroom suggests names using a public catalog of measured FH6 course fingerprints. Rename a course if the suggested match is wrong or record a custom course using Add saved drive. The catalog identifies courses from their start and extent. The lines and ghosts are drawn from your recorded telemetry.
+Race Log groups recognized race attempts by course. Use **Race** and **Attempt** to pick a dated run, including restarts. The recording opens at the start of the attempt with its telemetry and route. **Open full drive** keeps the same timestamp. vroom detects events from telemetry and matches courses against a catalog of measured FH6 routes. Unmatched attempts stay out of the log. You can assign an unmatched event to a known course in **Drive details**.
 
 Pick an attempt and reference to compare pace, three distance sectors, and detected corners. Compare elapsed time, apex and exit speeds, braking, and individual tire readings at the corner. Map can color the line by speed or time delta. Play ghosts to compare both attempts on one clock. Export 9:16 renders a vertical MP4 using FFmpeg. Live shows a tachometer, shift lights, a G-force trail, and pace against a matching same-car timed lap when available.
 
@@ -30,9 +32,9 @@ Garage groups saved drives by car. Garage, Lifetime stats, Drive details, Lap hi
 
 The route loads the FH6 Japan map from MapGenie and places the replay marker using the game's world coordinates. If tiles are unavailable, you can still see the route trace. Settings → Route map can retry the online map or import a north-up Forza PNG. Match two landmarks on the selected drive or enter the four map bounds. The imported image and alignment are saved in your local database.
 
-Record video captures the Windows desktop without audio and uses FFmpeg from PATH, `tools/ffmpeg.exe`, or `python -m pip install imageio-ffmpeg`. Borderless windowed mode works best for capture. A saved clip opens beside its drive route. New clips record where video capture started on the drive clock. vroom estimates that offset for older clips. Use Drive options → Adjust video sync to correct it by entering the drive time that matches the first video frame.
+Record video captures the Windows desktop without audio and uses FFmpeg from PATH, `tools/ffmpeg.exe`, or `python -m pip install imageio-ffmpeg`. NVIDIA hardware encoding targets 60 fps, with a 30 fps software fallback. Capture can start during an active drive or wait for the next drive. Borderless windowed mode works best for capture. A saved clip opens beside its drive route. New clips record where video capture started on the drive clock. vroom estimates that offset for older clips. In **Drive details**, adjust **Video starts at** by entering the drive time that matches the first video frame.
 
-Forward telemetry under Settings can send incoming datagrams to a different port on the same computer for other telemetry tools. Forwarding is off by default and resets when vroom exits. Phone view is an optional live speed and gear display on your local network. Open its private link on your phone using the same Wi-Fi; close the window to stop sharing. It uses unencrypted HTTP, so only use it on a network you trust and do not share the link.
+Forward telemetry under Settings can send incoming datagrams to a different port on the same computer for other telemetry tools. Forwarding is off by default and resets when vroom exits. Turn on **Phone view** in Settings and open its private link on a phone connected to the same Wi-Fi. The dashboard streams live Forza telemetry up to 30 times per second. Choose your instruments and speed units in **Customize**. One instrument fills the dashboard, and **Everything** fits all 12 on a single screen. The browser remembers your choices for that computer's address. Turn off Phone view to stop sharing. Use the private HTTP link on a network you trust.
 
 ## Music
 
@@ -43,6 +45,12 @@ For Spotify, create a Spotify developer application, register `http://127.0.0.1:
 ## Data
 
 The standalone studio stores `drivebook.sqlite3` and the `videos` folder under `%APPDATA%\vroom`. The root launcher uses the repository folder, so it can open drives recorded with earlier versions. You can point the studio at an existing library with `--data-dir=<folder>` while the earlier vroom is closed. The online basemap requests tiles for the visible area. Distance is an estimate that skips large jumps and long gaps.
+
+To store new gameplay videos in Google Drive, sign in to Drive for desktop and choose **Settings → Recording storage → Choose Google Drive folder** in vroom. Select a folder under Google Drive in File Explorer. Stream files mode frees disk space as Drive manages its cache. Check Drive for desktop for upload progress and allow space for the recording and Drive's cache while saving. [Google Drive streaming settings](https://support.google.com/drive/answer/13470231)
+
+vroom records to a local file, then hands the finished MP4 to Drive for desktop. If the folder is unavailable or the transfer fails, vroom keeps the local MP4 and shows a message. Existing clips and the telemetry database stay where they are when you change the setting. Clips saved in Drive play when their original Drive folder is accessible.
+
+Select **Archive existing recordings** to also move completed videos from this PC into the selected folder. vroom keeps the local video if its copy fails and preserves the video start offset. The Google Drive app manages the upload after vroom saves each file.
 
 ## Checks
 

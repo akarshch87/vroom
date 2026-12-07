@@ -35,7 +35,10 @@ class VideoLibraryTests(unittest.TestCase):
     def test_capture_is_bound_to_drive_and_can_be_played(self):
         proc = self.lib.start(self.session)
         self.assertIn("-n", proc.args)
-        self.assertIn("gdigrab", proc.args)
+        self.assertIn("h264_nvenc", proc.args)
+        info = self.lib.capture_info(self.session)
+        self.assertEqual(info.target_fps, 60)
+        self.assertFalse(self.lib.has_video(self.session))
         self.assertNotIn("-t", proc.args)
         self.assertTrue(self.lib.is_recording)
         output = self.lib.stop()

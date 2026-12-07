@@ -8,18 +8,29 @@ export type Song = Timed & { title: string; artist: string; state: string };
 export type Drive = { session: Session; name: string; note: string; favorite: boolean;
   music: Song[]; points: Point[]; telemetry: Sample[]; clip: { offset: number; estimated: boolean } | null;
   summary: { average_mph: number | null; peak_hp: number | null; best_lap_s: number | null };
+  moments?: { time: number; label: string; detail?: string }[];
   laps: { lap: number; start: number; max_speed_mph: number; best_lap_s: number | null }[] };
 export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number;
   receiver_error: string | null; forward_error: string | null; capture: string | null; saving: boolean;
   latest: Sample | null; ffmpeg: boolean; notice: string | null; spotify: string; phone_url: string | null;
-  forward_port: number | null; export: { state: string; name?: string; message?: string } | null };
+  forward_port: number | null; export: { state: string; name?: string; message?: string } | null;
+  archive: { state: 'running' | 'done'; total: number; done: number; archived: number; message?: string | null } | null };
 export type MapImage = { src: string; bounds: number[] };
+export type RecordingStorage = { folder: string | null; reachable: boolean; installed: boolean; mount: string | null };
 export type Car = { car_ordinal: number; name: string; drives: number; distance_miles: number;
   duration_seconds: number; max_speed_mph: number };
-export type RacePoint = { x: number; z: number; t: number; mph: number; throttle: number; brake: number; rpm: number; steering: number; slip: number };
-export type Run = { key: string; session: string; date: string; car: number; car_name: string | null;
-  elapsed: number; length: number; path: RacePoint[]; verdict: string; peak: number; inputs: number[] };
+export type RacePoint = { x: number; z: number; t: number; race_time?: number | null; mph: number; throttle: number; brake: number; rpm: number; steering: number; slip: number };
+export type RaceStatus = 'finished' | 'restarted' | 'incomplete';
+export type RaceCandidate = { key: string; race_id: string | null; started_at: string; ended_at: string;
+  start_seconds: number; end_seconds: number; status: RaceStatus };
+export type RaceCourse = { id: string; name: string };
+export type RaceSelection = { raceId?: string; attempt?: string };
+export type Run = Omit<RaceCandidate, 'race_id'> & { session: string; date: string; car: number | null; car_name: string | null;
+  elapsed: number; length: number; path: RacePoint[]; verdict: string; peak: number; inputs: number[];
+  number: number; video: boolean; telemetry: boolean; comparable: boolean };
 export type Race = { id: string; name: string; runs: Run[] };
+export type LapReference = { car: number | null; car_name: string | null; elapsed: number;
+  path: Pick<RacePoint, 'x' | 'z' | 't' | 'race_time'>[] };
 export type Comparison = { corners: { number: number; start: number; turn: number; end: number; delta: number;
   apex_mph: number; best_apex_mph: number; exit_mph: number; best_exit_mph: number; brake_pct: number; best_brake_pct: number }[];
   sectors: [number, number, number][] };
@@ -29,13 +40,28 @@ declare global {
     vroom: {
       call: <T>(method: string, ...args: unknown[]) => Promise<T>;
       login: (enabled?: boolean) => Promise<boolean>;
+      recordingFolder: (useLocal?: boolean) => Promise<RecordingStorage | null>;
       importMap: (bounds: number[]) => Promise<MapImage | null>;
       exportRace: (title: string, attempt: string, reference: string) => Promise<void>;
     };
   }
 }
 
-export const call = <T,>(method: string, ...args: unknown[]) => window.vroom.call<T>(method, ...args);
+type PackedSeries = { fields: string[]; rows: number[][] };
+function unpackSeries({ fields, rows }: PackedSeries) {
+  return rows.map(row => {
+    const record: Record<string, number> = {};
+    for (let i = 0; i < fields.length; i++) record[fields[i]] = row[i];
+    return record;
+  });
+}
+export async function call<T>(method: string, ...args: unknown[]): Promise<T> {
+  if (method !== 'drive') return window.vroom.call<T>(method, ...args);
+  const drive = await window.vroom.call<Omit<Drive, 'points' | 'telemetry'> & {
+    points: PackedSeries; telemetry: PackedSeries
+  }>('drivePacked', ...args);
+  return { ...drive, points: unpackSeries(drive.points), telemetry: unpackSeries(drive.telemetry) } as T;
+}
 export const clock = (seconds: number, decimal = false) => {
   const safe = Math.max(0, seconds || 0);
   const whole = Math.floor(safe);
@@ -45,6 +71,9 @@ export const clock = (seconds: number, decimal = false) => {
 export const date = (value: string) => new Date(value).toLocaleDateString(undefined, {
   month: 'short', day: 'numeric', year: 'numeric'
 });
+const attemptDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+export const raceDate = (value: string) => attemptDate.format(new Date(value));
+export const raceStatus = { finished: 'Finished', restarted: 'Restarted', incomplete: 'Incomplete' } as const;
 export const displayName = (session: Session) => session.name || session.car || 'Drive · ' + date(session.started_at);
 export const number = (value?: number | null, places = 0) => value == null || !Number.isFinite(value) ? '—'
   : value.toLocaleString(undefined, { maximumFractionDigits: places, minimumFractionDigits: places });
@@ -63,7 +92,7 @@ export function valueAt<T extends Timed>(points: T[], time: number) {
   const index = indexAt(points, time);
   return index < 0 ? undefined : points[index];
 }
-export const racePoints = (run: Run): Point[] => run.path.map(p => ({
-  x: p.x, z: p.z, elapsed_seconds: p.t - run.path[0].t, speed_mph: p.mph,
+export const racePoints = (run: Run, gameClock = false): Point[] => run.path.map(p => ({
+  x: p.x, z: p.z, elapsed_seconds: gameClock ? p.race_time ?? p.t - run.start_seconds : p.t - run.start_seconds, speed_mph: p.mph,
   throttle: p.throttle * 255, brake: p.brake * 255
 }));

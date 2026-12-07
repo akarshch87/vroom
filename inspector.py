@@ -226,8 +226,7 @@ class Inspector:
         for page in PAGES:
             self.app._button(options, page, lambda value=page: deck.set_page(value)).pack(side='left', padx=(0, 6))
         details = self.notice(body, '')
-        history = [run for _, runs in self.history.groups(self.app.sessions) for run in runs
-                   if run.verdict == 'Timed lap']
+        history = self.history.laps(self.app.sessions)
         reference = None
         sample_index = 0
         last_lap = None

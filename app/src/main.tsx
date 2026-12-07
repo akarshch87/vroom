@@ -5,7 +5,9 @@ import { Replay } from './Replay';
 import { Cockpit } from './Telemetry';
 import { Races } from './Races';
 import { Settings } from './Settings';
-import { call, clock, date, delta, displayName, number, type Car, type Drive, type MapImage, type Race, type Run, type Sample, type Session, type State } from './model';
+import { call, clock, date, delta, displayName, number, raceDate, raceStatus,
+  type Car, type Drive, type LapReference, type MapImage, type RaceCandidate, type RaceCourse, type RaceSelection,
+  type Sample, type Session, type State } from './model';
 import './style.css';
 
 type Page = 'Replay' | 'Live HUD' | 'Race log' | 'Garage' | 'Lifetime stats' | 'Settings';
@@ -14,6 +16,25 @@ const nav = [
   { name: 'Race log', icon: Flag }, { name: 'Garage', icon: CarFront },
   { name: 'Lifetime stats', icon: ChartNoAxesColumn }, { name: 'Settings', icon: SettingsIcon }
 ] as const;
+
+const pagePaths: Record<Page, string> = { Replay: 'replay', 'Live HUD': 'live', 'Race log': 'race-log',
+  Garage: 'garage', 'Lifetime stats': 'stats', Settings: 'settings' };
+
+function readLocation() {
+  const [path, query] = window.location.hash.slice(1).split('?');
+  const page = nav.find(item => pagePaths[item.name] === path)?.name ?? 'Replay';
+  const params = new URLSearchParams(query);
+  const time = Number(params.get('at'));
+  return { page, race: { raceId: params.get('race') || undefined, attempt: params.get('attempt') || undefined },
+    replay: { id: params.get('drive') || '', time: params.has('at') && Number.isFinite(time) ? Math.max(0, time) : undefined } };
+}
+
+function writeLocation(page: Page, params: Record<string, string | undefined> = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  const hash = '#' + pagePaths[page] + (query.size ? '?' + query.toString() : '');
+  if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+}
 
 function Modal({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -24,12 +45,32 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
   </dialog>;
 }
 
-function DriveSettings({ drive, close, update, fail, toRaces }: { drive: Drive; close: () => void;
-  update: () => Promise<void>; fail: (error: unknown) => void; toRaces: () => void }) {
+function DriveSettings({ drive, close, update, fail, toRaces, candidates }: { drive: Drive; close: () => void;
+  update: () => Promise<void>; fail: (error: unknown) => void; toRaces: (selection: RaceSelection) => void;
+  candidates: RaceCandidate[] }) {
   const [name, setName] = useState(drive.name);
   const [note, setNote] = useState(drive.note);
   const [offset, setOffset] = useState(String(drive.clip?.offset ?? 0));
   const [busy, setBusy] = useState(false);
+  const [catalog, setCatalog] = useState<RaceCourse[]>();
+  const [candidate, setCandidate] = useState('');
+  const [course, setCourse] = useState('');
+  const openAssignment = () => {
+    setBusy(true);
+    void call<RaceCourse[]>('raceCatalog').then(items => {
+      setCatalog(items.sort((a, b) => a.name.localeCompare(b.name)));
+      const initial = candidates.find(item => !item.race_id) ?? candidates[0];
+      setCandidate(initial?.key ?? '');
+      setCourse(initial?.race_id ?? '');
+    }).catch(fail).finally(() => setBusy(false));
+  };
+  const linkRace = () => {
+    setBusy(true);
+    void call<{ key: string; race_id: string }>('raceName', candidate, course).then(result => {
+      close();
+      toRaces({ raceId: result.race_id, attempt: result.key });
+    }).catch(fail).finally(() => setBusy(false));
+  };
   return <Modal title="Drive details" close={close}>
     <form className="dialog-form" onSubmit={event => {
       event.preventDefault();
@@ -45,9 +86,23 @@ function DriveSettings({ drive, close, update, fail, toRaces }: { drive: Drive; 
       <label>Notes<textarea value={note} maxLength={4000} rows={3} placeholder="What do you want to remember?" onChange={e => setNote(e.target.value)} /></label>
       {drive.clip && <label>Video starts at (drive seconds)<input type="number" required step=".01" value={offset} onChange={e => setOffset(e.target.value)} />
         {drive.clip.estimated && <small>Estimated from the saved recording.</small>}</label>}
+      {catalog && <fieldset className="race-assignment">
+        <legend>Identify race</legend>
+        <label>Attempt<select value={candidate} onChange={event => {
+          setCandidate(event.target.value);
+          setCourse(candidates.find(item => item.key === event.target.value)?.race_id ?? '');
+        }}>
+          {candidates.map(item => <option key={item.key} value={item.key}>{raceDate(item.started_at)} · {raceStatus[item.status]}</option>)}
+        </select></label>
+        <label>Official race<select value={course} onChange={event => setCourse(event.target.value)}>
+          <option value="">Choose a race</option>
+          {catalog.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <div className="dialog-actions"><button type="button" onClick={() => setCatalog(undefined)}>Cancel</button>
+          <button type="button" disabled={busy || !candidate || !course} onClick={linkRace}>Link attempt</button></div>
+      </fieldset>}
       <div className="dialog-actions">
-        <button type="button" disabled={busy || drive.points.length < 5} onClick={() => call('raceAdd', drive.session.id)
-          .then(() => { close(); toRaces(); }).catch(fail)}><Flag size={16} /> Add to race log</button>
+        {!catalog && !!candidates.length && <button type="button" disabled={busy} onClick={openAssignment}><Flag size={16} /> Identify race</button>}
         <button className="primary" disabled={busy}>Save drive</button>
       </div>
     </form>
@@ -90,13 +145,17 @@ function Stats({ drives }: { drives: Session[] }) {
 }
 
 function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fail: (error: unknown) => void }) {
-  const reference = useRef<{ run?: Run; index: number; last: number }>({ index: 0, last: 0 });
-  const [history, setHistory] = useState<Run[]>([]);
+  const reference = useRef<{ run?: LapReference; index: number; last: number }>({ index: 0, last: 0 });
+  const [history, setHistory] = useState<LapReference[]>([]);
   const [pace, setPace] = useState<number | null>(null);
   const point = state?.latest;
-  useEffect(() => { void call<Race[]>('races').then(groups => {
-    setHistory(groups.flatMap(group => group.runs.filter(run => run.verdict === 'Timed lap')));
-  }).catch(fail); }, [fail]);
+  useEffect(() => {
+    let active = true;
+    void call<LapReference[]>('raceLapReferences').then(runs => {
+      if (active) setHistory(runs.filter(run => run.path.length));
+    }).catch(error => { if (active) fail(error); });
+    return () => { active = false; };
+  }, [fail]);
   useEffect(() => {
     let match = reference.current;
     const lap = point?.current_lap_s ?? 0;
@@ -121,7 +180,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
       if (gap < closest) { closest = gap; index = i; }
     }
     match.index = index;
-    setPace(closest < 45 ? lap - (path[index].t - path[0].t) : null);
+    setPace(closest < 45 ? lap - (path[index].race_time ?? path[index].t - path[0].t) : null);
   }, [point, history]);
   return <div className="live-page">
     {!state?.receiving && <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div>}
@@ -138,10 +197,12 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
 }
 
 function App() {
-  const [page, setPage] = useState<Page>('Replay');
+  const [page, setPage] = useState(() => readLocation().page);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [selection, setSelection] = useState('');
+  const [replay, setReplay] = useState(() => readLocation().replay);
+  const [race, setRace] = useState<RaceSelection>(() => readLocation().race);
   const [drive, setDrive] = useState<Drive | null>(null);
+  const [attempts, setAttempts] = useState<{ session: string; items: RaceCandidate[] }>();
   const [state, setState] = useState<State | null>(null);
   const [custom, setCustom] = useState<MapImage | null>(null);
   const [search, setSearch] = useState('');
@@ -150,8 +211,13 @@ function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [trail, setTrail] = useState<Sample[]>([]);
+  const workspace = useRef<HTMLElement>(null);
+  const replayPosition = useRef<number | undefined>(undefined);
+  const trackReplay = useCallback((time: number) => { replayPosition.current = time; }, []);
+  const selection = replay.id;
   const fail = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     setError(message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
@@ -159,9 +225,26 @@ function App() {
   const reload = useCallback(async () => {
     const rows = await call<Session[]>('sessions');
     setSessions(rows);
-    setSelection(current => rows.some(item => item.id === current) ? current : rows[0]?.id ?? '');
+    setReplay(current => rows.some(item => item.id === current.id) ? current : { id: rows[0]?.id ?? '', time: undefined });
+    setHistoryRevision(current => current + 1);
     setLibraryLoaded(true);
   }, []);
+  useEffect(() => {
+    const restore = () => {
+      const next = readLocation();
+      setPage(next.page);
+      if (next.page === 'Race log') setRace(next.race);
+      if (next.page === 'Replay' && next.replay.id) setReplay(next.replay);
+      setEdit(false);
+    };
+    window.addEventListener('popstate', restore);
+    window.addEventListener('hashchange', restore);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.removeEventListener('hashchange', restore);
+    };
+  }, []);
+  useEffect(() => { workspace.current?.scrollTo(0, 0); }, [page]);
   useEffect(() => {
     void reload().catch(fail);
     void call<MapImage | null>('map').then(setCustom).catch(fail);
@@ -173,6 +256,7 @@ function App() {
     let disconnected = false;
     async function poll() {
       try {
+        const requestedAt = performance.now();
         const next = await call<State>('state');
         if (!active) return;
         setState(next);
@@ -186,7 +270,9 @@ function App() {
         const stamp = [next.session_id, next.capture, next.saving].join('/');
         if (previous && stamp !== previous) await reload();
         previous = stamp;
-        if (active) done = setTimeout(poll, page === 'Live HUD' ? 110 : 800);
+        const refreshMs = document.hidden ? 1000 : page === 'Live HUD' && next.receiving ? 1000 / 30
+          : page === 'Live HUD' ? 150 : 800;
+        if (active) done = setTimeout(poll, Math.max(0, refreshMs - (performance.now() - requestedAt)));
       } catch (error) {
         if (active) {
           disconnected = true;
@@ -199,19 +285,50 @@ function App() {
     return () => { active = false; clearTimeout(done); };
   }, [page, reload, fail]);
   const active = sessions.find(s => s.id === selection);
+  const selectionKnown = !!active;
   const hasVideo = active?.video;
   useEffect(() => {
-    if (!selection) { setDrive(null); return; }
+    if (page !== 'Replay' || !selectionKnown) return;
     let active = true;
-    call<Drive>('drive', selection).then(next => { if (active) setDrive(next); }).catch(error => { if (active) fail(error); });
+    void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); }).catch(error => { if (active) fail(error); });
     return () => { active = false; };
-  }, [selection, revision, hasVideo, fail]);
+  }, [page, selection, selectionKnown, revision, hasVideo, fail]);
+  useEffect(() => {
+    if (page !== 'Replay' || !selectionKnown) return;
+    let active = true;
+    void call<RaceCandidate[]>('raceCandidates', selection).then(items => {
+      if (active) setAttempts({ session: selection, items: items.sort((a, b) => b.start_seconds - a.start_seconds) });
+    }).catch(error => { if (active) fail(error); });
+    return () => { active = false; };
+  }, [page, selection, selectionKnown, historyRevision, fail]);
 
   const shown = drive?.session.id === selection ? drive : null;
+  const candidates = attempts?.session === selection ? attempts.items : [];
+  const named = candidates.filter(item => item.race_id);
   const filtered = sessions.filter(s => (!filter || s.favorite) &&
     (displayName(s) + ' ' + (s.car || '') + ' ' + date(s.started_at)).toLowerCase().includes(search.toLowerCase()));
   const connection = state?.receiver_error ? 'Port unavailable' : state?.receiving ? 'Forza connected' : 'Waiting for Forza';
-  const selectDrive = (id: string) => { setSelection(id); setPage('Replay'); };
+  const selectDrive = (id: string, time?: number) => {
+    replayPosition.current = time;
+    setReplay({ id, time });
+    setPage('Replay');
+    writeLocation('Replay', { drive: id, at: time == null ? undefined : String(time) });
+  };
+  const selectRace = (value: RaceSelection) => {
+    setRace(value);
+    setPage('Race log');
+    writeLocation('Race log', { race: value.raceId, attempt: value.attempt });
+  };
+  const openLinkedRace = () => {
+    const time = replayPosition.current ?? replay.time;
+    const linked = named.find(item => time != null && item.start_seconds <= time && time <= item.end_seconds) ?? named[0];
+    if (linked) selectRace({ raceId: linked.race_id ?? undefined, attempt: linked.key });
+  };
+  const navigate = (next: Page) => {
+    if (next === 'Replay') selectDrive(selection, replay.time);
+    else if (next === 'Race log') selectRace(race);
+    else { setPage(next); writeLocation(next); }
+  };
   const command = async (method: string) => {
     setBusy(true);
     try {
@@ -232,7 +349,7 @@ function App() {
     <div className="layout">
       <aside className="sidebar">
         <nav aria-label="Vroom screens">{nav.map(({ name, icon: Icon }) => <button key={name} className={page === name ? 'nav-active' : ''}
-          aria-current={page === name ? 'page' : undefined} onClick={() => setPage(name)}><Icon size={18} strokeWidth={1.9} />{name}</button>)}</nav>
+          aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}><Icon size={18} strokeWidth={1.9} />{name}</button>)}</nav>
         <div className="library-head"><h2><LibraryBig size={17} /> Drives</h2><button className={'icon-button ' + (filter ? 'active' : '')} type="button"
           aria-label="Show favorites only" aria-pressed={filter} title="Favorites" onClick={() => setFilter(!filter)}><Star size={16} fill={filter ? 'currentColor' : 'none'} /></button></div>
         <label className="drive-search"><Search size={15} /><input aria-label="Search drives" placeholder="Search drives" value={search} onChange={e => setSearch(e.target.value)} /></label>
@@ -246,7 +363,7 @@ function App() {
         </div>
         <div className="sidebar-footer"><Radio size={15} /> Data Out <code>{state?.port || 5301}</code></div>
       </aside>
-      <main className="workspace">
+      <main className="workspace" ref={workspace}>
         <header className="page-header">
           <div className="page-title"><div className="breadcrumb">{page === 'Replay' && active ? 'Replay / ' + (active.video ? 'Gameplay & telemetry' : 'Route & telemetry') : 'vroom'}</div>
             <h1>{page === 'Replay' && active ? displayName(active) : page}</h1>
@@ -262,27 +379,31 @@ function App() {
         {note && <div role="status" className="notice"><span>{note}</span>{error && <button className="icon-button" aria-label="Dismiss" onClick={() => setError('')}><X size={17} /></button>}</div>}
         {page === 'Replay' && (shown ? <>
           <div className="drive-tools">
+            {!!named.length && <button type="button" onClick={openLinkedRace}>
+              <Flag size={16} /> Open in race log</button>}
             <button onClick={() => { void call('memory', selection, { favorite: !shown.favorite }).then(() => {
               setDrive(current => current?.session.id === selection ? { ...current, favorite: !shown.favorite } : current);
               return reload();
             }).catch(fail); }} aria-pressed={shown.favorite}><Star size={16} fill={shown.favorite ? 'currentColor' : 'none'} />{shown.favorite ? 'Favorited' : 'Favorite'}</button>
             <button onClick={() => setEdit(true)}><Ellipsis size={17} /> Drive details</button>
           </div>
-          <Replay key={selection + ':' + revision} drive={shown} custom={custom} />
+          <Replay key={`${selection}:${revision}:${replay.time}`} drive={shown} custom={custom}
+            startAt={replay.time} onPositionChange={trackReplay} />
         </> : <section className="card empty roomy empty-replay">
           <div className="empty-emblem"><Clapperboard size={40} strokeWidth={1.35} /></div>
           <strong>{!libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
           {libraryLoaded && !selection && <span>Start a drive in Forza with Data Out enabled.</span>}
-          {state?.receiving && <button onClick={() => setPage('Live HUD')}>Open live HUD</button>}
+          {state?.receiving && <button onClick={() => navigate('Live HUD')}>Open live HUD</button>}
         </section>)}
         {page === 'Live HUD' && <Live state={state} trail={trail} fail={fail} />}
-        {page === 'Race log' && <Races state={state} fail={fail} custom={custom} openDrive={selectDrive} />}
+        {page === 'Race log' && <Races state={state} fail={fail} custom={custom} openDrive={selectDrive}
+          selected={race} select={selectRace} revision={historyRevision} />}
         {page === 'Garage' && <Garage fail={fail} />}
         {page === 'Lifetime stats' && <Stats drives={sessions} />}
         {page === 'Settings' && <Settings fail={fail} custom={custom} setCustom={setCustom} state={state} />}
       </main>
     </div>
-    {edit && shown && <DriveSettings drive={shown} close={() => setEdit(false)} fail={fail} toRaces={() => setPage('Race log')}
+    {edit && shown && <DriveSettings drive={shown} close={() => setEdit(false)} fail={fail} candidates={candidates} toRaces={selectRace}
       update={async () => { await reload(); setRevision(prev => prev + 1); }} />}
   </>;
 }

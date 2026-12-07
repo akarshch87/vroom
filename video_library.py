@@ -1,6 +1,6 @@
 """Local gameplay video capture and playback for saved vroom drives.
 
-Capture is opt-in and uses FFmpeg's Windows desktop grabber. Clips are stored
+Capture is opt-in and uses FFmpeg's Windows desktop capture. Clips are stored
 under a caller-selected directory and named after a validated telemetry session.
 Playback is opt-in and opens in the Windows default media player.
 """
@@ -11,6 +11,9 @@ import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
+
+from clip_capture import start_screen_capture
 
 
 _SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -35,8 +38,9 @@ class VideoLibrary:
     """Capture MP4 videos associated with telemetry session IDs."""
 
     def __init__(self, directory, popen=subprocess.Popen, ffmpeg_finder=find_ffmpeg,
-                 platform=None, opener=None):
+                 platform=None, opener=None, storage=None):
         self.directory = Path(directory).expanduser()
+        self.storage = storage
         self._popen = popen
         self._ffmpeg_finder = ffmpeg_finder
         self._platform = os.name if platform is None else platform
@@ -44,6 +48,8 @@ class VideoLibrary:
         self._lock = threading.RLock()
         self._capture = None
         self._capture_path = None
+        self._capture_staging = None
+        self._last_capture = None
 
     def _session_path(self, session_id):
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
@@ -58,7 +64,16 @@ class VideoLibrary:
     def is_recording(self):
         """Whether FFmpeg is currently capturing a clip."""
         with self._lock:
-            return self._capture is not None and self._capture.poll() is None
+            return self._capture is not None and self._capture.process.poll() is None
+
+    def capture_info(self, session_id):
+        """Read timing for the active or last successfully finalized capture."""
+        with self._lock:
+            if self._capture_path and self._capture_path.stem == session_id:
+                return self._capture.info()
+            if self._last_capture and self._last_capture[0] == session_id:
+                return self._last_capture[1]
+            return None
 
     def start(self, session_id, seconds=None):
         """Start a desktop capture; omit seconds to record until stop() is called."""
@@ -73,61 +88,70 @@ class VideoLibrary:
         if not ffmpeg:
             raise OSError("FFmpeg is not installed or not on PATH")
         with self._lock:
-            if self._capture is not None and self._capture.poll() is None:
+            if self._capture is not None:
                 raise RuntimeError("A video capture is already in progress")
             self.directory.mkdir(parents=True, exist_ok=True)
-            if path.exists():
+            if path.exists() or self.has_video(session_id):
                 raise FileExistsError("A video already exists for this drive")
-            args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-n",
-                    "-f", "gdigrab", "-framerate", "30", "-i", "desktop"]
-            if seconds is not None:
-                args.extend(["-t", str(seconds)])
-            args.extend(["-c:v", "libx264", "-preset", "veryfast",
-                    "-pix_fmt", "yuv420p", "-movflags", "+frag_keyframe+empty_moov",
-                    str(path)])
-            proc = self._popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self._capture = proc
+            staging = path.with_name(f'.{session_id}.{uuid4().hex}.part.mp4')
+            self._capture = start_screen_capture(ffmpeg, staging, seconds, self._popen)
             self._capture_path = path
-            return proc
+            self._capture_staging = staging
+            return self._capture.process
 
     def stop(self, timeout=15):
         """Ask FFmpeg to finalize the MP4 and wait for the capture to exit."""
         with self._lock:
-            proc, path = self._capture, self._capture_path
-            if proc is None:
+            capture, path, staging = self._capture, self._capture_path, self._capture_staging
+            if capture is None:
                 raise RuntimeError("No video capture is in progress")
-            self._capture = self._capture_path = None
-        if proc.poll() is None:
             try:
-                if proc.stdin:
-                    proc.stdin.write(b"q\n")
-                    proc.stdin.flush()
-                    proc.stdin.close()
-                proc.wait(timeout=timeout)
-            except (BrokenPipeError, OSError):
-                proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                proc.wait(timeout=5)
-                raise RuntimeError("FFmpeg did not stop cleanly; the MP4 may be incomplete")
-        if proc.returncode not in (0, None):
-            raise RuntimeError("FFmpeg capture failed; check FFmpeg and desktop capture support")
-        if not path.is_file() or path.stat().st_size == 0:
-            raise RuntimeError("FFmpeg did not produce a finalized video file")
-        return path
+                capture.finish(timeout)
+                if not staging.is_file() or staging.stat().st_size == 0:
+                    raise RuntimeError("FFmpeg did not produce a finalized video file")
+                if path.exists():
+                    raise FileExistsError("A video already exists for this drive")
+                staging.rename(path)
+                self._last_capture = path.stem, capture.info()
+                return path
+            finally:
+                self._capture = self._capture_path = self._capture_staging = None
+                staging.unlink(missing_ok=True)
 
     def has_video(self, session_id):
         """Report whether the drive has a nonempty video on disk."""
-        path = self._session_path(session_id)
-        try:
-            return path.is_file() and path.stat().st_size > 0
-        except OSError:
-            return False
+        return self.clip_path(session_id) is not None
 
     def clip_path(self, session_id):
-        return self._session_path(session_id) if self.has_video(session_id) else None
+        local = self.local_clip_path(session_id)
+        if local or not self.storage:
+            return local
+        return self._nonempty(self.storage.archived_path(self._session_path(session_id)))
+
+    @staticmethod
+    def _nonempty(path):
+        try:
+            if path and path.is_file() and path.stat().st_size > 0:
+                return path
+        except OSError:
+            pass
+
+    def local_clip_path(self, session_id):
+        return self._nonempty(self._session_path(session_id))
+
+    def archive(self, session_id, path, *, estimated_offset=None, cancel=None):
+        """Transfer a newly finalized recording to its configured folder."""
+        if self.storage and self._session_path(session_id) == path:
+            return self.storage.archive(path, estimated_offset=estimated_offset, cancel=cancel)
+        return path
+
+    def estimated_start(self, path, session):
+        local = self._session_path(session['id'])
+        if self.storage and path != local:
+            saved = self.storage.estimated_offset(local)
+            if saved is not None:
+                return saved
+        return self.estimate_start(path, session)
 
     @staticmethod
     def estimate_start(path, session):
@@ -142,10 +166,10 @@ class VideoLibrary:
 
     def playback(self, session_id):
         """Open the saved drive video in the Windows default media player."""
-        path = self._session_path(session_id)
         if self._platform != "nt":
             raise OSError("Video playback through the system player requires Windows")
-        if not path.is_file():
+        path = self.clip_path(session_id)
+        if not path:
             raise FileNotFoundError("No gameplay video is saved for this drive")
         opener = self._opener
         if opener is None:

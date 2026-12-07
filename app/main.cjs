@@ -1,7 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, Tray } = require('electron');
 const { spawn } = require('node:child_process');
-const { createReadStream } = require('node:fs');
-const { realpath, stat } = require('node:fs/promises');
+const { open, realpath } = require('node:fs/promises');
 const { basename, dirname, join, resolve } = require('node:path');
 const { createInterface } = require('node:readline');
 const { Readable } = require('node:stream');
@@ -15,9 +14,9 @@ const fileArg = process.argv.find(value => value.startsWith('--data-dir='));
 const data = resolve(fileArg?.slice(11) || process.env.VROOM_DATA_DIR || (app.isPackaged ? app.getPath('userData') : backend));
 const idPattern = /^[0-9a-f]{32}$/;
 const allowed = new Set([
-  'state', 'sessions', 'drive', 'record', 'video', 'races', 'compare', 'memory', 'sync',
-  'garage', 'carName', 'raceAdd', 'raceName', 'phone', 'forward', 'map', 'mapClear',
-  'spotify', 'spotifyControl'
+  'state', 'sessions', 'drive', 'drivePacked', 'record', 'video', 'races', 'compare', 'memory', 'sync',
+  'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
+  'spotify', 'spotifyControl', 'recordingStorage', 'archiveRecordings'
 ]);
 const pending = new Map();
 let child, ready, window, tray;
@@ -92,12 +91,17 @@ async function videoResponse(request) {
   if (url.hostname !== 'clip' || !filename.endsWith('.mp4') || !idPattern.test(filename.slice(0, -4))) {
     return new Response(null, { status: 404 });
   }
+  let clip;
   try {
-    const root = await realpath(join(data, 'videos'));
+    const directory = await call('clipDirectory', [filename.slice(0, -4)]);
+    if (!directory) return new Response(null, { status: 404 });
+    const root = await realpath(directory);
     const file = await realpath(join(root, filename));
     if (dirname(file) !== root || basename(file) !== filename) return new Response(null, { status: 404 });
-    const { size } = await stat(file);
-    if (!size) return new Response(null, { status: 404 });
+    clip = await open(file, 'r');
+    const fileInfo = await clip.stat();
+    if (!fileInfo.isFile() || !fileInfo.size) return new Response(null, { status: 404 });
+    const { size } = fileInfo;
     const range = request.headers.get('range');
     const match = range?.match(/^bytes=(\d*)-(\d*)$/);
     let start = 0, end = size - 1;
@@ -111,10 +115,15 @@ async function videoResponse(request) {
     }
     const headers = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(end + 1 - start) };
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-    return new Response(request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(file, { start, end })),
-                        { headers, status: range ? 206 : 200 });
+    const status = range ? 206 : 200;
+    if (request.method === 'HEAD') return new Response(null, { headers, status });
+    const body = Readable.toWeb(clip.createReadStream({ start, end }));
+    clip = null; // The stream closes its file handle when reading finishes.
+    return new Response(body, { headers, status });
   } catch {
     return new Response(null, { status: 404 });
+  } finally {
+    await clip?.close().catch(() => {});
   }
 }
 
@@ -167,6 +176,16 @@ else {
       return call(method, params);
     });
     ipcMain.handle('vroom:login', (event, enabled) => { verifySender(event); return login(enabled); });
+    ipcMain.handle('vroom:recordingFolder', async (event, useLocal) => {
+      verifySender(event);
+      if (useLocal === true) return call('recordingStorageSet', [null]);
+      const { folder, reachable, mount } = await call('recordingStorage');
+      const selection = await dialog.showOpenDialog(window, {
+        title: 'Choose a recordings folder inside Google Drive', defaultPath: reachable ? folder : mount || undefined,
+        properties: ['openDirectory', 'createDirectory']
+      });
+      return selection.canceled ? null : call('recordingStorageSet', [selection.filePaths[0]]);
+    });
     ipcMain.handle('vroom:mapImport', async (event, bounds) => {
       verifySender(event);
       const selection = await dialog.showOpenDialog(window, { title: 'Import calibrated route map', properties: ['openFile'],

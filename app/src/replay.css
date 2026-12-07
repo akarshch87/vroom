@@ -1,0 +1,156 @@
+.recording-card .recording-shell {
+  overflow: hidden;
+  isolation: isolate;
+  outline-offset: -3px;
+  background: #0b0e12;
+}
+.recording-shell:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  background: #080a0d;
+}
+.recording-shell[data-zoomed="true"] { cursor: grab; touch-action: none; }
+.recording-shell.dragging { cursor: grabbing; }
+.recording-shell video {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center;
+  pointer-events: none;
+}
+.recording-shell .empty { pointer-events: none; padding: 12px; }
+.recording-tools {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #7e8a9954;
+  border-radius: 11px;
+  background: #111720ec;
+}
+.recording-tools button {
+  min-width: 29px;
+  min-height: 29px;
+  padding: 4px;
+  border-color: transparent;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 11px;
+}
+.recording-tools button:hover { background: #2d3847; }
+.recording-tools output { min-width: 36px; text-align: center; }
+.recording-tool-divider { width: 1px; height: 18px; margin: 0 3px; background: #7281986b; }
+.recording-full-transport {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  width: min(900px, calc(100% - 20px));
+  transform: translateX(-50%);
+  border: 1px solid #7e8a9954;
+  border-radius: 13px;
+  background: #111720ef;
+}
+.recording-shell:fullscreen .recording-tools { bottom: 72px; }
+.recording-status {
+  position: absolute;
+  bottom: 56px;
+  right: 10px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #111720ef;
+  font-size: 12px;
+}
+.recording-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: min(260px, calc(100% - 20px));
+  padding: 8px 10px;
+  border: 1px solid #a8b6c351;
+  border-radius: 11px;
+  background: #10151eea;
+  box-shadow: 0 2px 12px #0d111784;
+  pointer-events: none;
+}
+.recording-hud-inputs { display: flex; gap: 8px; }
+.recording-hud-inputs > .meter { flex: 1; min-width: 0; margin: 0; }
+.recording-hud-inputs .meter > div:first-child { font-size: 10px; gap: 3px; padding-bottom: 0; }
+.recording-hud-inputs .meter-track { height: 3px; margin-top: 2px; }
+.recording-hud-extra { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 9px; margin-top: 7px;
+  color: #c4ced4; font: 600 10px/1.5 Consolas, monospace; }
+.recording-hud-extra span { display: flex; justify-content: space-between; gap: 3px; white-space: nowrap; }
+.recording-hud-extra b { color: #edf0f5; }
+.moment-markers { top: 21px; }
+.moment-markers > .moment-pin, .moment-group { position: absolute; transform: translateX(-50%); pointer-events: auto; }
+.moment-markers > button.moment-pin {
+  width: 12px; min-width: 0; height: 13px; min-height: 0; padding: 0; border: 0; background: transparent; }
+.moment-markers > button.moment-pin::after { content: ''; width: 5px; height: 5px; background: #f4bf67; transform: rotate(45deg); }
+.moment-markers > button.moment-pin:hover::after, .moment-markers > button.moment-pin:focus-visible::after { background: white; }
+.moment-group { z-index: 1; }
+.moment-group[open] { z-index: 2; }
+.moment-group summary { list-style: none; display: grid; place-items: center; cursor: pointer; height: 14px; min-width: 14px;
+  padding: 0 3px; border-radius: 9px; background: #f4bf67; color: #161412; font-size: 9px; font-weight: 750; }
+.moment-group summary::-webkit-details-marker { display: none; }
+.moment-options { position: absolute; bottom: calc(100% + 5px); left: 0; display: grid; min-width: 195px;
+  padding: 4px; background: #181f2a; border: 1px solid #475269; border-radius: 8px; box-shadow: 0 4px 15px #0009; }
+.moment-group.align-right .moment-options { right: 0; left: auto; }
+.moment-options button { justify-content: space-between; padding: 4px 8px; white-space: nowrap; background: transparent; border: 0; }
+.moment-options time { color: var(--quiet); font-variant-numeric: tabular-nums; }
+.replay .replay-bottom-single { grid-template-columns: minmax(0, 1fr); }
+.drive-moments button svg { color: #f4bf67; }
+.replay-cockpit { display: grid; grid-template-columns: minmax(0, 3fr) minmax(210px, 1.2fr); gap: 12px; }
+.replay-cockpit .wheel-card { padding: 15px; }
+.interactive-trace { padding: 14px; }
+.trace-heading { flex-wrap: wrap; gap: 9px; }
+.trace-tools, .trace-controls { display: flex; gap: 5px; align-items: center; }
+.trace-tools { flex-wrap: wrap; }
+.trace-tools button {
+  min-width: 29px;
+  min-height: 28px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  gap: 5px;
+}
+.trace-tools button span { font: 650 11px/1.4 'Segoe UI', sans-serif; color: inherit; }
+.trace-tools button.active { background: #303d32; border-color: #586b55; }
+.trace-tools output { min-width: 42px; text-align: center; font-size: 11px; color: var(--quiet); }
+.trace-controls { flex-wrap: wrap; justify-content: space-between; margin: 10px 0; }
+.interactive-trace .trace-controls .chips { margin: 0; }
+.trace-controls .chips button b { margin-left: 2px; color: #edf0f5; font: 650 10px/1.4 Consolas, monospace; }
+.trace-controls select { min-height: 28px; padding: 3px 6px; border-radius: 8px; font-size: 11px; }
+.interactive-trace .trace-scope {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  height: clamp(126px, 18vh, 190px);
+  touch-action: none;
+  border: 1px solid #2e3a49;
+  background-color: #121923;
+  background-image: linear-gradient(90deg, #2a3647 1px, transparent 1px),
+    linear-gradient(0deg, #2a3647 1px, transparent 1px);
+  background-size: 25% 100%, 100% 25%;
+  outline-offset: 1px;
+}
+.interactive-trace .trace-scope[aria-disabled="true"] { cursor: default; }
+.trace-scope.panning { cursor: grab; }
+.trace-scope.panning.dragging { cursor: grabbing; }
+.trace-scope svg, .trace-playhead, .trace-empty { position: absolute; inset: 0; pointer-events: none; }
+.trace-playhead {
+  right: auto;
+  width: 1px;
+  background: #f5f6e8;
+  box-shadow: 0 0 5px #f5f6e89d;
+}
+.trace-empty { display: grid; place-items: center; color: var(--quiet); font-size: 12px; }
+.interactive-trace .trace-axis { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.trace-footer { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 5px 13px; color: var(--quiet); font-size: 11px; }
+.trace-footer b { color: #edf0f5; font-family: Consolas, monospace; }
+.trace-hint { margin-left: auto; }
+@media (max-width: 1100px) {
+  .replay-cockpit { grid-template-columns: minmax(0, 1fr); }
+  .replay-cockpit .wheels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

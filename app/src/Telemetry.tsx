@@ -1,11 +1,47 @@
-import { useId, useMemo, useState } from 'react';
-import { Activity, Gauge } from 'lucide-react';
-import { clock, number, valueAt, type Drive, type Point, type Sample } from './model';
+import { useId } from 'react';
+import { Gauge } from 'lucide-react';
+import { clock, number, valueAt, type Point, type Sample, type Timed } from './model';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const wheelKeys = ['front_left', 'front_right', 'rear_left', 'rear_right'];
 const wheelLabels = ['FL', 'FR', 'RL', 'RR'];
-export const gear = (value?: number) => value === 0 ? 'R' : value === 255 ? 'N' : value ?? '—';
+export const gear = (value?: number) => value === 0 ? 'R' : value === 255 ? 'N' : value ?? '–';
+export function recordedValueAt<T extends Timed>(points: T[], time: number) {
+  const sample = valueAt(points, time);
+  return sample && time - sample.elapsed_seconds <= 2 ? sample : undefined;
+}
+
+function pedalPercent(value?: number) {
+  return value == null ? undefined : clamp(value / 255) * 100;
+}
+
+export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample }) {
+  if (!point && !sample) return null;
+  const throttle = pedalPercent(sample?.throttle ?? point?.throttle);
+  const brake = pedalPercent(sample?.brake ?? point?.brake);
+  const metrics = sample ? [
+    { label: 'Power', value: sample.power_w / 745.7, unit: 'hp' },
+    { label: 'Torque', value: sample.torque_nm, unit: 'Nm' },
+    { label: 'Boost', value: sample.boost_psi, unit: 'psi', places: 1 },
+    { label: 'Fuel', value: sample.fuel * 100, unit: '%' },
+    { label: 'Lateral', value: sample.acceleration_x_mps2 / 9.80665, unit: 'g', places: 2 },
+    { label: 'Longitudinal', value: sample.acceleration_z_mps2 / 9.80665, unit: 'g', places: 2 },
+    { label: 'Position', value: sample.race_position > 0 ? sample.race_position : NaN, unit: '' },
+  ].filter(metric => Number.isFinite(metric.value)) : [];
+  const lapTime = sample && sample.race_position > 0 && sample.current_lap_s > 0 ? sample.current_lap_s : 0;
+  return <div className="recording-hud" aria-label="Recording telemetry">
+    <div className="recording-hud-inputs">
+      <Meter label="Throttle" value={throttle} hue="#dafa77" />
+      <Meter label="Brake" value={brake} hue="#fb7787" />
+      {sample && Number.isFinite(sample.steering) &&
+        <Meter label="Steering" value={sample.steering / 1.27} hue="#6de1c3" center />}
+    </div>
+    {(metrics.length > 0 || lapTime > 0) && <div className="recording-hud-extra">
+      {metrics.map(({ label, value, unit, places }) => <span key={label}>{label} <b>{number(value, places)} {unit}</b></span>)}
+      {lapTime > 0 && <span>Lap time <b>{clock(lapTime, true)}</b></span>}
+    </div>}
+  </div>;
+}
 
 function Meter({ label, value, hue, center = false }: { label: string; value?: number; hue: string; center?: boolean }) {
   const width = center ? Math.min(Math.abs(value ?? 0), 100) / 2 : Math.min(value ?? 0, 100);
@@ -67,60 +103,14 @@ export function Cockpit({ sample, point, trail = [] }: { sample?: Sample | null;
   </div>;
 }
 
-const channels = [
-  { name: 'Speed', field: 'speed_mph', hue: '#78d5ff', point: true, scale: 0 },
-  { name: 'Throttle', field: 'throttle', hue: '#dafa77', point: true, scale: 255 },
-  { name: 'Brake', field: 'brake', hue: '#fb7787', point: true, scale: 255 },
-  { name: 'RPM', field: 'rpm', hue: '#bba5ff', point: false, scale: 0 },
-  { name: 'Steering', field: 'steering', hue: '#f4bf67', point: false, scale: 127 },
-  { name: 'Slip', field: 'tire_slip_ratio', hue: '#6de1c3', point: false, scale: 1 }
-];
-
-export function Trace({ drive, time, end, seek }: { drive: Drive; time: number; end: number; seek: (s: number) => void }) {
-  const [enabled, setEnabled] = useState(['Speed', 'Throttle', 'Brake']);
-  const [wheel, setWheel] = useState('front_left');
-  const current = valueAt(drive.telemetry, time);
-  const sample = valueAt(drive.points, time);
-  const graphs = useMemo(() => channels.filter(channel => enabled.includes(channel.name)).map(channel => {
-    const points = channel.point ? drive.points : drive.telemetry;
-    const field = channel.name === 'Slip' ? channel.field + '_' + wheel : channel.field;
-    const read = (p: Point | Sample) => (p as Sample)[field] ?? 0;
-    const max = channel.scale || points.reduce((max, p) => Math.max(max, Math.abs(read(p))), 1);
-    const step = Math.max(1, Math.floor(points.length / 1300));
-    const path = points.filter((_, i) => i % step === 0 || i === points.length - 1).map(p =>
-      (p.elapsed_seconds / end * 1000).toFixed(1) + ',' + (100 - Math.min(1, Math.abs(read(p)) / max) * 92).toFixed(1)).join(' ');
-    return { ...channel, path };
-  }), [drive, end, enabled, wheel]);
-  return <div className="detail-grid">
-    <section className="card trace-card">
-      <div className="section-heading"><h3><Activity size={16} /> Telemetry traces</h3><span>{clock(time, true)}</span></div>
-      <div className="chips">{channels.map(channel => <button key={channel.name} className={enabled.includes(channel.name) ? 'active' : ''}
-        aria-pressed={enabled.includes(channel.name)} onClick={() => setEnabled(prev => prev.includes(channel.name)
-          ? prev.filter(n => n !== channel.name) : [...prev, channel.name])}><i style={{ background: channel.hue }} />{channel.name}</button>)}</div>
-      <div className="scope" onPointerDown={event => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        seek((event.clientX - rect.left) / rect.width * end);
-      }}>
-        <svg viewBox="0 0 1000 105" preserveAspectRatio="none" aria-label="Telemetry traces">
-          {graphs.map(g => <polyline key={g.name} points={g.path} stroke={g.hue} vectorEffect="non-scaling-stroke" />)}
-          <line x1={1000 * time / end} x2={1000 * time / end} y1="0" y2="105" stroke="#eef4e5" />
-        </svg>
-      </div>
-      <div className="trace-axis"><span>0:00</span><span>{clock(end / 2)}</span><span>{clock(end)}</span></div>
-      <div className="mini-metrics"><span>Speed <b>{number(sample?.speed_mph)} mph</b></span>
-        <span>Gear <b>{gear(sample?.gear)}</b></span><span>Lap time <b>{current?.current_lap_s ? clock(current.current_lap_s, true) : '—'}</b></span></div>
-    </section>
-    <section className="card wheel-card">
-      <div className="section-heading"><h3>Tires & suspension</h3>
-        <select aria-label="Slip trace wheel" value={wheel} onChange={e => setWheel(e.target.value)}>
-          {wheelKeys.map((w, i) => <option key={w} value={w}>{wheelLabels[i]} trace</option>)}
-        </select>
-      </div>
+export function WheelDetails({ current }: { current?: Sample }) {
+  return <section className="card wheel-card">
+      <div className="section-heading"><h3>Tires & suspension</h3></div>
       <div className="wheels">{wheelKeys.map((wheel, i) => <div key={wheel}>
         <small>{wheelLabels[i]}</small><strong>{number(current?.['tire_temperature_' + wheel])}°</strong>
         <span>Slip {number(current?.['tire_slip_ratio_' + wheel], 2)} · Angle {number(current?.['tire_slip_angle_' + wheel], 2)}</span>
         <span>Travel {number(current && current['suspension_travel_m_' + wheel] * 1000)} mm</span>
       </div>)}</div>
-    </section>
-  </div>;
+      <div className="mini-metrics"><span>Lap time <b>{current?.current_lap_s ? clock(current.current_lap_s, true) : '–'}</b></span></div>
+    </section>;
 }

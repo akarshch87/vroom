@@ -1,165 +1,280 @@
-import { useEffect, useRef, useState } from 'react';
-import { Activity, ChevronUp, Clapperboard, Film, Flag, MapPin, Music2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import { clock, number, indexAt, valueAt, type Drive, type MapImage } from './model';
-import { Cockpit, Trace, gear } from './Telemetry';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Activity, ChevronDown, Flag, MapPin, Music2, Pause, Play, RotateCcw } from 'lucide-react';
+import { clock, number, indexAt, type Drive, type MapImage } from './model';
+import { Cockpit, gear, recordedValueAt, WheelDetails } from './Telemetry';
+import { Trace } from './TelemetryTrace';
+import { Recording } from './Recording';
 import { RouteMap } from './RouteMap';
+import './replay.css';
 
-export function Replay({ drive, custom }: { drive: Drive; custom: MapImage | null }) {
+export type ReplayMoment = { time: number; label: string; detail?: string };
+
+type Props = {
+  drive: Drive;
+  custom: MapImage | null;
+  range?: { start: number; end: number };
+  startAt?: number;
+  moments?: ReplayMoment[];
+  onPositionChange?: (time: number) => void;
+  seekRequest?: { time: number };
+  route?: ReactNode | ((time: number, seek: (time: number) => void) => ReactNode);
+  hideRoute?: boolean;
+};
+
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+
+function setMediaTime(media: HTMLVideoElement | null, relative: number) {
+  if (media && Number.isFinite(media.duration)) {
+    const target = clamp(relative, 0, media.duration);
+    if (Math.abs(media.currentTime - target) > .002) media.currentTime = target;
+  }
+}
+
+export function Replay({ drive, custom, range, startAt, moments, onPositionChange, seekRequest, route, hideRoute }: Props) {
   const video = useRef<HTMLVideoElement>(null);
-  const initial = Math.max(0, drive.clip?.offset ?? 0);
+  const offset = drive.clip?.offset ?? 0;
+  const start = Math.max(0, range?.start ?? 0);
+  const dataEnd = Math.max(start + .01, offset, drive.session.duration_seconds, drive.points.at(-1)?.elapsed_seconds ?? 0,
+    drive.telemetry.at(-1)?.elapsed_seconds ?? 0);
+  const [length, setLength] = useState(0);
+  const end = Math.max(start + .01, range?.end ?? Math.max(dataEnd, offset + length));
+  const initial = clamp(startAt ?? (range ? start : Math.max(0, offset)), start, end);
   const position = useRef(initial);
   const mediaStarted = useRef(false);
+  const previousRequest = useRef<Props['seekRequest']>(undefined);
   const [time, setTime] = useState(initial);
-  const [length, setLength] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [muted, setMuted] = useState(false);
   const [fault, setFault] = useState(false);
-  const [telemetry, setTelemetry] = useState(false);
-  const [hud, setHud] = useState(true);
-  const offset = drive.clip?.offset ?? 0;
-  const full = Math.max(drive.session.duration_seconds, offset + length, 0.01);
-  const synced = drive.clip && !fault;
-  const visibleVideo = synced && time >= offset && (!length || time < offset + length);
+  const [details, setDetails] = useState(false);
+  const [jump, setJump] = useState(0);
+  const synced = Boolean(drive.clip && !fault && length > 0);
+  const visibleVideo = synced && time >= offset && time <= offset + length;
 
-  const seek = (seconds: number) => {
-    const next = Math.max(0, Math.min(seconds, full));
+  const seek = useCallback((seconds: number, reveal = true) => {
+    if (!Number.isFinite(seconds)) return;
+    const next = clamp(seconds, start, end);
     position.current = next;
     setTime(next);
     const media = video.current;
-    if (media && Number.isFinite(media.duration)) media.currentTime = Math.max(0, Math.min(next - offset, media.duration));
+    if (media && (next < offset || next >= offset + media.duration)) media.pause();
+    setMediaTime(media, next - offset);
     mediaStarted.current = false;
-  };
-  const toggle = () => {
-    if (!playing && position.current >= full - 0.03) seek(0);
+    if (reveal) setJump(previous => previous + 1);
+  }, [start, end, offset]);
+
+  const toggle = useCallback(() => {
+    const media = video.current;
+    if (playing && mediaStarted.current && media && !media.seeking && !media.ended) {
+      const next = clamp(offset + media.currentTime, start, end);
+      media.pause();
+      position.current = next;
+      setTime(next);
+    }
+    if (!playing && position.current >= end - .01) seek(start);
     setPlaying(!playing);
-  };
+  }, [playing, start, end, offset, seek]);
+
+  useEffect(() => {
+    if (!seekRequest || previousRequest.current === seekRequest) return;
+    previousRequest.current = seekRequest;
+    seek(seekRequest.time);
+  }, [seekRequest, seek]);
+
+  useEffect(() => { onPositionChange?.(time); }, [onPositionChange, time]);
 
   useEffect(() => {
     const media = video.current;
     if (media) media.playbackRate = speed;
-    if (!playing) { media?.pause(); mediaStarted.current = false; return; }
+    if (!playing) {
+      media?.pause();
+      mediaStarted.current = false;
+      return;
+    }
     let frame = 0, last = performance.now(), render = 0;
     const step = (now: number) => {
-      const elapsed = Math.min(.2, (now - last) / 1000) * speed;
+      const elapsed = Math.min(.25, (now - last) / 1000) * speed;
       last = now;
       const current = position.current;
-      const inClip = synced && media && Number.isFinite(media.duration) && current >= offset && current < offset + media.duration - .04;
-      if (inClip) {
-        if (!mediaStarted.current) {
-          mediaStarted.current = true;
-          if (Math.abs(media.currentTime - (current - offset)) > .06) media.currentTime = current - offset;
-          void media.play().catch(error => { if (error.name !== 'AbortError') setFault(true); });
+      const clipEnd = offset + length;
+      const inRecording = synced && media && current >= offset && current < clipEnd;
+      if (inRecording) {
+        if (mediaStarted.current && media.ended) {
+          position.current = Math.min(end, clipEnd);
+        } else {
+          if (!mediaStarted.current) {
+            mediaStarted.current = true;
+            const target = current - offset;
+            if (Math.abs(media.currentTime - target) > .04) setMediaTime(media, target);
+            void media.play().catch(error => { if (error.name !== 'AbortError') setFault(true); });
+          }
+          if (!media.seeking && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            position.current = clamp(offset + media.currentTime, start, end);
+          }
         }
-        if (!media.seeking && !media.ended) position.current = Math.min(full, offset + media.currentTime);
-        if (media.ended) position.current = Math.min(full, offset + media.duration);
       } else {
         if (mediaStarted.current) { media?.pause(); mediaStarted.current = false; }
-        position.current = Math.min(full, current + elapsed);
+        let next = current + elapsed;
+        if (synced && current < offset && next >= offset) next = offset;
+        position.current = Math.min(end, next);
       }
-      if (now - render > 75 || position.current >= full) { setTime(position.current); render = now; }
-      if (position.current >= full) setPlaying(false);
-      else frame = requestAnimationFrame(step);
+      if (now - render > 55 || position.current >= end) {
+        setTime(position.current);
+        render = now;
+      }
+      if (position.current >= end) {
+        media?.pause();
+        if (inRecording) setMediaTime(media, end - offset);
+        setPlaying(false);
+      } else frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); };
-  }, [playing, offset, speed, full, synced]);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, offset, speed, start, end, length, synced]);
 
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if (event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof HTMLElement &&
-          event.target.closest('button, input, select, textarea, [contenteditable]'))) return;
+      if (event.defaultPrevented || event.repeat && event.code === 'Space' || event.ctrlKey || event.metaKey || event.altKey
+        || (event.target instanceof HTMLElement && event.target.closest('button, input, select, textarea, [contenteditable], [role="slider"]'))) return;
       if (event.code === 'Space') { event.preventDefault(); toggle(); }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault(); seek(position.current + (event.key === 'ArrowRight' ? 5 : -5));
+        event.preventDefault();
+        seek(position.current + (event.key === 'ArrowRight' ? 5 : -5));
       }
     }
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
-  });
+  }, [toggle, seek]);
 
-  const current = valueAt(drive.points, time);
-  const sample = valueAt(drive.telemetry, time);
+  const cues = useMemo(() => {
+    const entries: ReplayMoment[] = [...(range ? [] : drive.moments ?? []), ...(moments ?? [])];
+    if (!range) {
+      if (drive.clip) entries.push({ time: Math.max(start, offset), label: 'Recording starts' });
+      let fastest = drive.points[0];
+      for (const point of drive.points) {
+        if (point.speed_mph > fastest.speed_mph) fastest = point;
+      }
+      if (fastest?.speed_mph > 0) {
+        entries.push({ time: fastest.elapsed_seconds, label: 'Top speed', detail: number(fastest.speed_mph) + ' mph' });
+      }
+    }
+    for (const lap of drive.laps) {
+      entries.push({ time: lap.start, label: 'Lap ' + (lap.lap + 1), detail: number(lap.max_speed_mph) + ' mph' });
+    }
+    return entries.filter((cue, index) => Number.isFinite(cue.time) && cue.time >= start && cue.time <= end &&
+      entries.findIndex(entry => entry.time === cue.time && entry.label === cue.label) === index)
+      .sort((a, b) => a.time - b.time);
+  }, [drive, start, end, moments, offset, range != null]);
+  const cueGroups = useMemo(() => {
+    const groups: ReplayMoment[][] = [];
+    for (const cue of cues) {
+      const previous = groups.at(-1);
+      if (previous && cue.time - previous[0].time < (end - start) * .025) previous.push(cue);
+      else groups.push([cue]);
+    }
+    return groups;
+  }, [cues, start, end]);
+  const songs = useMemo(() => drive.music.filter(song => song.title && song.elapsed_seconds >= start && song.elapsed_seconds <= end),
+    [drive.music, start, end]);
+  const current = recordedValueAt(drive.points, time);
+  const sample = recordedValueAt(drive.telemetry, time);
   const recentIndex = indexAt(drive.telemetry, time);
-  const songIndex = indexAt(drive.music, time);
-  const showVideo = !!drive.clip;
+  const song = drive.music[indexAt(drive.music, time)];
+  const showVideo = Boolean(drive.clip);
+  const routePoints = useMemo(() => range ? drive.points.filter(p => p.elapsed_seconds >= start && p.elapsed_seconds <= end)
+    : drive.points, [drive.points, start, end, range != null]);
+  const map = typeof route === 'function' ? route(time, seek) : route ?? (hideRoute ? null : <section className="card stage-card">
+    <header className="panel-heading"><h3><MapPin size={16} /> {range ? 'Race route' : 'Route map'}</h3>{!range && <span>{number(drive.session.distance_miles, 1)} mi</span>}</header>
+    <RouteMap points={routePoints} time={time} seek={seek} custom={custom} />
+  </section>);
+  const transport = (fullscreen = false) => <section className={fullscreen ? 'transport' : 'card transport'} aria-label="Replay playback">
+    <button className="primary play" aria-label={playing ? 'Pause replay' : 'Play replay'} onClick={toggle}>
+      {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+      <span>{playing ? 'Pause' : 'Play replay'}</span>
+    </button>
+    <button aria-label="Restart replay" title="Restart replay" className="icon-button restart" onClick={() => seek(start)}><RotateCcw size={16} /></button>
+    <div className="timeline">
+      <input type="range" aria-label="Replay position" min={start} max={end} step="any" value={time}
+        aria-valuetext={clock(time - start, true)}
+        style={{ '--progress': ((time - start) / (end - start) * 100) + '%' } as CSSProperties}
+        onChange={event => seek(Number(event.target.value))} />
+      <div className="song-markers" aria-hidden="true">{songs.map((entry, i) =>
+        <i key={i} style={{ left: ((entry.elapsed_seconds - start) / (end - start) * 100) + '%' }} />)}</div>
+      <div className="song-markers moment-markers">{cueGroups.map((group, i) => {
+        const cue = group[0];
+        const left = (cue.time - start) / (end - start) * 100;
+        if (group.length === 1) return <button key={i} type="button" className="moment-pin"
+          title={cue.label + ' · ' + clock(cue.time - start)} aria-label={'Seek to ' + cue.label + ' at ' + clock(cue.time - start)}
+          style={{ left: left + '%' }} onClick={() => seek(cue.time)} />;
+        return <details key={i} className={'moment-group' + (left > 55 ? ' align-right' : '')} style={{ left: left + '%' }}>
+          <summary className="moment-pin" title={group.map(item => item.label).join(', ')}
+            aria-label={`${group.length} moments near ${clock(cue.time - start)}`}>
+            {group.length}
+          </summary>
+          <div className="moment-options">{group.map((item, index) => <button type="button" key={index}
+            onClick={event => {
+              const menu = event.currentTarget.closest('details');
+              if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
+              seek(item.time);
+            }}><span>{item.label}</span><time>{clock(item.time - start, true)}</time></button>)}</div>
+        </details>;
+      })}</div>
+    </div>
+    <output>{clock(time - start)} <span>/ {clock(end - start)}</span></output>
+    <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
+      {[0.25, 0.5, 1, 1.5, 2].map(value => <option key={value} value={value}>{value}x</option>)}
+    </select>
+  </section>;
+
   return <div className="replay">
-    <div className={'stage ' + (!showVideo ? 'map-only' : '')}>
-      {showVideo && <section className="card stage-card">
-        <header className="panel-heading"><h3><Film size={16} /> Gameplay</h3>
-          <div className="chips"><button aria-pressed={hud} className={hud ? 'active' : ''} onClick={() => setHud(!hud)}>HUD</button></div>
-        </header>
-        <div className="video-shell">
-          <video ref={video} src={'vroom-media://clip/' + drive.session.id + '.mp4'}
-            muted={muted} preload="auto" playsInline onLoadedMetadata={event => {
-              const media = event.currentTarget;
-              setLength(media.duration);
-              media.currentTime = Math.max(0, Math.min(position.current - offset, media.duration));
-            }}
-            onError={() => setFault(true)} style={{ visibility: visibleVideo ? 'visible' : 'hidden' }} />
-          {!visibleVideo && <div className="empty"><Clapperboard size={33} /><strong>{fault ? 'Video could not load' : 'Outside the recorded clip'}</strong>
-            {!fault && <span>Gameplay starts at {clock(offset)}</span>}</div>}
-          {visibleVideo && hud && current && <div className="video-hud"><div><strong>{number(current.speed_mph)}</strong><span>MPH</span></div>
-            <div><strong>{gear(current.gear)}</strong><span>GEAR</span></div>
-            <div><strong>{number(sample?.rpm)}</strong><span>RPM</span></div></div>}
-          <button aria-label={muted ? 'Unmute' : 'Mute'} className="volume icon-button" onClick={() => setMuted(!muted)}>
-            {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
+    {(showVideo || map) && <div className={'stage' + (!showVideo || !map ? ' map-only' : '')}>
+      {showVideo && <Recording video={video} source={'vroom-media://clip/' + drive.session.id + '.mp4'}
+        visible={visibleVideo} fault={fault} ready={length > 0} offset={offset} point={current} sample={sample}
+        onReady={media => {
+          if (!Number.isFinite(media.duration) || media.duration <= 0) { setFault(true); return; }
+          setLength(media.duration);
+          setMediaTime(media, position.current - offset);
+        }} onFault={() => setFault(true)} transport={transport(true)} />}
+      {map}
+    </div>}
+    {transport()}
+    <Trace drive={drive} time={time} start={start} end={end} seek={seconds => seek(seconds, false)} jump={jump} />
+    <section className="card session-telemetry">
+      <div className="panel-heading"><h3><Activity size={16} /> Cockpit</h3>
+        <button className={'subtle ' + (details ? 'active' : '')} aria-expanded={details} onClick={() => setDetails(!details)}>
+          {details ? 'Hide details' : 'Open cockpit'} <ChevronDown size={15} className={details ? 'flipped' : ''} /></button></div>
+      <div className="readouts">
+        <div><span>Speed</span><strong>{number(current?.speed_mph ?? (sample?.speed_mps == null ? undefined : sample.speed_mps * 2.236936))} <small>mph</small></strong></div>
+        <div><span>Gear</span><strong>{gear(sample?.gear ?? current?.gear)}</strong></div>
+        <div><span>Engine</span><strong>{number(sample?.rpm)} <small>rpm</small></strong></div>
+        {!range && <div><span>Top speed</span><strong>{number(drive.session.max_speed_mph)} <small>mph</small></strong></div>}
+        {!range && <div><span>Peak power</span><strong>{number(drive.summary.peak_hp)} <small>hp</small></strong></div>}
+      </div>
+    </section>
+    {details && <div className="replay-cockpit">
+      <Cockpit point={current} sample={sample} trail={sample ? drive.telemetry.slice(Math.max(0, recentIndex - 18), recentIndex)
+        .filter(entry => time - entry.elapsed_seconds <= 2) : []} />
+      <WheelDetails current={sample} />
+    </div>}
+    {(cues.length > 0 || songs.length > 0 || !range) && <div className={'replay-bottom' + (!cues.length || range && !songs.length ? ' replay-bottom-single' : '')}>
+      {cues.length > 0 && <section className="card soundtrack">
+        <div className="panel-heading"><h3><Flag size={16} /> Drive moments</h3><span>{cues.length}</span></div>
+        <div className="songs drive-moments" tabIndex={0} aria-label="Drive moments">
+          {cues.map((cue, i) => <button key={i} className={Math.abs(cue.time - time) < .25 ? 'current-song' : ''}
+            onClick={() => seek(cue.time)}><Flag size={14} /><span><b>{cue.label}</b>{cue.detail && <small>{cue.detail}</small>}</span>
+            <time>{clock(cue.time - start, true)}</time></button>)}
         </div>
       </section>}
-      <section className="card stage-card">
-        <header className="panel-heading"><h3><MapPin size={16} /> Route map</h3><span>{number(drive.session.distance_miles, 1)} mi</span></header>
-        <RouteMap points={drive.points} time={time} seek={seek} custom={custom} />
-      </section>
-    </div>
-    <section className="card transport">
-      <button className="primary play" aria-label={playing ? 'Pause replay' : 'Play replay'} onClick={toggle}>
-        {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
-        <span>{playing ? 'Pause' : 'Play replay'}</span>
-      </button>
-      <button aria-label="Restart replay" className="icon-button restart" onClick={() => seek(0)}><RotateCcw size={16} /></button>
-      <div className="timeline">
-        <input type="range" aria-label="Replay position" min={0} max={full} step={0.01} value={time}
-          style={{ '--progress': (time / full * 100) + '%' } as React.CSSProperties}
-          onChange={event => seek(Number(event.target.value))} />
-        <div className="song-markers" aria-hidden="true">{drive.music.filter(s => s.title).map((s, i) =>
-          <i key={i} style={{ left: Math.min(100, s.elapsed_seconds / full * 100) + '%' }} />)}</div>
-      </div>
-      <output>{clock(time)} <span>/ {clock(full)}</span></output>
-      <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
-        {[0.25, 0.5, 1, 1.5, 2].map(value => <option key={value} value={value}>{value}×</option>)}
-      </select>
-    </section>
-    <div className="replay-bottom">
-      <section className="card session-telemetry">
-        <div className="panel-heading"><h3><Activity size={16} /> Telemetry</h3>
-          <button className={'subtle ' + (telemetry ? 'active' : '')} aria-expanded={telemetry} onClick={() => setTelemetry(!telemetry)}>
-            {telemetry ? 'Hide details' : 'Open cockpit'} <ChevronUp size={15} className={telemetry ? 'flipped' : ''} /></button></div>
-        <div className="readouts">
-          <div><span>Speed</span><strong>{number(current?.speed_mph)} <small>mph</small></strong></div>
-          <div><span>Gear</span><strong>{gear(current?.gear)}</strong></div>
-          <div><span>Engine</span><strong>{number(sample?.rpm)} <small>rpm</small></strong></div>
-          <div><span>Top speed</span><strong>{number(drive.session.max_speed_mph)} <small>mph</small></strong></div>
-          <div><span>Peak power</span><strong>{number(drive.summary.peak_hp)} <small>hp</small></strong></div>
-        </div>
-      </section>
-      <section className="card soundtrack">
-        <div className="panel-heading"><h3><Music2 size={16} /> Soundtrack</h3><span>{drive.music.filter(s => s.title).length}</span></div>
+      {(songs.length > 0 || !range) && <section className="card soundtrack">
+        <div className="panel-heading"><h3><Music2 size={16} /> Soundtrack</h3><span>{songs.length}</span></div>
         <div className="songs" tabIndex={0} aria-label="Soundtrack songs">
-          {drive.music.some(s => s.title) ? drive.music.map((song, i) => song.title && <button key={i}
-            className={songIndex === i ? 'current-song' : ''} onClick={() => seek(song.elapsed_seconds)}
-            title={song.title + ' · ' + song.artist}>
-            <Music2 size={14} /><span><b>{song.title}</b><small>{song.artist || song.state}</small></span><time>{clock(song.elapsed_seconds)}</time>
+          {songs.length ? songs.map((entry, i) => <button key={i} className={song === entry ? 'current-song' : ''}
+            onClick={() => seek(entry.elapsed_seconds)} title={entry.artist ? entry.title + ' – ' + entry.artist : entry.title}>
+            <Music2 size={14} /><span><b>{entry.title}</b><small>{entry.artist || entry.state}</small></span>
+            <time>{clock(entry.elapsed_seconds - start)}</time>
           </button>) : <div className="empty small">No songs logged on this drive.</div>}
         </div>
-      </section>
-    </div>
-    {telemetry && <>
-      <Cockpit point={current} sample={sample} trail={drive.telemetry.slice(Math.max(0, recentIndex - 18), Math.max(0, recentIndex))} />
-      <Trace drive={drive} time={time} end={full} seek={seek} />
-      {!!drive.laps.length && <section className="card list-panel"><h3><Flag size={17} /> Lap markers</h3>
-        {drive.laps.map(lap => <button className="list-row" key={lap.lap} onClick={() => seek(lap.start)}>
-          <b>Lap {lap.lap + 1}</b><span>{number(lap.max_speed_mph)} mph</span><time>{clock(lap.start)}</time>
-        </button>)}</section>}
-    </>}
+      </section>}
+    </div>}
   </div>;
 }

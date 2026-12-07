@@ -50,6 +50,21 @@ class RecorderTests(unittest.TestCase):
         self.assertTrue(self.rec.status()['recording'])
         self.assertEqual(len(self.rec.sessions()), 2)
 
+    def test_race_samples_are_denser_than_free_roam_with_a_running_game_clock(self):
+        self.rec.interval = .2
+        session = self.rec.start(current=0)
+        packet = bytearray(demo_packet())
+        struct.pack_into('<2f', packet, 304, 0, 600)
+        packet[314] = 0
+        for clock in (0, .06, .12, .18, .24):
+            self.rec.accept(packet, current=clock)
+        self.assertEqual(self.rec.detail(session)['session']['point_count'], 2)
+        packet[314] = 1
+        for clock in (.30, .36, .42):
+            self.rec.accept(packet, current=clock)
+        self.rec.stop()
+        self.assertEqual(self.rec.detail(session)['session']['point_count'], 5)
+
     def test_complete_packets_are_preserved_across_restart(self):
         session = self.rec.start(current=100)
         packet = fixture()

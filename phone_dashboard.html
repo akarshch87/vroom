@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101319">
+<title>vroom · Live instruments</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --background: #101319;
+    --panel: #1a202a;
+    --line: #303a46;
+    --text: #eff3f6;
+    --muted: #a6b2c1;
+    --lime: #dcfa80;
+    --mint: #75e2bd;
+    --rose: #fb859a;
+    --blue: #96bff7;
+    --amber: #f4c879;
+    --space: clamp(5px, min(1.6vw, 2vh), 14px);
+    --mono: "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+    font: 15px/1.25 system-ui, -apple-system, sans-serif;
+    background: var(--background);
+    color: var(--text);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  button {
+    min-height: 39px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: #222a35;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--lime);
+    outline-offset: 2px;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  button[hidden], [hidden] { display: none !important; }
+  .shell {
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space);
+    padding: max(var(--space), env(safe-area-inset-top)) max(var(--space), env(safe-area-inset-right))
+      max(var(--space), env(safe-area-inset-bottom)) max(var(--space), env(safe-area-inset-left));
+    background: radial-gradient(ellipse at 84% -24%, #283227, transparent 62%), var(--background);
+  }
+  .topbar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: clamp(6px, 2vw, 16px);
+    padding-inline: 3px;
+    min-height: 42px;
+  }
+  .wordmark {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: clamp(20px, 5vw, 28px);
+    line-height: 1;
+    font-weight: 850;
+    letter-spacing: -.075em;
+  }
+  .brand-mark {
+    display: grid;
+    place-content: center;
+    width: 23px;
+    height: 23px;
+    padding-bottom: 3px;
+    border-radius: 7px;
+    background: var(--lime);
+    color: #1a2110;
+    transform: skewX(-8deg);
+    font-size: 18px;
+    letter-spacing: 0;
+  }
+  .status {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    color: var(--muted);
+    font-size: clamp(10px, 2.9vw, 13px);
+    white-space: nowrap;
+  }
+  .status::before {
+    content: "";
+    flex: 0 0 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--amber);
+  }
+  .status[data-state="live"] { color: var(--mint); }
+  .status[data-state="live"]::before { background: var(--mint); box-shadow: 0 0 9px #75e2bd77; }
+  .status[data-state="offline"]::before { background: var(--rose); }
+  .toolbar { display: flex; gap: 5px; flex: none; }
+  .toolbar button { min-height: 39px; padding-inline: clamp(7px, 2.4vw, 13px); font-size: 13px; }
+  .fullscreen-symbol { font: 20px/1 var(--mono); }
+  .dashboard, .instrument-row {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    gap: var(--space);
+  }
+  .dashboard { flex-direction: column; }
+  .tile {
+    --accent: var(--mint);
+    --tile-padding: clamp(6px, min(3vw, 4vh), 21px);
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    container-type: size;
+    padding: var(--tile-padding);
+    border: 1px solid var(--line);
+    border-radius: clamp(10px, 2.7vw, 22px);
+    background: linear-gradient(155deg, #232b37, var(--panel) 64%);
+    overflow: hidden;
+  }
+  .dashboard[data-density="compact"] .tile { --tile-padding: clamp(5px, min(2vw, 2.6vh), 13px); }
+  .tile h2 {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: .6em;
+    margin: 0;
+    color: var(--muted);
+    font-size: clamp(9px, min(4.6cqw, 13cqh), 16px);
+    font-weight: 730;
+    letter-spacing: .02em;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .tile h2::before { content: ""; width: .8em; height: 2px; background: var(--accent); border-radius: 1px; }
+  .tile-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: clamp(2px, 6cqh, 17px);
+    min-height: 0;
+  }
+  .tile[data-instrument="speed"] {
+    --accent: var(--lime);
+    background: radial-gradient(ellipse at 74% 63%, #3a482a, transparent 90%), #20291e;
+    border-color: #44533b;
+  }
+  .tile[data-instrument="gear"], .tile[data-instrument="laps"] { --accent: var(--blue); }
+  .tile[data-instrument="inputs"], .tile[data-instrument="slip"] { --accent: var(--rose); }
+  .tile[data-instrument="rpm"], .tile[data-instrument="fuel"] { --accent: var(--lime); }
+  .tile[data-instrument="engine"], .tile[data-instrument="tires"] { --accent: var(--amber); }
+  .readout {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: .55em;
+    white-space: nowrap;
+  }
+  .readout strong {
+    color: var(--text);
+    font: 800 clamp(15px, min(29cqw, 61cqh), 240px)/.96 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.095em;
+  }
+  .readout span {
+    color: var(--muted);
+    font: 650 clamp(8px, min(7cqw, 16cqh), 34px)/1 var(--mono);
+  }
+  .tile[data-instrument="speed"] .readout strong { color: var(--lime); }
+  .tile[data-instrument="gear"] .readout strong { color: var(--blue); }
+  .tile[data-instrument="rpm"] .readout strong { font-size: clamp(15px, min(22cqw, 52cqh), 210px); }
+  .tile[data-instrument="steering"] .readout strong, .tile[data-instrument="fuel"] .readout strong {
+    font-size: clamp(15px, min(26cqw, 53cqh), 210px);
+  }
+  .track {
+    position: relative;
+    height: clamp(3px, 4.5cqh, 18px);
+    flex: none;
+    overflow: hidden;
+    border-radius: 15px;
+    background: #0f151d;
+  }
+  .track > i {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--meter-color, var(--accent));
+    transform-origin: left;
+    transform: scaleX(0);
+  }
+  .rpm-track > i {
+    background: linear-gradient(90deg, var(--mint) 5%, var(--lime) 69%, var(--amber) 84%, var(--rose) 95%);
+    transform: none;
+    clip-path: inset(0 100% 0 0);
+  }
+  .steering-track::after {
+    content: "";
+    position: absolute;
+    height: 100%;
+    width: 1px;
+    left: 50%;
+    background: #9aa6b5;
+  }
+  .steering-track > i { left: 50%; transform-origin: left; }
+  .input-grid, .wheel-grid, .stat-grid {
+    display: grid;
+    align-content: center;
+    gap: clamp(3px, 5cqh, 20px) clamp(5px, 5cqw, 30px);
+  }
+  .input-grid, .wheel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wheel-grid { gap: clamp(2px, 3cqh, 12px) clamp(4px, 3cqw, 15px); }
+  .input-grid > div, .wheel-grid > div, .stat-grid > div { min-width: 0; }
+  .input-grid > div { display: grid; gap: clamp(2px, 3cqh, 10px); }
+  .channel {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 3px;
+    min-width: 0;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .channel span { color: var(--muted); font-size: clamp(8px, min(5.2cqw, 13cqh), 28px); }
+  .channel b, .wheel-grid b {
+    color: var(--text);
+    font: 700 clamp(8px, min(6.2cqw, 15cqh), 34px)/1 var(--mono);
+  }
+  .wheel-grid > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: clamp(2px, 4cqh, 12px) clamp(3px, 3cqw, 12px);
+    border-radius: 6px;
+    background: #10161e;
+  }
+  .wheel-grid span { color: var(--muted); font-size: clamp(8px, min(5cqw, 12cqh), 24px); }
+  .wheel-grid b { padding-left: 2px; white-space: nowrap; }
+  .stat-grid { gap: clamp(2px, 5cqh, 16px); }
+  .force-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    align-items: center;
+  }
+  .force-plot {
+    position: relative;
+    justify-self: center;
+    width: min(33cqw, 71cqh);
+    aspect-ratio: 1;
+    border: 1px solid #607286;
+    border-radius: 50%;
+    background:
+      linear-gradient(#465666, #465666) center / 1px 100% no-repeat,
+      linear-gradient(#465666, #465666) center / 100% 1px no-repeat,
+      radial-gradient(circle, transparent 34%, #465666 35%, transparent 38%), #131b23;
+  }
+  .force-plot i {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(4px, 10%);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 9px #75e2bd77;
+    transform: translate(-50%, -50%);
+  }
+  .force-plot i[data-idle="true"] { opacity: 0; }
+  .dashboard[data-density="compact"] .input-grid .channel span {
+    font-size: clamp(7px, min(4.8cqw, 13cqh), 14px);
+  }
+  .dashboard[data-density="compact"] .input-grid .channel b {
+    font-size: clamp(8px, min(5.2cqw, 15cqh), 15px);
+  }
+  .dashboard[data-density="solo"] .tile {
+    padding: clamp(16px, 5vmin, 48px);
+  }
+  .dashboard[data-density="solo"] .tile h2 { font-size: clamp(17px, 4.4cqw, 35px); }
+  .dashboard[data-density="solo"] .tile-body { gap: clamp(10px, 6cqh, 45px); }
+  .dashboard[data-density="solo"] .readout strong {
+    font-size: clamp(30px, min(32cqw, 57cqh), 430px);
+  }
+  .dashboard[data-density="solo"] .tile[data-instrument="rpm"] .readout strong {
+    font-size: clamp(30px, min(26cqw, 56cqh), 360px);
+  }
+  .dashboard[data-density="solo"] .channel span, .dashboard[data-density="solo"] .wheel-grid span {
+    font-size: clamp(13px, 5.5cqw, 46px);
+  }
+  .dashboard[data-density="solo"] .channel b, .dashboard[data-density="solo"] .wheel-grid b {
+    font-size: clamp(14px, 6.4cqw, 55px);
+  }
+  .dashboard[data-density="solo"] .wheel-grid { gap: clamp(8px, 4cqw, 40px); }
+  .dashboard[data-density="solo"] .wheel-grid > div { padding: clamp(8px, 4cqw, 40px); }
+  .dashboard[data-density="solo"] .input-grid, .dashboard[data-density="solo"] .stat-grid {
+    gap: clamp(13px, min(6cqw, 7cqh), 38px);
+  }
+  dialog {
+    width: min(calc(100% - 24px), 520px);
+    max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
+    padding: 0;
+    overflow: auto;
+    border: 1px solid #465360;
+    border-radius: 19px;
+    background: #1a2029;
+    color: var(--text);
+    box-shadow: 0 24px 90px #000a;
+  }
+  dialog::backdrop { background: #090b10bd; }
+  .editor-head, .editor-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 13px 15px;
+  }
+  .editor-head { border-bottom: 1px solid var(--line); }
+  .editor-head h2 { margin: 0; font-size: clamp(19px, 5vw, 25px); letter-spacing: -.045em; }
+  .editor-content { padding: 12px 15px; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .presets button { min-height: 34px; font-size: 12px; padding-inline: 9px; }
+  .presets button[aria-pressed="true"] { background: #303b29; border-color: #59734d; color: var(--lime); }
+  .instrument-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .instrument-options label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    min-height: 36px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #141a23;
+    font-size: clamp(11px, 3.7vw, 14px);
+    cursor: pointer;
+  }
+  .instrument-options input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--lime); }
+  .units-control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .units-control select {
+    padding: 5px 8px;
+    min-height: 34px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #141a23;
+  }
+  .editor-actions {
+    position: sticky;
+    bottom: 0;
+    border-top: 1px solid var(--line);
+    background: #1a2029;
+  }
+  .editor-actions output { color: var(--muted); font-size: 12px; }
+  .primary { color: #18200e; background: var(--lime); border-color: var(--lime); min-width: 80px; }
+  @media (max-width: 340px) {
+    .brand-mark { display: none; }
+    .tile h2 { gap: .4em; }
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <header class="topbar">
+    <h1 class="wordmark"><span class="brand-mark" aria-hidden="true">v</span>vroom</h1>
+    <span class="status" id="status" role="status">Connecting</span>
+    <div class="toolbar">
+      <button type="button" id="edit">Customize</button>
+      <button type="button" id="fullscreen" aria-label="Enter fullscreen" hidden>
+        <span class="fullscreen-symbol" aria-hidden="true">⛶</span>
+      </button>
+    </div>
+  </header>
+  <main class="dashboard" id="dashboard" aria-label="Live instruments"></main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form method="dialog">
+      <div class="editor-head">
+        <h2 id="editor-title">Customize</h2>
+        <button type="submit" value="cancel">Cancel</button>
+      </div>
+      <div class="editor-content">
+        <div class="presets" id="presets" aria-label="Instrument presets">
+          <button type="button" data-preset="driving">Driving</button>
+          <button type="button" data-preset="race">Race</button>
+          <button type="button" data-preset="all">Everything</button>
+          <button type="button" data-preset="empty">Clear</button>
+        </div>
+        <div class="instrument-options" id="instrument-options" role="group" aria-label="Instruments"></div>
+        <label class="units-control">Speed units
+          <select id="speed-units"><option value="mph">mph</option><option value="kmh">km/h</option></select>
+        </label>
+      </div>
+      <footer class="editor-actions">
+        <output id="selection-count"></output>
+        <button type="submit" id="apply" class="primary" value="save">Done</button>
+      </footer>
+    </form>
+  </dialog>
+</div>
+<script>
+(() => {
+  'use strict';
+  const get = id => document.getElementById(id);
+  const dashboard = get('dashboard');
+  const editor = get('editor');
+  const full = get('fullscreen');
+  const status = get('status');
+  const missing = '—';
+  const wheelKeys = ['front_left', 'front_right', 'rear_left', 'rear_right'];
+  const wheelLabels = ['FL', 'FR', 'RL', 'RR'];
+  const inputs = [
+    ['throttle', 'Throttle', 'var(--lime)'], ['brake', 'Brake', 'var(--rose)'],
+    ['clutch', 'Clutch', 'var(--blue)'], ['handbrake', 'Handbrake', 'var(--amber)']
+  ];
+  const format = (value, precision = 0) => Number.isFinite(value) ? value.toFixed(precision) : missing;
+  const convert = (value, factor) => Number.isFinite(value) ? value * factor : undefined;
+  const ratio = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  const clock = seconds => {
+    if (!Number.isFinite(seconds) || seconds <= 0) return missing;
+    const ms = Math.round(seconds * 1000);
+    return Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0')
+      + '.' + String(ms % 1000).padStart(3, '0');
+  };
+  function write(node, value) {
+    const text = String(value);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  function width(node, value) {
+    node.style.transform = 'scaleX(' + ratio(value) + ')';
+  }
+  function track(part, classes = '', color = '') {
+    return '<div class="track ' + classes + '" aria-hidden="true"><i data-part="' + part
+      + '"' + (color ? ' style="--meter-color:' + color + '"' : '') + '></i></div>';
+  }
+  function readout() {
+    return '<div class="readout"><strong data-part="main">—</strong><span data-part="unit"></span></div>';
+  }
+  function channels(rows) {
+    return '<div class="stat-grid">' + rows.map(([part, label]) => (
+      '<div class="channel"><span>' + label + '</span><b data-part="' + part + '">—</b></div>'
+    )).join('') + '</div>';
+  }
+  function wheelMarkup() {
+    return '<div class="wheel-grid">' + wheelLabels.map((label, index) => (
+      '<div><span>' + label + '</span><b data-part="' + wheelKeys[index] + '">—</b></div>'
+    )).join('') + '</div>';
+  }
+  function wheels(fields, data, channel, precision, factor, unit) {
+    for (const wheel of wheelKeys) {
+      const value = convert(data?.[channel + '_' + wheel], factor);
+      write(fields[wheel], Number.isFinite(value) ? format(value, precision) + unit : missing);
+    }
+  }
+  function percent(node, value, decimals = 0) {
+    write(node, Number.isFinite(value) ? format(value * 100, decimals) + '%' : missing);
+  }
+  function unit(node, value, suffix, decimals = 0) {
+    write(node, Number.isFinite(value) ? format(value, decimals) + ' ' + suffix : missing);
+  }
+  const instruments = {
+    speed: {
+      label: 'Speed', html: readout(),
+      draw(fields, data, units) {
+        write(fields.main, format(units === 'kmh' ? convert(data?.speed_mps, 3.6) : data?.speed_mph));
+        write(fields.unit, units === 'kmh' ? 'km/h' : 'mph');
+      }
+    },
+    gear: {
+      label: 'Gear', html: readout(),
+      draw(fields, data) {
+        const gear = data?.gear;
+        write(fields.main, gear === 0 ? 'R' : gear === 255 ? 'N' : format(gear));
+      }
+    },
+    rpm: {
+      label: 'Engine speed', html: readout() + track('bar', 'rpm-track'),
+      draw(fields, data) {
+        write(fields.main, format(data?.rpm));
+        write(fields.unit, 'rpm');
+        fields.bar.style.clipPath = 'inset(0 ' + (100 * (1 - ratio(data?.rpm / data?.rpm_max))) + '% 0 0)';
+      }
+    },
+    inputs: {
+      label: 'Pedals', html: '<div class="input-grid">' + inputs.map(([id, label, color]) => (
+        '<div><div class="channel"><span>' + label + '</span><b data-part="' + id + '">—</b></div>'
+        + track(id + 'Bar', '', color) + '</div>'
+      )).join('') + '</div>',
+      draw(fields, data) {
+        for (const [id] of inputs) {
+          const value = convert(data?.[id], 1 / 255);
+          percent(fields[id], value);
+          width(fields[id + 'Bar'], value);
+        }
+      }
+    },
+    steering: {
+      label: 'Steering', html: readout() + track('bar', 'steering-track'),
+      draw(fields, data) {
+        const value = convert(data?.steering, 1 / (data?.steering < 0 ? 128 : 127));
+        write(fields.main, format(Math.abs(value * 100)));
+        write(fields.unit, value < 0 ? '% L' : value > 0 ? '% R' : '%');
+        fields.bar.style.transform = 'scaleX(' + (value || 0) + ')';
+      }
+    },
+    force: {
+      label: 'G-force', className: 'force-body',
+      html: '<div class="force-plot" aria-hidden="true"><i data-part="point"></i></div>'
+        + channels([['lateral', 'Lateral'], ['forward', 'Long.']]),
+      draw(fields, data) {
+        const x = convert(data?.acceleration_x_mps2, 1 / 9.80665);
+        const z = convert(data?.acceleration_z_mps2, 1 / 9.80665);
+        unit(fields.lateral, x, 'g', 2);
+        unit(fields.forward, z, 'g', 2);
+        fields.point.dataset.idle = !Number.isFinite(x) || !Number.isFinite(z);
+        const magnitude = Math.max(2.5, Math.hypot(x, z));
+        if (Number.isFinite(magnitude)) {
+          fields.point.style.left = (50 + x / magnitude * 45) + '%';
+          fields.point.style.top = (50 - z / magnitude * 45) + '%';
+        }
+      }
+    },
+    engine: {
+      label: 'Engine output', html: channels([['power', 'Power'], ['torque', 'Torque'], ['boost', 'Boost']]),
+      draw(fields, data) {
+        unit(fields.power, convert(data?.power_w, 1 / 745.699872), 'hp');
+        unit(fields.torque, data?.torque_nm, 'Nm');
+        unit(fields.boost, data?.boost_psi, 'psi', 1);
+      }
+    },
+    fuel: {
+      label: 'Fuel', html: readout() + track('bar'),
+      draw(fields, data) {
+        write(fields.main, format(convert(data?.fuel, 100)));
+        write(fields.unit, '%');
+        width(fields.bar, data?.fuel);
+      }
+    },
+    laps: {
+      label: 'Lap timing', html: channels([['lap', 'Lap / Pos'], ['current', 'Current'], ['last', 'Last'], ['best', 'Best']]),
+      draw(fields, data) {
+        const lap = data?.race_position > 0 ? format(data.lap) + ' / P' + format(data.race_position) : missing;
+        write(fields.lap, lap);
+        write(fields.current, clock(data?.current_lap_s));
+        write(fields.last, clock(data?.last_lap_s));
+        write(fields.best, clock(data?.best_lap_s));
+      }
+    },
+    tires: {
+      label: 'Tire temperature', html: wheelMarkup(),
+      draw(fields, data) { wheels(fields, data, 'tire_temperature', 0, 1, '°'); }
+    },
+    slip: {
+      label: 'Tire slip', html: wheelMarkup(),
+      draw(fields, data) { wheels(fields, data, 'tire_combined_slip', 2, 1, ''); }
+    },
+    suspension: {
+      label: 'Suspension travel', html: wheelMarkup(),
+      draw(fields, data) { wheels(fields, data, 'suspension_travel_m', 0, 1000, ' mm'); }
+    }
+  };
+
+  const ids = Object.keys(instruments);
+  const presets = {
+    driving: ['speed', 'gear', 'rpm', 'inputs', 'steering', 'force'],
+    race: ['speed', 'gear', 'rpm', 'inputs', 'laps', 'tires'],
+    all: ids,
+    empty: []
+  };
+  const storageKey = 'vroom_dashboard_v1';
+  function loadPreferences() {
+    try {
+      // Cookies follow the desktop host across generated links with different ports.
+      const prefix = storageKey + '=';
+      const cookie = document.cookie.split('; ').find(item => item.startsWith(prefix));
+      const raw = cookie ? decodeURIComponent(cookie.slice(prefix.length)) : localStorage.getItem(storageKey);
+      const saved = JSON.parse(raw);
+      const selected = Array.isArray(saved?.selected) ? ids.filter(id => saved.selected.includes(id)) : [];
+      return { selected: selected.length ? selected : presets.driving, units: saved?.units === 'kmh' ? 'kmh' : 'mph' };
+    } catch {
+      return { selected: presets.driving, units: 'mph' };
+    }
+  }
+  function savePreferences() {
+    const raw = JSON.stringify(preferences);
+    try { document.cookie = storageKey + '=' + encodeURIComponent(raw) + '; Path=/; SameSite=Lax; Max-Age=31536000'; } catch {}
+    try { localStorage.setItem(storageKey, raw); } catch {}
+  }
+  let preferences = loadPreferences();
+  let tiles = [];
+  let rowCount = 0;
+  let latest = null;
+  let paintPending = false;
+
+  function layout() {
+    const width = dashboard.clientWidth;
+    const height = dashboard.clientHeight;
+    const columns = width > 1.35 * height ? Math.min(5, Math.max(2, Math.floor(width / 160))) : width > 570 ? 3 : 2;
+    const rows = tiles.length === 2 && width < height ? 2 : Math.ceil(tiles.length / columns);
+    if (rows === rowCount) return;
+    rowCount = rows;
+    const groups = [];
+    let next = 0;
+    for (let i = 0; i < rows; i++) {
+      const group = document.createElement('div');
+      group.className = 'instrument-row';
+      const count = Math.ceil((tiles.length - next) / (rows - i));
+      group.append(...tiles.slice(next, next + count).map(tile => tile.node));
+      groups.push(group);
+      next += count;
+    }
+    dashboard.replaceChildren(...groups);
+  }
+  function createTiles() {
+    tiles = preferences.selected.map(id => {
+      const instrument = instruments[id];
+      const node = document.createElement('article');
+      node.className = 'tile';
+      node.dataset.instrument = id;
+      node.innerHTML = '<h2>' + instrument.label + '</h2><div class="tile-body ' + (instrument.className || '')
+        + '">' + instrument.html + '</div>';
+      const fields = Object.fromEntries(Array.from(node.querySelectorAll('[data-part]'), part => [part.dataset.part, part]));
+      return { node, fields, draw: instrument.draw };
+    });
+    dashboard.dataset.density = tiles.length === 1 ? 'solo' : tiles.length > 6 ? 'compact' : 'standard';
+    rowCount = 0;
+    layout();
+    paint();
+  }
+  function paint() {
+    paintPending = false;
+    for (const tile of tiles) tile.draw(tile.fields, latest, preferences.units);
+  }
+  function update(state, data = null) {
+    latest = data;
+    if (status.dataset.state !== state) {
+      status.dataset.state = state;
+      write(status, { live: 'Live', idle: 'Waiting for Forza', offline: 'Disconnected' }[state]);
+    }
+    if (!paintPending) {
+      paintPending = true;
+      requestAnimationFrame(paint);
+    }
+  }
+
+  const checkboxes = ids.map(id => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = id;
+    label.append(input, instruments[id].label);
+    get('instrument-options').append(label);
+    return input;
+  });
+  const presetButtons = Array.from(get('presets').querySelectorAll('button'));
+  const selection = () => checkboxes.filter(input => input.checked).map(input => input.value);
+  function reflectSelection() {
+    const chosen = selection();
+    const count = chosen.length;
+    write(get('selection-count'), count === 1 ? '1 instrument · Full view' : count + ' instruments');
+    get('apply').disabled = count === 0;
+    for (const button of presetButtons) {
+      const set = presets[button.dataset.preset];
+      button.setAttribute('aria-pressed', set.length === count && set.every(id => chosen.includes(id)));
+    }
+  }
+  function select(ids) {
+    for (const input of checkboxes) input.checked = ids.includes(input.value);
+    reflectSelection();
+  }
+  get('edit').addEventListener('click', () => {
+    select(preferences.selected);
+    get('speed-units').value = preferences.units;
+    editor.returnValue = '';
+    editor.showModal();
+  });
+  get('instrument-options').addEventListener('change', reflectSelection);
+  for (const button of presetButtons) {
+    button.addEventListener('click', () => select(presets[button.dataset.preset]));
+  }
+  editor.addEventListener('close', () => {
+    if (editor.returnValue !== 'save') return;
+    preferences = { selected: selection(), units: get('speed-units').value };
+    savePreferences();
+    createTiles();
+  });
+  if (document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+    full.hidden = false;
+    full.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {}
+    });
+    document.addEventListener('fullscreenchange', () => {
+      full.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Enter fullscreen');
+    });
+  }
+  new ResizeObserver(layout).observe(dashboard);
+  createTiles();
+
+  let stream;
+  let lastMessage;
+  function connect() {
+    stream = new EventSource('/stream' + location.search);
+    lastMessage = performance.now();
+    stream.onmessage = event => {
+      const data = JSON.parse(event.data).latest;
+      lastMessage = performance.now();
+      update(data ? 'live' : 'idle', data);
+    };
+    stream.onerror = () => update('offline');
+  }
+  connect();
+  function checkConnection() {
+    if (!document.hidden && performance.now() - lastMessage > 3500) {
+      update('offline');
+      stream.close();
+      connect();
+    }
+  }
+  setInterval(checkConnection, 800);
+  document.addEventListener('visibilitychange', checkConnection);
+})();
+</script>
+</body>
+</html>

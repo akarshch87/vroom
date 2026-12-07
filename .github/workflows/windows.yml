@@ -45,6 +45,7 @@ jobs:
             garage.py
             spotify_link.py
             phone_view.py
+            phone_dashboard.html
             clip_capture.py
             video_library.py
             pill_button.py

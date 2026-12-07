@@ -5,6 +5,8 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 import re
+import sqlite3
+import sqlite3
 import struct
 import sys
 import threading
@@ -16,8 +18,9 @@ from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
 from race_export import export_ghost
-from race_history import RaceHistory, corner_comparison, input_share, sector_comparison
+from race_history import RaceHistory, corner_comparison, input_share, same_course, sector_comparison
 from recorder import Recorder, listen
+from recording_storage import RecordingStorage
 from replay_map import ReplayMap, validate_bounds
 from spotify_link import Spotify
 import startup
@@ -28,8 +31,8 @@ DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 DETAIL_FIELDS = (
     'elapsed_seconds', 'speed_mps', 'rpm', 'rpm_max', 'power_w', 'torque_nm', 'boost_psi',
-    'steering', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position',
-    'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s',
+    'steering', 'throttle', 'brake', 'gear', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position',
+    'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', 'current_race_time_s',
 ) + tuple(f'{field}_{wheel}' for field in (
     'tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m'
 ) for wheel in WHEELS)
@@ -53,10 +56,15 @@ class DesktopService:
         self.port = port
         self.forward_port = None
         self.ffmpeg = find_ffmpeg()
-        self.video = VideoLibrary(directory / 'videos', ffmpeg_finder=lambda: self.ffmpeg)
+        self.recording_storage = RecordingStorage(directory)
+        self.video = VideoLibrary(directory / 'videos', ffmpeg_finder=lambda: self.ffmpeg,
+                                  storage=self.recording_storage)
         self.capture = None
+        self.capture_origin = None
         self.saving = False
         self.capture_task = None
+        self.archive_state = None
+        self.archive_task = None
         self.notice = None
         self.phone = None
         self.phone_url = None
@@ -78,16 +86,23 @@ class DesktopService:
         while not self.cancel.wait(0.25):
             self.recorder.record_music(self.monitor.snapshot())
             with self.recorder.lock:
-                if self.capture and self.capture != self.recorder.session_id and not self.saving:
+                if self.capture and not self.saving and (
+                        self.capture != self.recorder.session_id or not self.video.is_recording):
                     self.stop_video()
 
     def state(self):
-        status = self.recorder.status(detailed=True)
-        return dict(status, port=self.port, capture=self.capture, saving=self.saving,
+        with self.recorder.lock:
+            status = self.recorder.status(detailed=True)
+            session, saving = self.capture, self.saving
+            capture = self.video.capture_info(session) if session and not saving else None
+        return dict(status, port=self.port, capture=session, saving=saving,
+                    capture_profile=capture.profile if capture else None,
+                    capture_fps=round(capture.frames / capture.duration, 1)
+                    if capture and capture.duration and capture.duration >= 1 else None,
                     ffmpeg=bool(self.ffmpeg), now_playing=self.monitor.snapshot(),
                     spotify='connecting' if self.connecting else 'connected' if self.spotify else 'disconnected',
                     notice=self.notice, phone_url=self.phone_url, forward_port=self.forward_port,
-                    export=self.export)
+                    export=self.export, archive=self.archive_state)
 
     def completed(self):
         return [row for row in self.recorder.sessions() if row['ended_at']]
@@ -106,11 +121,20 @@ class DesktopService:
         telemetry = self.recorder.telemetry_samples(key, fields=DETAIL_FIELDS)
         session = detail['session']
         path = self.video.clip_path(key) if self.capture != key else None
-        offset = self.recorder.video_offset(key) if path else None
+        offset, duration = (self.recorder.video_span(key) if path else None) or (None, None)
         return dict(detail, telemetry=telemetry, summary=replay_summary(detail['points'], telemetry),
-                    laps=lap_summary(telemetry), **self.memories.get(key),
-                    clip={'offset': self.video.estimate_start(path, session) if offset is None else offset,
-                          'estimated': offset is None} if path else None)
+                    laps=lap_summary(telemetry), moments=self.history.moments(session), **self.memories.get(key),
+                    clip={'offset': self.video.estimated_start(path, session) if offset is None else offset,
+                          'estimated': offset is None, 'duration': duration} if path else None)
+
+    def packed_drive(self, key):
+        detail = self.detail(key)
+        # The field names would otherwise repeat for every sample of a long drive.
+        for name in ('telemetry', 'points'):
+            records = detail[name]
+            fields = list(records[0]) if records else []
+            detail[name] = {'fields': fields, 'rows': [[record[field] for field in fields] for record in records]}
+        return detail
 
     def record(self):
         if self.recorder.status()['recording']:
@@ -135,56 +159,120 @@ class DesktopService:
             session = self.recorder.session_id
             created = session is None
             session = session or self.recorder.start()
-            try:
-                offset = self.recorder.capture_offset(session)
-                self.video.start(session)
-            except (OSError, ValueError, RuntimeError):
-                if created:
+            origin = self.recorder.session_origin(session)
+        try:
+            self.video.start(session)
+        except (OSError, ValueError, RuntimeError):
+            with self.recorder.lock:
+                if created and self.recorder.session_id == session:
                     self.recorder.stop(pause_auto=False)
-                raise
+            raise
+        with self.recorder.lock:
+            info = self.video.capture_info(session)
             self.capture = session
-            self.recorder.set_video_offset(session, offset)
+            self.capture_origin = origin
+            self.notice = f'{info.profile} · {info.target_fps} fps target'
 
     def stop_video(self):
+        if not self.capture or self.saving:
+            return
+        session, origin = self.capture, self.capture_origin
         self.saving = True
 
         def finish():
             try:
-                self.video.stop()
-            except (OSError, RuntimeError) as error:
-                self.notice = f'Video capture: {error}'
+                path = self.video.stop()
+                info = self.video.capture_info(session)
+                self.recorder.set_video_capture(session, origin, info)
+                self.video.archive(session, path, cancel=self.cancel)
+                rate = f' · {info.frames / info.duration:.1f} fps' if info.duration else ''
+                self.notice = f'Video saved{rate}'
+            except (OSError, RuntimeError, sqlite3.Error) as error:
+                self.notice = str(error)
             finally:
                 with self.recorder.lock:
                     self.capture = None
+                    self.capture_origin = None
                     self.saving = False
 
         self.capture_task = threading.Thread(target=finish, daemon=True)
         self.capture_task.start()
 
-    def race_groups(self):
-        return self.history.groups(self.completed())
+    def race_clip_span(self, session):
+        key = session['id']
+        path = self.video.clip_path(key) if self.capture != key else None
+        if path:
+            span = self.recorder.video_span(key)
+            return span if span is not None else (self.video.estimated_start(path, session), None)
+        return None
+
+    @staticmethod
+    def race_candidate(run):
+        return dict(key=run.key, race_id=run.race_id, start_seconds=run.start_seconds, end_seconds=run.end_seconds,
+                    started_at=run.started_at, ended_at=run.ended_at, status=run.status)
 
     def races(self):
-        names = self.garage.names()
-        return [{'id': attempts[-1].key, 'name': name,
-                 'runs': [dict(asdict(run), key=run.key, peak=run.peak, car_name=names.get(str(run.car)),
-                               inputs=input_share(run)) for run in attempts]}
-                for name, attempts in self.race_groups()]
+        sessions = self.completed()
+        groups = self.history.named_groups(sessions)
+        tracked = {run.session for runs in groups.values() for run in runs}
+        clips = {session['id']: self.race_clip_span(session) for session in sessions if session['id'] in tracked}
+        car_names = self.garage.names()
 
-    def race_lookup(self):
-        return {run.key: run for _, runs in self.race_groups() for run in runs}
+        def serialize(run, number):
+            span = clips[run.session]
+            video = span is not None and span[0] <= run.end_seconds and (
+                span[1] is None or run.start_seconds <= span[0] + span[1])
+            return dict(self.race_candidate(run), session=run.session, date=run.date, car=run.car,
+                        car_name=car_names.get(str(run.car)), number=number, video=video, telemetry=True,
+                        elapsed=run.elapsed, length=run.length, verdict=run.verdict, peak=run.peak,
+                        comparable=run.comparable, inputs=input_share(run), path=[asdict(point) for point in run.path])
+
+        return [dict(route, runs=[serialize(run, len(groups[route['id']]) - index)
+                                  for index, run in enumerate(groups[route['id']])])
+                for route in self.history.routes() if route['id'] in groups]
+
+    def _race_candidates(self, key):
+        key = drive_id(key)
+        session = next((session for session in self.completed() if session['id'] == key), None)
+        if session is None:
+            raise ValueError('Choose a saved drive.')
+        return self.history.candidates(session)
+
+    def race_candidates(self, key):
+        return [self.race_candidate(run) for run in self._race_candidates(key)]
+
+    def race_lap_references(self):
+        car_names = self.garage.names()
+        return [dict(car=run.car, car_name=car_names.get(str(run.car)), elapsed=run.elapsed,
+                     path=[dict(x=point.x, z=point.z, t=point.t) for point in run.path])
+                for run in self.history.laps(self.completed())]
+
+    def race_name(self, key, route_id):
+        if not isinstance(key, str):
+            raise ValueError('Choose a detected race attempt.')
+        run = next((run for run in self._race_candidates(key.split('/', 1)[0]) if run.key == key), None)
+        if run is None:
+            raise ValueError('Choose a detected race attempt.')
+        self.history.rename(run, route_id)
+        return dict(key=key, race_id=route_id)
+
+    def comparison_pair(self, attempt, reference):
+        runs = {run.key: run for group in self.history.named_groups(self.completed()).values() for run in group}
+        run, other = runs.get(attempt), runs.get(reference)
+        if (run is None or other is None or not run.comparable or not other.comparable
+                or run.race_id != other.race_id or not same_course(run, other)):
+            raise ValueError('Choose two finished attempts with matching routes.')
+        return run, other
 
     def compare(self, attempt, reference):
-        runs = self.race_lookup()
-        run, other = runs[attempt], runs[reference]
+        run, other = self.comparison_pair(attempt, reference)
         return {'corners': [asdict(corner) for corner in corner_comparison(run, other)],
                 'sectors': sector_comparison(run, other)}
 
     def start_export(self, path, title, attempt, reference):
         if self.export and self.export['state'] == 'running':
             raise ValueError('A ghost export is already running.')
-        runs = self.race_lookup()
-        run, other = runs[attempt], runs[reference]
+        run, other = self.comparison_pair(attempt, reference)
         destination = Path(path)
         if destination.suffix.lower() != '.mp4':
             raise ValueError('Choose an MP4 file.')
@@ -244,6 +332,64 @@ class DesktopService:
             return {'src': 'data:image/png;base64,' + base64.b64encode(record[0]).decode('ascii'),
                     'bounds': record[1:]}
 
+    def set_recording_storage(self, folder):
+        with self.recorder.lock:
+            if self.capture or self.saving:
+                raise ValueError('Wait for the video to finish saving before changing where recordings go.')
+            if self.archive_task and self.archive_task.is_alive():
+                raise ValueError('Wait for existing recordings to finish archiving before changing the folder.')
+            return self.recording_storage.select(folder)
+
+    def archive_recordings(self):
+        if self.archive_task and self.archive_task.is_alive():
+            return
+        destination = self.recording_storage.destination
+        if not destination or not destination.is_dir():
+            raise ValueError('Choose a reachable Google Drive folder first.')
+
+        def transfer():
+            pending = []
+            try:
+                sessions = self.completed()
+            except sqlite3.Error as error:
+                self.archive_state = {'state': 'done', 'total': 0, 'done': 0, 'archived': 0, 'message': str(error)}
+                return
+            for row in sessions:
+                if self.cancel.is_set():
+                    return
+                if row['id'] != self.capture:
+                    path = self.video.local_clip_path(row['id'])
+                    if path:
+                        pending.append((row, path))
+            done = archived = 0
+            last_error = None
+            self.archive_state = {'state': 'running', 'total': len(pending), 'done': done, 'archived': archived}
+            for row, path in pending:
+                if self.cancel.is_set():
+                    return
+                key = row['id']
+                try:
+                    estimated = None
+                    if self.recorder.video_offset(key) is None:
+                        estimated = self.video.estimate_start(path, row)
+                    self.video.archive(key, path, estimated_offset=estimated, cancel=self.cancel)
+                    archived += 1
+                except (RuntimeError, sqlite3.Error) as error:
+                    last_error = str(error)
+                done += 1
+                self.archive_state = {'state': 'running', 'total': len(pending), 'done': done, 'archived': archived}
+            self.archive_state = {'state': 'done', 'total': len(pending), 'done': done,
+                                  'archived': archived, 'message': last_error}
+
+        self.archive_state = {'state': 'running', 'total': 0, 'done': 0, 'archived': 0}
+        self.archive_task = threading.Thread(target=transfer, daemon=True)
+        self.archive_task.start()
+
+    def clip_directory(self, key):
+        key = drive_id(key)
+        path = self.video.clip_path(key) if self.capture != key else None
+        return str(path.parent) if path else None
+
     def import_map(self, path, bounds):
         with Path(path).open('rb') as source:
             data = source.read(12 * 1024 * 1024 + 1)
@@ -258,28 +404,35 @@ class DesktopService:
 
     def dispatch(self, method, params):
         routes = {
-            'state': self.state, 'sessions': self.sessions, 'drive': self.detail,
+            'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive,
             'record': self.record, 'video': self.toggle_video, 'races': self.races, 'compare': self.compare,
             'telemetry': lambda key, seconds: self.recorder.telemetry_at(drive_id(key), float(seconds)),
             'memory': lambda key, changes: self.memories.save(drive_id(key), **changes),
             'sync': lambda key, seconds: self.recorder.set_video_offset(drive_id(key), float(seconds)),
             'garage': lambda: garage_summary(self.completed(), self.garage.names()),
-            'carName': self.garage.rename, 'raceAdd': lambda key: self.history.add_drive(drive_id(key)),
-            'raceName': lambda key, name: self.history.rename(self.race_lookup()[key], name),
+            'carName': self.garage.rename, 'raceCatalog': self.history.routes,
+            'raceName': self.race_name, 'raceCandidates': self.race_candidates,
+            'raceLapReferences': self.race_lap_references,
             'raceExport': self.start_export, 'phone': self.phone_toggle, 'forward': self.forward,
             'map': self.custom_map, 'mapImport': self.import_map, 'mapClear': self.maps.clear,
             'spotify': self.spotify_connect,
             'startup': self.start_with_windows,
+            'recordingStorage': self.recording_storage.status, 'recordingStorageSet': self.set_recording_storage,
+            'clipDirectory': self.clip_directory, 'archiveRecordings': self.archive_recordings,
             'spotifyControl': lambda action: self.spotify.control(action) if self.spotify else None,
         }
         return routes[method](*params)
 
     def close(self):
         self.cancel.set()
+        if self.archive_task:
+            self.archive_task.join(1)
         self.receiver.join(2)
         self.maintenance.join(2)
+        with self.recorder.lock:
+            self.stop_video()
         if self.capture_task:
-            self.capture_task.join(17)
+            self.capture_task.join(19)
         try:
             self.video.close()
         finally:
@@ -290,7 +443,7 @@ class DesktopService:
 
 
 def send(message):
-    print(json.dumps(message, ensure_ascii=True, allow_nan=False), flush=True)
+    print(json.dumps(message, ensure_ascii=True, allow_nan=False, separators=(',', ':')), flush=True)
 
 
 def main():

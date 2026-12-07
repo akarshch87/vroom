@@ -48,9 +48,11 @@ class Recorder:
         CREATE INDEX IF NOT EXISTS music_by_session ON music_events(session_id, elapsed_seconds);
         CREATE TABLE IF NOT EXISTS video_offsets (
           session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-          start_seconds REAL NOT NULL
+          start_seconds REAL NOT NULL, duration_seconds REAL
         );
         ''')
+        if 'duration_seconds' not in {row[1] for row in self.db.execute('PRAGMA table_info(video_offsets)')}:
+            self.db.execute('ALTER TABLE video_offsets ADD COLUMN duration_seconds REAL')
         # Close sessions left open by an unexpected shutdown at the last saved sample.
         incomplete = self.db.execute('''SELECT s.id, s.started_at, COALESCE(MAX(p.elapsed_seconds), 0)
             FROM sessions s LEFT JOIN points p ON p.session_id=s.id
@@ -76,6 +78,7 @@ class Recorder:
         self.last_packet = None
         self.receiver_error = None
         self.forward_error = None
+        self._completed_summaries = {}
 
     def start(self, automatic=False, current=None):
         with self.lock:
@@ -118,7 +121,9 @@ class Recorder:
             self.latest_packet = data
             if self.auto_record and not self.session_id and not self.auto_paused:
                 self.start(automatic=True, current=current)
-            if not self.session_id or (self.last_saved is not None and current - self.last_saved < self.interval):
+            timed_event = data['race_position'] > 0 or data['current_lap_s'] > 0
+            interval = min(self.interval, 0.05) if timed_event else self.interval
+            if not self.session_id or (self.last_saved is not None and current - self.last_saved < interval):
                 return
             elapsed = max(0.0, current - self.started_monotonic)
             with self.db:
@@ -181,53 +186,75 @@ class Recorder:
                     'auto_paused': self.auto_paused, 'forward_error': self.forward_error}
 
     def capture_offset(self, session_id):
+        return max(0.0, time.monotonic() - self.session_origin(session_id))
+
+    def session_origin(self, session_id):
         with self.lock:
             if session_id != self.session_id or self.started_monotonic is None:
                 raise ValueError('Start a drive before recording video')
-            return max(0.0, time.monotonic() - self.started_monotonic)
+            return self.started_monotonic
 
     def video_offset(self, session_id):
+        span = self.video_span(session_id)
+        return span[0] if span else None
+
+    def video_span(self, session_id):
         with self.lock:
-            row = self.db.execute('SELECT start_seconds FROM video_offsets WHERE session_id=?',
-                                  (session_id,)).fetchone()
-        return row[0] if row else None
+            return self.db.execute('SELECT start_seconds, duration_seconds FROM video_offsets WHERE session_id=?',
+                                   (session_id,)).fetchone()
 
     def set_video_offset(self, session_id, seconds):
         if not math.isfinite(seconds):
             raise ValueError('The clip start time must be a finite number')
         with self.lock, self.db:
-            self.db.execute('INSERT OR REPLACE INTO video_offsets VALUES (?, ?)', (session_id, seconds))
+            self.db.execute('''INSERT INTO video_offsets(session_id, start_seconds) VALUES (?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET start_seconds=excluded.start_seconds''', (session_id, seconds))
+
+    def set_video_capture(self, session_id, origin, capture):
+        offset = max(0.0, capture.started_at - origin)
+        duration = capture.duration if capture.duration and math.isfinite(capture.duration) else None
+        with self.lock, self.db:
+            self.db.execute('''INSERT INTO video_offsets VALUES (?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET start_seconds=excluded.start_seconds,
+                    duration_seconds=excluded.duration_seconds''', (session_id, offset, duration))
+
+    def _summary(self, row):
+        key, started, ended, car = row
+        cached = self._completed_summaries.get(key)
+        if cached is not None:
+            return dict(cached)
+        previous = None
+        count = 0
+        distance = elapsed = peak = 0.0
+        for elapsed, x, z, mph in self.db.execute(
+                'SELECT elapsed_seconds,x,z,speed_mph FROM points WHERE session_id=? ORDER BY elapsed_seconds', (key,)):
+            count += 1
+            peak = max(peak, mph)
+            if previous and elapsed - previous[0] <= 2:
+                step = math.hypot(x - previous[1], z - previous[2])
+                if step <= 250:
+                    distance += step
+            previous = (elapsed, x, z)
+        summary = dict(id=key, started_at=started, ended_at=ended, car_ordinal=car, point_count=count,
+                       duration_seconds=round(elapsed, 1), max_speed_mph=round(peak, 1),
+                       distance_miles=round(distance / 1609.344, 2))
+        if ended:
+            self._completed_summaries[key] = dict(summary)
+        return summary
 
     def sessions(self):
         with self.lock:
-            rows = self.db.execute('''SELECT s.id,s.started_at,s.ended_at,s.car_ordinal,
-                COUNT(p.elapsed_seconds), COALESCE(MAX(p.elapsed_seconds),0),
-                COALESCE(MAX(p.speed_mph),0)
-                FROM sessions s LEFT JOIN points p ON p.session_id=s.id
-                GROUP BY s.id ORDER BY s.started_at DESC''').fetchall()
-            distances = {}
-            previous = {}
-            for sid, elapsed, x, z in self.db.execute(
-                    'SELECT session_id, elapsed_seconds, x, z FROM points ORDER BY session_id, elapsed_seconds'):
-                prev = previous.get(sid)
-                if prev is not None and 0 <= elapsed - prev[0] <= 2:
-                    step = math.hypot(x - prev[1], z - prev[2])
-                    # Exclude large jumps, which are often fast travel or interrupted telemetry.
-                    if step <= 250:
-                        distances[sid] = distances.get(sid, 0.0) + step
-                previous[sid] = (elapsed, x, z)
-            return [dict(id=r[0], started_at=r[1], ended_at=r[2], car_ordinal=r[3],
-                         point_count=r[4], duration_seconds=round(r[5], 1),
-                         max_speed_mph=round(r[6], 1),
-                         distance_miles=round(distances.get(r[0], 0.0) / 1609.344, 2)) for r in rows]
+            rows = self.db.execute('SELECT id,started_at,ended_at,car_ordinal FROM sessions ORDER BY started_at DESC')
+            return [self._summary(row) for row in rows]
 
     def detail(self, session_id):
         if not isinstance(session_id, str) or not len(session_id) == 32 or any(c not in '0123456789abcdef' for c in session_id):
             return None
         with self.lock:
-            session = next((s for s in self.sessions() if s['id'] == session_id), None)
-            if not session:
+            row = self.db.execute('SELECT id,started_at,ended_at,car_ordinal FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if not row:
                 return None
+            session = self._summary(row)
             rows = self.db.execute('''SELECT elapsed_seconds,x,z,speed_mph,gear,throttle,brake
                                     FROM points WHERE session_id=? ORDER BY elapsed_seconds''', (session_id,)).fetchall()
             fields = ('elapsed_seconds', 'x', 'z', 'speed_mph', 'gear', 'throttle', 'brake')

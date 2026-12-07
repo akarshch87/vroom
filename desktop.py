@@ -29,6 +29,7 @@ from garage import Garage
 from explore import demo_window
 from spotify_link import Spotify, REDIRECT
 from phone_view import PhoneView
+from recording_storage import RecordingStorage
 from video_library import VideoLibrary
 from pill_button import PillButton
 from stat_bubble import StatBubble
@@ -96,8 +97,10 @@ class Vroom:
         self.spotify_messages = queue.Queue()
         self.forward_port = None
         self.phone_view = None
-        self.video_library = VideoLibrary(ROOT / 'videos')
+        self.video_library = VideoLibrary(ROOT / 'videos', storage=RecordingStorage(ROOT))
         self.video_session = None
+        self.video_origin = None
+        self.video_task = None
         self.video_stopping = False
         self.video_path = None
         self.video_offset = 0.0
@@ -723,23 +726,25 @@ class Vroom:
             return
         status = self.recorder.status()
         session_id = status.get('session_id')
-        if not session_id:
+        created = session_id is None
+        if created:
             try:
                 session_id = self.recorder.start()
             except ValueError as exc:
                 messagebox.showerror('Video recording', str(exc), parent=self.root)
                 return
         try:
-            offset = self.recorder.capture_offset(session_id)
+            origin = self.recorder.session_origin(session_id)
             self.video_library.start(session_id)
         except (OSError, ValueError, RuntimeError) as exc:
+            if created:
+                with self.recorder.lock:
+                    if self.recorder.session_id == session_id:
+                        self.recorder.stop(pause_auto=False)
             messagebox.showerror('Video recording', str(exc), parent=self.root)
             return
         self.video_session = session_id
-        try:
-            self.recorder.set_video_offset(session_id, offset)
-        except sqlite3.Error:
-            pass  # Older-file timestamp recovery remains available for this clip.
+        self.video_origin = origin
         self.video_button.configure(text='Stop video', bg='#ffb2b7', hover='#ffc8cc')
         self._update_watch_button()
 
@@ -747,14 +752,19 @@ class Vroom:
         if not self.video_session or self.video_stopping:
             return
         self.video_stopping = True
+        session, origin = self.video_session, self.video_origin
         self.video_button.configure(text='Saving video…', state='disabled')
         def worker():
             try:
-                self.video_library.stop()
-                self.spotify_messages.put(('video_saved', self.video_session))
-            except (OSError, RuntimeError) as exc:
+                path = self.video_library.stop()
+                info = self.video_library.capture_info(session)
+                self.recorder.set_video_capture(session, origin, info)
+                self.video_library.archive(session, path, cancel=self.stop_event)
+                self.spotify_messages.put(('video_saved', session))
+            except (OSError, RuntimeError, sqlite3.Error) as exc:
                 self.spotify_messages.put(('video_error', str(exc)))
-        threading.Thread(target=worker, name='vroom-video-save', daemon=True).start()
+        self.video_task = threading.Thread(target=worker, name='vroom-video-save', daemon=True)
+        self.video_task.start()
 
     def watch_video(self):
         if self.video_path:
@@ -770,7 +780,7 @@ class Vroom:
         if self.video_path:
             offset = self.recorder.video_offset(self.selected_id)
             self.video_offset_estimated = offset is None
-            self.video_offset = (self.video_library.estimate_start(self.video_path, self.current_session)
+            self.video_offset = (self.video_library.estimated_start(self.video_path, self.current_session)
                                  if offset is None else offset)
         self._show_video(bool(self.video_path))
 
@@ -860,6 +870,7 @@ class Vroom:
             elif kind in ('video_saved', 'video_error'):
                 self.video_stopping = False
                 self.video_session = None
+                self.video_origin = None
                 self.video_button.configure(text='Record video', bg=SURFACE, hover='#d4eadf', state='normal')
                 if kind == 'video_saved' and value == self.selected_id:
                     self._load_selected_video()
@@ -1374,15 +1385,14 @@ class Vroom:
         self.closed = True
         self.player.close()
         self.online_map.close()
-        try:
-            if self.video_session and not self.video_stopping:
-                self.video_library.close()
-        except (OSError, RuntimeError) as exc:
-            messagebox.showerror('Video recording', str(exc), parent=self.root)
+        self.stop_event.set()
+        if self.video_session and not self.video_stopping:
+            self.stop_video()
+        if self.video_task:
+            self.video_task.join(19)
         if self.phone_view:
             self.phone_view.close()
             self.phone_view = None
-        self.stop_event.set()
         if self.listener is not None:
             self.listener.join(timeout=2)
         self.music_monitor.close()
