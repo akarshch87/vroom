@@ -65,6 +65,8 @@ h3 svg { color: var(--secondary); }
 .sidebar-collapsed .sidebar nav button { justify-content: center; padding-inline: 0; }
 .storage-verification { margin-top: 12px; }
 .storage-progress progress { width: 100%; margin-top: 12px; accent-color: var(--accent); }
+.phone-link { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--accent); overflow-wrap: anywhere; user-select: text; }
+.phone-link svg { flex: none; }
 .sidebar nav { display: grid; gap: 4px; padding-bottom: 17px; border-bottom: 1px solid var(--line); }
 .sidebar nav button { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; color: #b6c1cd; padding: 9px 13px; font-weight: 600; font-size: 14px; gap: 12px; }
 .sidebar nav button:hover { background: #242c38; color: #fff; }
@@ -127,9 +129,17 @@ h3 svg { color: var(--secondary); }
 .map-tools button { min-width: 31px; min-height: 31px; padding: 4px; background: #131a24ed; border-radius: 9px; }
 .map-legend { position: absolute; bottom: 11px; left: 11px; display: flex; align-items: center; gap: 8px; background: #121923ee; border: 1px solid #40505b; padding: 3px 8px 3px 4px; border-radius: 10px; }
 .map-legend select { font-size: 11px; padding: 2px 4px; min-height: 24px; border: 0; background-color: transparent; }
-.legend-gradient { width: 43px; height: 4px; border-radius: 9px; background: linear-gradient(90deg, #61cafa, #50e2bc, #d6f96a, #f6b55a, #ff647c); }
+.legend-gradient { width: 43px; height: 4px; border-radius: 9px; background: linear-gradient(90deg, #68d2ff, #95a6ff, #d08dff, #ff78be, #ffb692); }
 .legend-gradient.drive { background: linear-gradient(90deg, #6ce3be, #768da8, #fb7487); }
-.legend-gradient.delta { background: linear-gradient(90deg, #4de8b1, #d6f96a, #fb7487); }
+.legend-gradient.delta { background: linear-gradient(90deg, #4de8b1, #ded8ec, #fb7487); }
+.map-ghost-legend { position: absolute; top: 9px; left: 9px; max-width: calc(100% - 56px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 7px;
+  color: #edf0f5; border: 1px solid #48566c; background: #141926ef; border-radius: 7px; font-size: 11px; }
+.map-ghost-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.map-ghost-legend span::before { content: ''; width: 8px; height: 8px; }
+.map-ghost-legend .own::before { background: #ff80bd; border-radius: 50%; }
+.map-ghost-legend .reference::before { transform: rotate(45deg); border: 1.5px solid #a9e8ff; }
+.map-ghost-legend select { min-height: 23px; padding: 1px 4px; font-size: 11px; }
 .map-credit { position: absolute; right: 8px; bottom: 9px; color: #e1e8e8; background: #151b24e8; padding: 3px 7px; border-radius: 5px; font-size: 10px; }
 .transport { display: flex; align-items: center; gap: 10px; padding: 9px 11px; }
 .transport .play { min-width: 112px; }

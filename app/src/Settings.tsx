@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { HardDrive, Radio, Video, MapPin, Music2, Monitor, Smartphone } from 'lucide-react';
+import { Copy, ExternalLink, HardDrive, Radio, Video, MapPin, Music2, Monitor, Smartphone } from 'lucide-react';
 import { call, type MapImage, type RecordingStorage, type State } from './model';
 
 export function Settings({ state, custom, setCustom, fail }: { state: State | null; custom: MapImage | null;
@@ -11,6 +11,7 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
   const [storage, setStorage] = useState<RecordingStorage | null>(null);
   const [changingStorage, setChangingStorage] = useState(false);
   const [remote, setRemote] = useState('');
+  const [copiedPhoneLink, setCopiedPhoneLink] = useState('');
   const archive = state?.archive;
   const archiving = archive?.state === 'running';
   useEffect(() => { void window.vroom.login().then(setStartup).catch(fail); }, []);
@@ -114,7 +115,16 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
     <section className="card settings-panel"><h3><Smartphone size={18} /> Phone view</h3>
       <p>View your live instruments on a phone connected to the same network.</p>
       <button onClick={() => call('phone').catch(fail)}>{state?.phone_url ? 'Turn off phone view' : 'Turn on phone view'}</button>
-      {state?.phone_url && <p><code>{state.phone_url}</code></p>}
+      {state?.phone_url && <>
+        <a className="phone-link" href={state.phone_url} onClick={event => {
+          event.preventDefault(); void window.vroom.phoneLink('open').catch(fail);
+        }}><code>{state.phone_url}</code><ExternalLink size={15} /></a>
+        <button type="button" onClick={() => {
+          const address = state.phone_url!;
+          void window.vroom.phoneLink('copy').then(() => setCopiedPhoneLink(address)).catch(fail);
+        }}><Copy size={15} /> Copy link</button>
+        {copiedPhoneLink === state.phone_url && <p role="status">Copied phone link.</p>}
+      </>}
     </section>
     <section className="card settings-panel wide"><h3><MapPin size={18} /> Route backdrop</h3>
       <p>{custom ? 'A calibrated map image is active.' : 'The Forza Horizon 6 backdrop uses online MapGenie tiles. You can also add an offline, calibrated PNG.'}</p>

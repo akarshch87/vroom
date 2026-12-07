@@ -31,10 +31,12 @@ export type Run = Omit<RaceCandidate, 'race_id'> & { session: string; date: stri
   elapsed: number; length: number; path: RacePoint[]; verdict: string; peak: number; inputs: number[];
   number: number; video: boolean; telemetry: boolean; comparable: boolean };
 export type Race = { id: string; name: string; runs: Run[] };
+export type HistoricalTime = { race_id: string; car: string; source: 'rivals' | 'race'; elapsed: number; date: string | null };
 export type LapReference = { car: number | null; car_name: string | null; elapsed: number;
   path: Pick<RacePoint, 'x' | 'z' | 't' | 'race_time'>[] };
 export type Comparison = { corners: { number: number; start: number; turn: number; end: number; delta: number;
-  apex_mph: number; best_apex_mph: number; exit_mph: number; best_exit_mph: number; brake_pct: number; best_brake_pct: number }[];
+  apex_mph: number; best_apex_mph: number; exit_mph: number; best_exit_mph: number; brake_pct: number; best_brake_pct: number;
+  brake_delta_m?: number | null; throttle_delta_m?: number | null }[];
   sectors: [number, number, number][] };
 
 declare global {
@@ -42,6 +44,7 @@ declare global {
     vroom: {
       call: <T>(method: string, ...args: unknown[]) => Promise<T>;
       login: (enabled?: boolean) => Promise<boolean>;
+      phoneLink: (action: 'open' | 'copy') => Promise<void>;
       recordingFolder: (useLocal?: boolean) => Promise<RecordingStorage | null>;
       importMap: (bounds: number[]) => Promise<MapImage | null>;
       exportRace: (title: string, attempt: string, reference: string) => Promise<void>;

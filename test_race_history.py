@@ -1,7 +1,11 @@
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from race_history import (Spot, build_run, corner_comparison, extract_runs, identify_course,
-                          matched_point, same_course, sector_comparison)
+from race_history import (RaceHistory, Spot, build_run, compatible_references, corner_comparison, extract_runs,
+                          identify_course, matched_point, same_course, sector_comparison)
+from recorder import Recorder
 from telemetry_panel import gauge_readings
 
 
@@ -36,6 +40,51 @@ class RaceTests(unittest.TestCase):
         wrong = dict(route, name='Wrong', span=(995, 1200))
         self.assertEqual(identify_course(run, [route, wrong]), 'Test Sprint')
         self.assertIsNone(identify_course(run, [route, dict(route, name='Ambiguous')]))
+
+    def test_references_exclude_selected_attempt_restarts_and_other_routes(self):
+        run = replace(build_run(SESSION, course(), 'Finish detected'), race_id='course', comparable=True)
+        other = replace(run, session='other', car=5)
+        restarted = replace(run, session='restarted', comparable=False)
+        distant = replace(build_run(SESSION, course(offset=400), 'Finish detected'),
+                          race_id='course', session='distant', comparable=True)
+        self.assertEqual(compatible_references(run, [run, other, restarted, distant]), [other])
+        self.assertEqual(compatible_references(restarted, [run]), [])
+
+    def test_corner_comparison_measures_brake_and_throttle_positions(self):
+        reference = build_run(SESSION, course(), 'Finish detected')
+        corner = corner_comparison(reference, reference)[0]
+        entry, turn, exit = (reference.path[i].t for i in (corner.start, corner.turn, corner.end))
+        def inputs(brake_from, throttle_from):
+            return [dict(elapsed_seconds=time, brake=180 if brake_from <= time < turn else 0,
+                         throttle=230 if time >= throttle_from else 0) for time in (i / 100 for i in range(2001))]
+        first = inputs(entry + (turn - entry) * .2, turn + (exit - turn) * .2)
+        second = inputs(entry + (turn - entry) * .7, turn + (exit - turn) * .7)
+        result = corner_comparison(reference, reference, second, first)[0]
+        self.assertGreater(result.brake_delta_m, 0)
+        self.assertGreater(result.throttle_delta_m, 0)
+        self.assertIsNone(corner_comparison(reference, reference, second)[0].brake_delta_m)
+
+    def test_historical_time_persists_without_creating_a_replay(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'recordings.sqlite3'
+            rec = Recorder(db)
+            try:
+                history = RaceHistory(rec)
+                race = history.routes()[0]['id']
+                for _ in range(2):
+                    rows = history.save_historical_time(race, 'Test car', 'rivals', 129.372, '2026-12-05')
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['source'], 'rivals')
+                self.assertEqual(history.named_groups(rec.sessions()), {})
+                with self.assertRaises(ValueError):
+                    history.save_historical_time(race, 'Test car', 'rivals', float('nan'), None)
+            finally:
+                rec.close()
+            rec = Recorder(db)
+            try:
+                self.assertEqual(RaceHistory(rec).historical_times(), rows)
+            finally:
+                rec.close()
 
     def test_race_detection_uses_event_telemetry_instead_of_free_roam(self):
         packets = [dict(position_x_m=p.x, position_z_m=p.z, elapsed_seconds=p.t, speed_mps=31,

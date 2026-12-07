@@ -18,7 +18,7 @@ from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
 from race_export import export_ghost
-from race_history import RaceHistory, corner_comparison, input_share, same_course, sector_comparison
+from race_history import RaceHistory, compatible_references, corner_comparison, input_share, sector_comparison
 from recorder import Recorder, listen
 from recording_storage import RecordingStorage
 from replay_map import ReplayMap, validate_bounds
@@ -265,17 +265,26 @@ class DesktopService:
         self.history.rename(run, route_id)
         return dict(key=key, race_id=route_id)
 
+    def race_references(self, attempt):
+        for group in self.history.named_groups(self.completed()).values():
+            run = next((item for item in group if item.key == attempt), None)
+            if run:
+                return run, compatible_references(run, group)
+        return None, []
+
     def comparison_pair(self, attempt, reference):
-        runs = {run.key: run for group in self.history.named_groups(self.completed()).values() for run in group}
-        run, other = runs.get(attempt), runs.get(reference)
-        if (run is None or other is None or not run.comparable or not other.comparable
-                or run.race_id != other.race_id or not same_course(run, other)):
+        run, alternatives = self.race_references(attempt)
+        other = next((item for item in alternatives if item.key == reference), None)
+        if other is None:
             raise ValueError('Choose two finished attempts with matching routes.')
         return run, other
 
     def compare(self, attempt, reference):
         run, other = self.comparison_pair(attempt, reference)
-        return {'corners': [asdict(corner) for corner in corner_comparison(run, other)],
+        fields = ('elapsed_seconds', 'brake', 'throttle')
+        attempt_samples = self.recorder.telemetry_samples(run.session, fields=fields)
+        reference_samples = attempt_samples if run.session == other.session else self.recorder.telemetry_samples(other.session, fields=fields)
+        return {'corners': [asdict(corner) for corner in corner_comparison(run, other, attempt_samples, reference_samples)],
                 'sectors': sector_comparison(run, other)}
 
     def start_export(self, path, title, attempt, reference):
@@ -437,7 +446,10 @@ class DesktopService:
             'carName': self.garage.rename, 'raceCatalog': self.history.routes,
             'raceName': self.race_name, 'raceCandidates': self.race_candidates,
             'raceLapReferences': self.race_lap_references,
+            'raceReferences': lambda key: [run.key for run in self.race_references(key)[1]],
+            'historicalTimes': self.history.historical_times, 'saveHistoricalTime': self.history.save_historical_time,
             'raceExport': self.start_export, 'phone': self.phone_toggle, 'forward': self.forward,
+            'phoneUrl': lambda: self.phone_url,
             'map': self.custom_map, 'mapImport': self.import_map, 'mapClear': self.maps.clear,
             'spotify': self.spotify_connect,
             'startup': self.start_with_windows,

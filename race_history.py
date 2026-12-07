@@ -1,7 +1,7 @@
 """Identify official race attempts and compare their recorded telemetry."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from itertools import pairwise
 import json
@@ -76,6 +76,8 @@ class Corner:
     best_exit_mph: float
     brake_pct: float
     best_brake_pct: float
+    brake_delta_m: float | None = None
+    throttle_delta_m: float | None = None
 
 
 def distance(a, b):
@@ -248,7 +250,34 @@ def same_course(a, b):
             and sorted(separation)[int(len(separation) * 0.90)] <= 75)
 
 
-def corner_comparison(attempt, reference):
+def input_position(run, samples, start, end, field, threshold):
+    """Estimate where an input first rose past its threshold along the sampled path."""
+    timestamp = lambda sample: sample['elapsed_seconds']
+    first = bisect_left(samples, run.path[start].t, key=timestamp)
+    last = bisect_right(samples, run.path[end].t, key=timestamp)
+    for index in range(max(1, first), last):
+        before, after = samples[index - 1], samples[index]
+        a, b = before[field], after[field]
+        dt = timestamp(after) - timestamp(before)
+        if not (a < threshold <= b and 0 < dt <= 0.6):
+            continue
+        time = timestamp(before) + dt * (threshold - a) / (b - a)
+        if time < run.path[start].t:
+            continue
+        left = min(len(run.path) - 2, max(start, bisect_right(run.path, time, key=lambda point: point.t) - 1))
+        a, b = run.path[left].t, run.path[left + 1].t
+        return left + ((time - a) / (b - a) if b > a else 0)
+    return None
+
+
+def compatible_references(run, runs):
+    if run is None or not run.comparable:
+        return []
+    return [other for other in runs if other.key != run.key and other.comparable
+            and other.race_id == run.race_id and same_course(run, other)]
+
+
+def corner_comparison(attempt, reference, attempt_samples=(), reference_samples=()):
     """Compare matched distance windows around bends on the reference line."""
     bends = []
     for index in range(4, POINTS - 4):
@@ -262,6 +291,12 @@ def corner_comparison(attempt, reference):
         if all(abs(index - existing) >= 7 for existing in selected):
             selected.append(index)
     results = []
+
+    def input_delta(start, end, field, threshold):
+        position = input_position(attempt, attempt_samples, start, end, field, threshold)
+        baseline = input_position(reference, reference_samples, start, end, field, threshold)
+        return None if position is None or baseline is None else (position - baseline) * reference.length / (POINTS - 1)
+
     for number, index in enumerate(sorted(selected), 1):
         start, end = index - 3, index + 3
         a, b = attempt.path[start:end+1], reference.path[start:end+1]
@@ -269,7 +304,8 @@ def corner_comparison(attempt, reference):
                               (clock(a[-1]) - clock(a[0])) - (clock(b[-1]) - clock(b[0])),
                               min(p.mph for p in a), min(p.mph for p in b),
                               a[-1].mph, b[-1].mph,
-                              100 * max(p.brake for p in a), 100 * max(p.brake for p in b)))
+                              100 * max(p.brake for p in a), 100 * max(p.brake for p in b),
+                              input_delta(start, index, 'brake', 20), input_delta(index, end, 'throttle', 191)))
     return results
 
 
@@ -320,6 +356,35 @@ class RaceHistory:
         self.lap_index = {}
         with recorder.lock, recorder.db:
             recorder.db.execute('CREATE TABLE IF NOT EXISTS race_names (run TEXT PRIMARY KEY, name TEXT NOT NULL)')
+            recorder.db.execute('''CREATE TABLE IF NOT EXISTS historical_times (
+                race_id TEXT NOT NULL, car TEXT NOT NULL, source TEXT NOT NULL, elapsed REAL NOT NULL,
+                event_date TEXT NOT NULL, PRIMARY KEY(race_id, car, source, elapsed, event_date))''')
+
+    def historical_times(self):
+        with self.recorder.lock:
+            rows = self.recorder.db.execute('''SELECT race_id, car, source, elapsed, event_date
+                FROM historical_times ORDER BY event_date DESC, elapsed, race_id''').fetchall()
+        return [dict(race_id=race_id, car=car, source=source, elapsed=elapsed, date=event_date or None)
+                for race_id, car, source, elapsed, event_date in rows]
+
+    def save_historical_time(self, race_id, car, source, elapsed, event_date):
+        if not any(race_id == route['id'] for route in self.routes()) or source not in ('rivals', 'race'):
+            raise ValueError('Choose a course and result type.')
+        if type(elapsed) not in (int, float) or not 0.001 <= elapsed <= 36000:
+            raise ValueError('Enter a finish time between zero and ten hours.')
+        if not isinstance(car, str) or len(car.strip()) > 120:
+            raise ValueError('Enter a car name up to 120 characters.')
+        elapsed = round(elapsed, 3)
+        car = car.strip()
+        if event_date:
+            try:
+                event_date = date.fromisoformat(event_date).isoformat()
+            except (TypeError, ValueError) as error:
+                raise ValueError('Enter a valid date or leave it blank.') from error
+        with self.recorder.lock, self.recorder.db:
+            self.recorder.db.execute('INSERT OR IGNORE INTO historical_times VALUES (?, ?, ?, ?, ?)',
+                                     (race_id, car, source, elapsed, event_date or ''))
+        return self.historical_times()
 
     def _runs(self, session, cache, extract):
         session_id = session['id']

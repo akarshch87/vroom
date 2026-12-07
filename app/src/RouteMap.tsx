@@ -8,22 +8,33 @@ const world = (point: Point): XY => [
   2087415 + (point.z - 3888.595) * (2141 / -5751.675)
 ];
 const tileUrl = 'https://tiles.mapgenie.io/games/forza-horizon-6/one/default-v2';
-const mapColors = ['#61cafa', '#50e2bc', '#d6f96a', '#f6b55a', '#ff647c'];
+const speedPalette = [[104, 210, 255], [149, 166, 255], [208, 141, 255], [255, 120, 190], [255, 182, 146]];
+const ownColor = '#ff80bd', ghostColor = '#a9e8ff';
 const followMargin = 128;
-function locationAt(path: Point[], seconds: number) {
+
+export function speedColor(mph: number, top: number) {
+  const shade = Math.max(0, Math.min(1, (Number.isFinite(mph) ? mph : 0) / Math.max(1, top))) * (speedPalette.length - 1);
+  const index = Math.min(speedPalette.length - 2, Math.floor(shade));
+  const left = speedPalette[index], right = speedPalette[index + 1];
+  return 'rgb(' + left.map((value, i) => Math.round(value + (right[i] - value) * (shade - index))).join(',') + ')';
+}
+
+function locationAt(path: Point[], seconds: number, resampled: boolean) {
   const index = Math.max(0, indexAt(path, seconds));
   const point = path[index];
   if (!point) return null;
   const next = path[index + 1];
   const gap = next ? next.elapsed_seconds - point.elapsed_seconds : 0;
-  if (!next || gap <= 0 || gap >= 2 || Math.hypot(next.x - point.x, next.z - point.z) > 250) return point;
+  if (!next || gap <= 0 || (!resampled && (gap >= 2 || Math.hypot(next.x - point.x, next.z - point.z) > 250))) return point;
   const fraction = Math.max(0, Math.min(1, (seconds - point.elapsed_seconds) / gap));
   return { ...point, x: point.x + (next.x - point.x) * fraction, z: point.z + (next.z - point.z) * fraction };
 }
 type Props = { points: Point[]; time: number; seek: (time: number) => void; custom?: MapImage | null;
-  other?: Point[]; otherTime?: number; markers?: { index: number; label: string }[]; differences?: number[] };
+  other?: Point[]; otherTime?: number; markers?: { index: number; label: string }[]; differences?: number[];
+  resampled?: boolean; ghostMode?: 'clock' | 'distance'; setGhostMode?: (mode: 'clock' | 'distance') => void };
 
-export function RouteMap({ points, time, seek, custom, other, otherTime = time, markers, differences }: Props) {
+export function RouteMap({ points, time, seek, custom, other, otherTime = time, markers, differences,
+  resampled = false, ghostMode, setGhostMode }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const route = useRef<HTMLCanvasElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -32,7 +43,6 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
   const [camera, setCamera] = useState<{ center: XY | null; scale: number | null; mode: 'car' | 'fit' | 'free' }>({
     center: null, scale: null, mode: 'car'
   });
-  const [failed, setFailed] = useState('');
   const [loaded, setLoaded] = useState('');
   const [mode, setMode] = useState('speed');
   const margin = camera.mode === 'car' ? followMargin : 0;
@@ -82,7 +92,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     return { project, tiles, high, center, scale, width, height };
   }, [points, bounds, size, camera, custom, margin]);
 
-  const currentPoint = locationAt(points, time);
+  const currentPoint = locationAt(points, time, resampled);
   const center = currentPoint && camera.mode === 'car' ? world(currentPoint) : projection?.center;
   const shift = projection && center ? (projection.center[0] - center[0]) * projection.scale : 0;
   const lift = projection && center ? (projection.center[1] - center[1]) * projection.scale : 0;
@@ -129,20 +139,50 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
 
     function line(path: Point[], reference = false) {
       if (!ctx || !projection) return;
-      for (let i = 1; i < path.length; i++) {
-        const a = path[i - 1], b = path[i];
-        if (b.elapsed_seconds - a.elapsed_seconds > 3 || Math.hypot(b.x - a.x, b.z - a.z) > 250) continue;
-        const [x, y] = projection.project(a), [u, v] = projection.project(b);
-        if (Math.max(x,u) < -4 || Math.min(x,u) > projection.width + 4 || Math.max(y,v) < -4 || Math.min(y,v) > projection.height + 4) continue;
-        const speed = Math.round(b.speed_mph / projection.high * (mapColors.length - 1));
-        const drift = differences?.[i] ?? 0;
-        const shade = mode === 'delta' ? (drift < -0.06 ? '#4de8b1' : drift > 0.06 ? '#fb7487' : '#d6f96a')
-          : mode === 'drive' ? ((b.brake ?? 0) > 20 ? '#fb7487' : (b.throttle ?? 0) > 180 ? '#6ce3be' : '#768da8')
-          : mapColors[speed];
-        ctx.beginPath();
-        ctx.moveTo(x, y); ctx.lineTo(u, v);
-        ctx.strokeStyle = '#0b1119d9'; ctx.lineWidth = reference ? 4 : 8; ctx.stroke();
-        ctx.strokeStyle = reference ? '#aabaff' : shade; ctx.lineWidth = reference ? 2 : 3.5; ctx.stroke();
+      const sections: { x: number; y: number; index: number }[][] = [];
+      let section: typeof sections[number] = [];
+      const disconnects = (a: Point, b: Point) => !resampled && !reference
+        && (b.elapsed_seconds - a.elapsed_seconds > 3 || Math.hypot(b.x - a.x, b.z - a.z) > 250);
+      path.forEach((point, index) => {
+        const previous = path[index - 1], next = path[index + 1];
+        if (!previous || disconnects(previous, point)) { section = []; sections.push(section); }
+        const [x, y] = projection.project(point);
+        const tail = section.at(-1);
+        if (!tail || !next || disconnects(point, next) || Math.hypot(x - tail.x, y - tail.y) >= 1.4) section.push({ x, y, index });
+      });
+      ctx.beginPath();
+      for (const points of sections) {
+        ctx.moveTo(points[0].x, points[0].y);
+        for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+      }
+      ctx.strokeStyle = '#10121b'; ctx.lineWidth = reference ? 6 : 8; ctx.stroke();
+      if (reference) {
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = ghostColor; ctx.lineWidth = 3; ctx.stroke();
+        ctx.setLineDash([]);
+        return;
+      }
+      function color(index: number) {
+        const point = path[index];
+        const drift = differences?.[index] ?? 0;
+        return mode === 'delta' && differences ? (drift < -.06 ? '#4de8b1' : drift > .06 ? '#fb7487' : '#ded8ec')
+          : mode === 'drive' ? ((point.brake ?? 0) > 20 ? '#fb7487' : (point.throttle ?? 0) > 180 ? '#6ce3be' : '#768da8')
+          : speedColor(point.speed_mph, projection!.high);
+      }
+      ctx.lineWidth = 4.5;
+      for (const points of sections) for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        if (Math.max(a.x, b.x) < -5 || Math.min(a.x, b.x) > projection.width + 5 ||
+          Math.max(a.y, b.y) < -5 || Math.min(a.y, b.y) > projection.height + 5) continue;
+        const start = color(a.index), end = color(b.index);
+        if (start === end || (a.x === b.x && a.y === b.y)) ctx.strokeStyle = end;
+        else {
+          const gradient = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+          gradient.addColorStop(0, start);
+          gradient.addColorStop(1, end);
+          ctx.strokeStyle = gradient;
+        }
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
     }
     function dot(point: Point | undefined, color: string, radius: number) {
@@ -151,8 +191,8 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
       ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#121820'; ctx.stroke();
     }
-    line(points);
     if (other) line(other, true);
+    line(points);
     for (const marker of markers || []) {
       const point = points[marker.index];
       if (!point) continue;
@@ -162,7 +202,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
       ctx.font = '700 8px Segoe UI'; ctx.fillText(marker.label, x, y);
     }
     dot(points[0], '#95aaae', 4.5);
-  }, [points, other, projection, size, mode, markers, differences]);
+  }, [points, other, projection, size, mode, markers, differences, resampled]);
   useEffect(() => {
     const view = canvas.current;
     if (!view || !projection) return;
@@ -175,21 +215,37 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, size[0], size[1]);
 
-    function cursor(path: Point[], color: string, seconds: number) {
-      const point = locationAt(path, seconds);
+    function cursor(path: Point[], seconds: number, isGhost = false) {
+      const point = locationAt(path, seconds, isGhost || resampled);
       if (!point || !ctx || !projection) return;
-      const [x, y] = projection.project(point);
+      const [projectedX, projectedY] = projection.project(point);
+      const x = projectedX - margin + shift, y = projectedY - margin + lift;
+      const inset = 14;
+      const u = Math.max(inset, Math.min(size[0] - inset, x)), v = Math.max(inset, Math.min(size[1] - inset, y));
+      const clipped = x < 0 || x > size[0] || y < 0 || y > size[1];
+      if (isGhost && clipped) {
+        ctx.save();
+        ctx.translate(u, v);
+        ctx.rotate(Math.atan2(y - v, x - u));
+        ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath();
+        ctx.fillStyle = ghostColor; ctx.fill(); ctx.strokeStyle = '#101521'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.restore();
+        return;
+      }
       ctx.beginPath();
-      ctx.arc(x - margin + shift, y - margin + lift, 7, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.strokeStyle = '#121820';
-      ctx.lineWidth = 2.5;
+      if (isGhost) {
+        ctx.moveTo(x, y - 13); ctx.lineTo(x + 13, y); ctx.lineTo(x, y + 13); ctx.lineTo(x - 13, y); ctx.closePath();
+        ctx.strokeStyle = '#101521'; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = ghostColor; ctx.lineWidth = 2.5;
+      } else {
+        ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = ownColor; ctx.fill(); ctx.strokeStyle = '#121820'; ctx.lineWidth = 2;
+      }
       ctx.stroke();
     }
-    if (other) cursor(other, '#aabaff', otherTime);
-    cursor(points, '#d9fb75', time);
-  }, [points, other, projection, size, time, otherTime, margin, shift, lift]);
+    cursor(points, time);
+    if (other) cursor(other, otherTime, true);
+  }, [points, other, projection, size, time, otherTime, margin, shift, lift, resampled]);
 
   const terrain = custom && projection && (() => {
     const [left, right, top, bottom] = custom.bounds;
@@ -226,11 +282,16 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
       <div className="map-scene" style={{ left: -margin, top: -margin, width: projection.width, height: projection.height,
         transform: `translate3d(${shift}px,${lift}px,0)` }}>
         {terrain}
-        {failed !== tileKey && !custom && projection.tiles.map(tile => <img alt="" draggable={false} key={tile.url}
+        {!custom && projection.tiles.map(tile => <img alt="" draggable={false} key={tile.url}
           src={tile.url} className="map-image" style={{ left: tile.x, top: tile.y, width: tile.side + 1, height: tile.side + 1 }}
-          onLoad={() => setLoaded(tileKey)} onError={() => setFailed(tileKey)} />)}
+          onLoad={() => setLoaded(tileKey)} onError={event => { event.currentTarget.style.visibility = 'hidden'; }} />)}
         <canvas ref={route} aria-hidden="true" />
       </div>
+      {other && <div className="map-ghost-legend"><span className="own">You</span><span className="reference">Ghost</span>
+        {setGhostMode && <select aria-label="Ghost alignment" value={ghostMode} onChange={event => setGhostMode(event.target.value as 'clock' | 'distance')}>
+          <option value="clock">Race clock</option><option value="distance">Match position</option>
+        </select>}
+      </div>}
       <canvas ref={canvas} aria-label="Route map. Click a route point to seek." />
       <div className="map-tools">
         <button title="Zoom in" aria-label="Zoom in" disabled={projection.scale >= 128} onClick={() => zoom(1.6)}><Plus size={15} /></button>
@@ -247,9 +308,9 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
           <option value="speed">Speed</option><option value="drive">Pedals</option>
           {differences && <option value="delta">Time delta</option>}
         </select>
-        <span className={'legend-gradient ' + mode} />
+        <span className={'legend-gradient ' + (mode === 'delta' && !differences ? 'speed' : mode)} />
       </div>
-      <span className="map-credit">{custom ? 'Calibrated map' : tileReady && failed !== tileKey ? 'MapGenie · FH6' : 'Route view'}</span>
+      <span className="map-credit">{custom ? 'Calibrated map' : tileReady ? 'MapGenie · FH6' : 'Route view'}</span>
     </> : <div className="empty"><MapPin size={27} /><span>No route data</span></div>}
   </div>;
 }

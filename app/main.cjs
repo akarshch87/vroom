@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, shell, Tray } = require('electron');
+const { isIPv4 } = require('node:net');
 const { spawn } = require('node:child_process');
 const { open, realpath } = require('node:fs/promises');
 const { basename, dirname, join, resolve } = require('node:path');
@@ -15,7 +16,8 @@ const data = resolve(fileArg?.slice(11) || process.env.VROOM_DATA_DIR || (app.is
 const idPattern = /^[0-9a-f]{32}$/;
 const allowed = new Set([
   'state', 'sessions', 'drive', 'drivePacked', 'record', 'video', 'races', 'compare', 'memory', 'sync',
-  'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
+  'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
+  'historicalTimes', 'saveHistoricalTime',
   'spotify', 'spotifyControl', 'recordingStorage', 'configureRecordingStorage', 'archiveRecordings'
 ]);
 const pending = new Map();
@@ -176,6 +178,17 @@ else {
       return call(method, params);
     });
     ipcMain.handle('vroom:login', (event, enabled) => { verifySender(event); return login(enabled); });
+    ipcMain.handle('vroom:phoneLink', async (event, action) => {
+      verifySender(event);
+      if (action !== 'open' && action !== 'copy') throw new Error('Choose Open or Copy.');
+      const address = await call('phoneUrl');
+      if (!address) throw new Error('Turn on Phone view first.');
+      const url = new URL(address);
+      if (url.protocol !== 'http:' || !isIPv4(url.hostname) || !url.port || url.pathname !== '/' ||
+          url.username || url.password || !url.searchParams.get('token')) throw new Error('Invalid phone link.');
+      if (action === 'open') await shell.openExternal(url.href);
+      else clipboard.writeText(url.href);
+    });
     ipcMain.handle('vroom:recordingFolder', async (event, useLocal) => {
       verifySender(event);
       if (useLocal === true) return call('recordingStorageSet', [null]);
