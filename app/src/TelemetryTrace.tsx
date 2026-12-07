@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Activity, Crosshair, Hand, Minus, Plus, Scan } from 'lucide-react';
-import { clock, indexAt, number, type Drive, type Point, type Sample } from './model';
+import { clock, indexAt, number, type Drive, type Point, type ReplayWindow, type Sample } from './model';
 import { gear, recordedValueAt } from './Telemetry';
 
 type Window = { start: number; end: number };
@@ -112,8 +112,8 @@ const TraceLines = memo(function TraceLines({ series, start, end }: { series: Se
   </svg>;
 });
 
-export function Trace({ drive, time, start, end, seek, jump }: {
-  drive: Drive; time: number; start: number; end: number; seek: (position: number) => void; jump: number;
+export function Trace({ drive, detail, time, start, end, seek, jump }: {
+  drive: Drive; detail?: ReplayWindow; time: number; start: number; end: number; seek: (position: number) => void; jump: number;
 }) {
   const bounds = { start, end };
   const node = useRef<HTMLDivElement>(null);
@@ -134,16 +134,22 @@ export function Trace({ drive, time, start, end, seek, jump }: {
   const redrawStep = Math.min(.35, span / 16);
   const lineStart = follow ? Math.floor((view.start - start) / redrawStep) * redrawStep + start : view.start;
   const lineSpan = follow ? span + redrawStep : span;
-  const series = useMemo(() => channels.map(channel => seriesFor(channel, drive.points, drive.telemetry, wheel, slipGain)),
+  const overview = useMemo(() => channels.map(channel => seriesFor(channel, drive.points, drive.telemetry, wheel, slipGain)),
     [drive.points, drive.telemetry, wheel, slipGain]);
+  const highResolution = useMemo(() => detail ? channels.map((channel, index) => {
+    const series = seriesFor(channel, detail.points, detail.telemetry, wheel, slipGain);
+    return { ...series, high: Math.max(series.high, overview[index].high) };
+  }) : undefined, [detail, overview, wheel, slipGain]);
+  const series = detail && highResolution && Math.max(start, lineStart) >= detail.start
+    && Math.min(end, lineStart + lineSpan) <= detail.end ? highResolution : overview;
   const selected = useMemo(() => series.filter(channel => enabled.includes(channel.label)), [series, enabled]);
   const hasData = series.some(channel => channel.values.length);
   const inside = time >= view.start && time <= view.end;
   const scale = (end - start) / span;
   const canPan = scale > 1.001;
   const panActive = pan && canPan;
-  const sample = recordedValueAt(drive.telemetry, time);
-  const point = recordedValueAt(drive.points, time);
+  const sample = recordedValueAt(detail?.telemetry ?? drive.telemetry, time);
+  const point = recordedValueAt(detail?.points ?? drive.points, time);
 
   useEffect(() => {
     const jumped = lastJump.current !== jump;

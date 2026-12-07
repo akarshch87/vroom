@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Activity, ChevronDown, Flag, MapPin, Music2, Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
-import { clock, drivingSegmentStarts, number, indexAt, type Drive, type MapImage } from './model';
+import { clock, drivingSegmentStarts, number, indexAt, replayWindow, type Drive, type MapImage, type ReplayWindow } from './model';
 import { Cockpit, gear, interpolatedHudSample, recordedValueAt, RecordingHud, WheelDetails } from './Telemetry';
 import { Trace } from './TelemetryTrace';
 import { Recording } from './Recording';
@@ -24,6 +24,7 @@ type Props = {
 };
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+const REPLAY_PAINT_INTERVAL = 1000 / 60;
 
 function setMediaTime(media: HTMLVideoElement | null, relative: number) {
   if (media && Number.isFinite(media.duration)) {
@@ -50,6 +51,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
   const [fault, setFault] = useState(false);
   const [details, setDetails] = useState(false);
   const [jump, setJump] = useState(0);
+  const [precision, setPrecision] = useState<ReplayWindow>();
+  const windowAnchor = Math.floor(time / 25) * 25;
   const layoutKey = range ? 'vroom.race-layout' : 'vroom.replay-layout';
   const [layout, setLayout] = useState(() => readLayout(layoutKey));
   function place(panel: Panel, placement: Layout[Panel]) {
@@ -59,6 +62,15 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
   }
   const synced = Boolean(drive.clip && !fault && length > 0);
   const visibleVideo = synced && time >= offset && time <= offset + length;
+
+  useEffect(() => {
+    if (!drive.detail_windowed) return;
+    let active = true;
+    void replayWindow(drive.session.id, Math.max(0, windowAnchor - 35), windowAnchor + 60).then(result => {
+      if (active) setPrecision(result);
+    }).catch(() => { /* Playback can continue from the overview while the worker reconnects. */ });
+    return () => { active = false; };
+  }, [drive.session.id, drive.detail_windowed, windowAnchor]);
 
   const seek = useCallback((seconds: number, reveal = true) => {
     if (!Number.isFinite(seconds)) return;
@@ -127,9 +139,9 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         if (synced && current < offset && next >= offset) next = offset;
         position.current = Math.min(end, next);
       }
-      if (now - render >= 1000 / 31 || position.current >= end) {
+      if (now - render >= REPLAY_PAINT_INTERVAL || position.current >= end) {
         setTime(position.current);
-        render = now;
+        render = now - (now - render) % REPLAY_PAINT_INTERVAL;
       }
       if (position.current >= end) {
         media?.pause();
@@ -185,9 +197,12 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
   }, [cues, start, end]);
   const songs = useMemo(() => drive.music.filter(song => song.title && song.elapsed_seconds >= start && song.elapsed_seconds <= end),
     [drive.music, start, end]);
-  const current = recordedValueAt(drive.points, time);
-  const sample = recordedValueAt(drive.telemetry, time);
-  const recentIndex = indexAt(drive.telemetry, time);
+  const detailed = precision && time >= precision.start && time <= precision.end ? precision : undefined;
+  const cursorPoints = detailed?.points.length ? detailed.points : drive.points;
+  const telemetry = detailed?.telemetry.length ? detailed.telemetry : drive.telemetry;
+  const current = recordedValueAt(cursorPoints, time);
+  const sample = recordedValueAt(telemetry, time);
+  const recentIndex = indexAt(telemetry, time);
   const song = drive.music[indexAt(drive.music, time)];
   const showVideo = Boolean(drive.clip);
   const drivingStarts = useMemo(() => {
@@ -201,7 +216,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     : drive.points, [drive.points, start, end, range != null]);
   const map = typeof route === 'function' ? route(time, seek) : route ?? (hideRoute ? null : <section className="card stage-card">
     <header className="panel-heading"><h3><MapPin size={16} /> {range ? 'Race route' : 'Route map'}</h3>{!range && <span>{number(drive.session.distance_miles, 1)} mi</span>}</header>
-    <RouteMap points={routePoints} time={time} seek={seek} custom={custom} />
+    <RouteMap points={routePoints} cursorPoints={detailed?.points.length ? cursorPoints : undefined} time={time} seek={seek} custom={custom} />
   </section>);
   const transport = (fullscreen = false) => <section className={fullscreen ? 'transport' : 'card transport'} aria-label="Replay playback">
     <button className="primary play" aria-label={playing ? 'Pause replay' : 'Play replay'} onClick={toggle}>
@@ -244,7 +259,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     </select>
   </section>;
 
-  const hud = <RecordingHud point={current} sample={interpolatedHudSample(drive.telemetry, time)} />;
+  const hud = <RecordingHud point={current} sample={interpolatedHudSample(telemetry, time)} />;
   const momentsPanel = cues.length > 0 ? <section className="card soundtrack">
     <div className="panel-heading"><h3><Flag size={16} /> Drive moments</h3><span>{cues.length}</span></div>
     <div className="songs drive-moments" tabIndex={0} aria-label="Drive moments">
@@ -254,7 +269,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     </div>
   </section> : null;
   const contents = { hud: <div className="hud-panel">{hud}</div>, route: map, moments: momentsPanel,
-    trace: <Trace drive={drive} time={time} start={start} end={end} seek={seconds => seek(seconds, false)} jump={jump} /> };
+    trace: <Trace drive={drive} detail={detailed} time={time} start={start} end={end} seek={seconds => seek(seconds, false)} jump={jump} /> };
   const available = (panel: Panel) => Boolean(contents[panel]);
   const placement = (panel: Panel) => !showVideo && layout[panel] === 'overlay' ? 'main' : layout[panel];
   const pinned = panelKeys.filter(panel => available(panel) && placement(panel) === 'right');
@@ -293,7 +308,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
       </div>
     </section>
     {details && <div className="replay-cockpit">
-      <Cockpit point={current} sample={sample} trail={sample ? drive.telemetry.slice(Math.max(0, recentIndex - 18), recentIndex)
+      <Cockpit point={current} sample={sample} trail={sample ? telemetry.slice(Math.max(0, recentIndex - 18), recentIndex)
         .filter(entry => time - entry.elapsed_seconds <= 2) : []} />
       <WheelDetails current={sample} />
     </div>}

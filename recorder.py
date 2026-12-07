@@ -12,6 +12,8 @@ from telemetry import parse_packet
 
 ROOT = Path(__file__).resolve().parent
 MPH_PER_MPS = 2.2369362921
+WRITE_INTERVAL = 0.1
+MAX_BATCH = 64
 
 
 def now_iso():
@@ -19,7 +21,7 @@ def now_iso():
 
 
 class Recorder:
-    def __init__(self, db_path, interval=0.2, auto_record=False, idle_seconds=45):
+    def __init__(self, db_path, interval=0.2, auto_record=False, idle_seconds=45, *, batch_writes=False):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute('PRAGMA foreign_keys=ON')
@@ -65,6 +67,9 @@ class Recorder:
             self.db.execute('UPDATE sessions SET ended_at=? WHERE id=?', (ended_at, session_id))
         self.db.commit()
         self.interval = interval
+        self.batch_writes = batch_writes
+        self._pending = []
+        self._pending_since = None
         self.auto_record = auto_record
         self.idle_seconds = idle_seconds
         self.auto_paused = False
@@ -101,6 +106,7 @@ class Recorder:
             if not self.session_id:
                 raise ValueError('No recording is in progress')
             session_id = self.session_id
+            self._flush_samples()
             self.db.execute('UPDATE sessions SET ended_at=? WHERE id=?', (now_iso(), session_id))
             self.db.commit()
             self.session_id = None
@@ -125,20 +131,32 @@ class Recorder:
                 self.start(automatic=True, current=current)
             timed_event = data['race_position'] > 0 or data['current_lap_s'] > 0
             interval = min(self.interval, 0.05) if timed_event else self.interval
-            if not self.session_id or (self.last_saved is not None and current - self.last_saved < interval):
+            if not self.session_id or (interval and self.last_saved is not None and current - self.last_saved < interval):
                 return
             elapsed = max(0.0, current - self.started_monotonic)
-            with self.db:
-                self.db.execute('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                    (self.session_id, elapsed, point['x'], point['z'], point['speed_mph'],
-                     point['gear'], point['throttle'], point['brake']))
-                self.db.execute('INSERT INTO telemetry_packets VALUES (?, ?, ?)',
-                                (self.session_id, elapsed, bytes(packet)))
-                self.db.execute('UPDATE sessions SET car_ordinal=COALESCE(car_ordinal, ?) WHERE id=?',
-                                (data['car_ordinal'], self.session_id))
+            row = (self.session_id, elapsed, point['x'], point['z'], point['speed_mph'],
+                   point['gear'], point['throttle'], point['brake'])
+            if not self._pending:
+                self._pending_since = current
+            self._pending.append((row, bytes(packet), data['car_ordinal']))
+            if not self.batch_writes or len(self._pending) >= MAX_BATCH:
+                self._flush_samples()
             if self.last_saved is not None and current - self.last_saved <= 2:
                 self.active_driving += max(0.0, current - self.last_saved)
             self.last_saved = current
+
+    def _flush_samples(self):
+        if not self._pending:
+            return
+        with self.db:
+            self.db.executemany('INSERT INTO points VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                                (row for row, _, _ in self._pending))
+            self.db.executemany('INSERT INTO telemetry_packets VALUES (?, ?, ?)',
+                                ((row[0], row[1], packet) for row, packet, _ in self._pending))
+            first, _, car = self._pending[0]
+            self.db.execute('UPDATE sessions SET car_ordinal=? WHERE id=? AND car_ordinal IS NULL', (car, first[0]))
+        self._pending.clear()
+        self._pending_since = None
 
     def record_music(self, media, current=None):
         if not isinstance(media, dict):
@@ -170,6 +188,8 @@ class Recorder:
     def tick(self, current=None):
         current = time.monotonic() if current is None else current
         with self.lock:
+            if self._pending_since is not None and current - self._pending_since >= WRITE_INTERVAL:
+                self._flush_samples()
             if self.last_packet is None or current - self.last_packet < self.idle_seconds:
                 return
             if self.session_id and self.automatic_session:
@@ -229,44 +249,75 @@ class Recorder:
             return dict(cached)
         previous = None
         count = 0
-        distance = elapsed = peak = driving = 0.0
+        distance = elapsed = peak = driving = speed_integral = speed_sum = 0.0
         for elapsed, x, z, mph in self.db.execute(
                 'SELECT elapsed_seconds,x,z,speed_mph FROM points WHERE session_id=? ORDER BY elapsed_seconds', (key,)):
             count += 1
+            speed_sum += mph
             peak = max(peak, mph)
             if previous and elapsed - previous[0] <= 2:
-                driving += elapsed - previous[0]
+                gap = elapsed - previous[0]
+                driving += gap
+                speed_integral += gap * (mph + previous[3]) / 2
                 step = math.hypot(x - previous[1], z - previous[2])
                 if step <= 250:
                     distance += step
-            previous = (elapsed, x, z)
+            previous = (elapsed, x, z, mph)
+        average = speed_integral / driving if driving else speed_sum / count if count else None
         summary = dict(id=key, started_at=started, ended_at=ended, car_ordinal=car, point_count=count,
                        duration_seconds=round(elapsed, 1), driving_seconds=round(driving, 1), max_speed_mph=round(peak, 1),
-                       distance_miles=round(distance / 1609.344, 2))
+                       distance_miles=round(distance / 1609.344, 2), average_mph=average)
         if ended:
             self._completed_summaries[key] = dict(summary)
         return summary
 
-    def sessions(self):
+    def sessions(self, *, completed_only=False):
         with self.lock:
-            rows = self.db.execute('SELECT id,started_at,ended_at,car_ordinal FROM sessions ORDER BY started_at DESC')
+            if not completed_only:
+                self._flush_samples()
+            where = 'WHERE ended_at IS NOT NULL' if completed_only else ''
+            rows = self.db.execute(f'SELECT id,started_at,ended_at,car_ordinal FROM sessions {where} ORDER BY started_at DESC')
             return [self._summary(row) for row in rows]
 
-    def detail(self, session_id):
+    def _sample_rows(self, session_id, table, columns, bounds=None, max_rows=None):
+        where = 'session_id=?'
+        params = (session_id,)
+        if bounds is not None:
+            where += ' AND elapsed_seconds BETWEEN ? AND ?'
+            params += tuple(bounds)
+        if max_rows is not None:
+            count, = self.db.execute(f'SELECT COUNT(*) FROM {table} WHERE {where}', params).fetchone()
+            if count > max_rows:
+                stride = math.ceil((count - 1) / (max_rows - 1))
+                return self.db.execute(f'''SELECT {columns} FROM (
+                    SELECT {columns}, ROW_NUMBER() OVER (ORDER BY elapsed_seconds, rowid) AS sample_number
+                    FROM {table} WHERE {where})
+                    WHERE (sample_number - 1) % ? = 0 OR sample_number = ? ORDER BY sample_number''',
+                    (*params, stride, count)).fetchall()
+        return self.db.execute(f'SELECT {columns} FROM {table} WHERE {where} ORDER BY elapsed_seconds, rowid', params).fetchall()
+
+    def route_points(self, session_id, *, bounds=None, max_points=None):
+        fields = ('elapsed_seconds', 'x', 'z', 'speed_mph', 'gear', 'throttle', 'brake')
+        with self.lock:
+            if session_id == self.session_id:
+                self._flush_samples()
+            rows = self._sample_rows(session_id, 'points', ','.join(fields), bounds, max_points)
+        return [dict(zip(fields, row)) for row in rows]
+
+    def detail(self, session_id, *, max_points=None):
         if not isinstance(session_id, str) or not len(session_id) == 32 or any(c not in '0123456789abcdef' for c in session_id):
             return None
         with self.lock:
+            if session_id == self.session_id:
+                self._flush_samples()
             row = self.db.execute('SELECT id,started_at,ended_at,car_ordinal FROM sessions WHERE id=?', (session_id,)).fetchone()
             if not row:
                 return None
             session = self._summary(row)
-            rows = self.db.execute('''SELECT elapsed_seconds,x,z,speed_mph,gear,throttle,brake
-                                    FROM points WHERE session_id=? ORDER BY elapsed_seconds''', (session_id,)).fetchall()
-            fields = ('elapsed_seconds', 'x', 'z', 'speed_mph', 'gear', 'throttle', 'brake')
             music_rows = self.db.execute('''SELECT elapsed_seconds, observed_at, state, title, artist, source
                                             FROM music_events WHERE session_id=? ORDER BY elapsed_seconds''', (session_id,)).fetchall()
             music_fields = ('elapsed_seconds', 'observed_at', 'state', 'title', 'artist', 'source')
-            return {'session': session, 'points': [dict(zip(fields, row)) for row in rows],
+            return {'session': session, 'points': self.route_points(session_id, max_points=max_points),
                     'music': [dict(zip(music_fields, row)) for row in music_rows]}
 
     def close(self):
@@ -275,30 +326,40 @@ class Recorder:
                 self.stop(pause_auto=False)
             self.db.close()
 
-    def telemetry_samples(self, session_id, fields=None):
+    def telemetry_samples(self, session_id, fields=None, *, bounds=None, max_samples=None):
+        return list(self.iter_telemetry_samples(session_id, fields, bounds=bounds, max_samples=max_samples))
+
+    def iter_telemetry_samples(self, session_id, fields=None, *, bounds=None, max_samples=None):
         """Decode saved packets, optionally retaining only the requested fields."""
         if not isinstance(session_id, str) or len(session_id) != 32 or any(c not in '0123456789abcdef' for c in session_id):
-            return []
+            return
         with self.lock:
-            rows = self.db.execute('SELECT elapsed_seconds, packet FROM telemetry_packets WHERE session_id=? ORDER BY elapsed_seconds', (session_id,)).fetchall()
-        result = []
+            if session_id == self.session_id:
+                self._flush_samples()
+            rows = self._sample_rows(session_id, 'telemetry_packets', 'elapsed_seconds,packet', bounds, max_samples)
         for elapsed, packet in rows:
             try:
                 sample = parse_packet(packet)
             except (ValueError, TypeError):
                 continue
             sample['elapsed_seconds'] = elapsed
-            result.append(sample if fields is None else {field: sample[field] for field in fields})
-        return result
+            yield sample if fields is None else {field: sample[field] for field in fields}
 
     def telemetry_at(self, session_id, elapsed_seconds):
         """Read the recorded telemetry sample closest to a replay position."""
         if not isinstance(session_id, str) or len(session_id) != 32 or any(c not in '0123456789abcdef' for c in session_id):
             return None
         with self.lock:
-            row = self.db.execute('''SELECT elapsed_seconds,packet FROM telemetry_packets
-                WHERE session_id=? ORDER BY ABS(elapsed_seconds-?) LIMIT 1''',
+            if session_id == self.session_id:
+                self._flush_samples()
+            before = self.db.execute('''SELECT elapsed_seconds,packet FROM telemetry_packets
+                WHERE session_id=? AND elapsed_seconds<=? ORDER BY elapsed_seconds DESC LIMIT 1''',
                 (session_id, elapsed_seconds)).fetchone()
+            after = self.db.execute('''SELECT elapsed_seconds,packet FROM telemetry_packets
+                WHERE session_id=? AND elapsed_seconds>=? ORDER BY elapsed_seconds LIMIT 1''',
+                (session_id, elapsed_seconds)).fetchone()
+            row = min((entry for entry in (before, after) if entry is not None),
+                      key=lambda entry: abs(entry[0] - elapsed_seconds), default=None)
         if row is None:
             return None
         sample = parse_packet(row[1])
@@ -314,12 +375,15 @@ def listen(recorder, port, stop_event, bound_socket=None, forward_to=None):
     """
     try:
         with bound_socket or socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            if recorder.batch_writes:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
             if bound_socket is None:
                 sock.bind(('127.0.0.1', port))
-            sock.settimeout(0.5)
+            sock.settimeout(WRITE_INTERVAL if recorder.batch_writes else 0.5)
             while not stop_event.is_set():
                 try:
                     payload, _ = sock.recvfrom(4096)
+                    received_at = time.monotonic()
                     destination = forward_to() if callable(forward_to) else forward_to
                     if destination is not None:
                         try:
@@ -330,7 +394,7 @@ def listen(recorder, port, stop_event, bound_socket=None, forward_to=None):
                             with recorder.lock:
                                 recorder.forward_error = str(exc)
                     try:
-                        recorder.accept(payload)
+                        recorder.accept(payload, current=received_at)
                     except (ValueError, TypeError, OverflowError):
                         continue
                 except socket.timeout:

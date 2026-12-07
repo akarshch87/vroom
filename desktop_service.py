@@ -3,6 +3,7 @@ import argparse
 import base64
 from dataclasses import asdict
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -11,7 +12,7 @@ import sys
 import threading
 import time
 
-from analysis_tools import garage_summary, replay_summary, lap_summary
+from analysis_tools import garage_summary, lap_summary
 from garage import Garage
 from instance import InstanceLock
 from memories import Memories
@@ -28,6 +29,8 @@ from video_library import VideoLibrary, find_ffmpeg
 
 
 DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
+OVERVIEW_SAMPLES = 60000
+MAX_REPLAY_WINDOW = 100
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 DETAIL_FIELDS = (
     'elapsed_seconds', 'speed_mps', 'rpm', 'rpm_max', 'power_w', 'torque_nm', 'boost_psi',
@@ -47,7 +50,7 @@ def drive_id(value):
 class DesktopService:
     def __init__(self, directory, port):
         self.directory = directory
-        self.recorder = Recorder(directory / 'drivebook.sqlite3', interval=1 / 20, auto_record=True)
+        self.recorder = Recorder(directory / 'drivebook.sqlite3', interval=0, auto_record=True, batch_writes=True)
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder)
@@ -109,7 +112,7 @@ class DesktopService:
                     export=self.export, archive=self.archive_state)
 
     def completed(self):
-        return [row for row in self.recorder.sessions() if row['ended_at']]
+        return self.recorder.sessions(completed_only=True)
 
     def sessions(self):
         names = self.garage.names()
@@ -117,22 +120,51 @@ class DesktopService:
                      video=row['id'] != self.capture and self.video.has_video(row['id']))
                 for row in self.completed()]
 
-    def detail(self, key):
+    def detail(self, key, *, max_samples=None):
         key = drive_id(key)
-        detail = self.recorder.detail(key)
+        detail = self.recorder.detail(key, max_points=max_samples)
         if not detail:
             raise ValueError('Drive not found.')
-        telemetry = self.recorder.telemetry_samples(key, fields=DETAIL_FIELDS)
+        telemetry = self.recorder.telemetry_samples(key, fields=DETAIL_FIELDS, max_samples=max_samples)
         session = detail['session']
         path = self.video.clip_path(key) if self.capture != key else None
         offset, duration = (self.recorder.video_span(key) if path else None) or (None, None)
-        return dict(detail, telemetry=telemetry, summary=replay_summary(detail['points'], telemetry),
-                    laps=lap_summary(telemetry), moments=self.history.moments(session), **self.memories.get(key),
+        windowed = max_samples is not None and session['point_count'] > max_samples
+        fields = ('elapsed_seconds', 'lap', 'current_lap_s', 'best_lap_s', 'speed_mps', 'power_w')
+        all_samples = self.recorder.iter_telemetry_samples(key, fields) if windowed else telemetry
+        peak_watts = 0.0
+        best_lap = None
+
+        def observations():
+            nonlocal peak_watts, best_lap
+            for sample in all_samples:
+                peak_watts = max(peak_watts, sample['power_w'])
+                best = sample['best_lap_s']
+                if best > 0 and (best_lap is None or best < best_lap):
+                    best_lap = best
+                yield sample
+
+        laps = lap_summary(observations())
+        summary = dict(average_mph=session['average_mph'], best_lap_s=best_lap,
+                       peak_hp=peak_watts / 745.699872 if peak_watts > 0 else None)
+        return dict(detail, telemetry=telemetry, detail_windowed=windowed, summary=summary,
+                    laps=laps, moments=self.history.moments(session), **self.memories.get(key),
                     clip={'offset': self.video.estimated_start(path, session) if offset is None else offset,
                           'estimated': offset is None, 'duration': duration} if path else None)
 
     def packed_drive(self, key):
-        detail = self.detail(key)
+        return self.pack_replay(self.detail(key, max_samples=OVERVIEW_SAMPLES))
+
+    def replay_window(self, key, start, end):
+        key = drive_id(key)
+        if not all(type(value) in (int, float) and math.isfinite(value) for value in (start, end)) or not 0 <= start < end <= start + MAX_REPLAY_WINDOW:
+            raise ValueError('Choose a valid replay window.')
+        bounds = (start, end)
+        return self.pack_replay(dict(start=start, end=end, points=self.recorder.route_points(key, bounds=bounds),
+                                    telemetry=self.recorder.telemetry_samples(key, fields=DETAIL_FIELDS, bounds=bounds)))
+
+    @staticmethod
+    def pack_replay(detail):
         # The field names would otherwise repeat for every sample of a long drive.
         for name in ('telemetry', 'points'):
             records = detail[name]
@@ -437,7 +469,7 @@ class DesktopService:
 
     def dispatch(self, method, params):
         routes = {
-            'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive,
+            'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive, 'driveWindow': self.replay_window,
             'record': self.record, 'video': self.toggle_video, 'races': self.races, 'compare': self.compare,
             'telemetry': lambda key, seconds: self.recorder.telemetry_at(drive_id(key), float(seconds)),
             'memory': lambda key, changes: self.memories.save(drive_id(key), **changes),

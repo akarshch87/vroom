@@ -15,7 +15,7 @@ const fileArg = process.argv.find(value => value.startsWith('--data-dir='));
 const data = resolve(fileArg?.slice(11) || process.env.VROOM_DATA_DIR || (app.isPackaged ? app.getPath('userData') : backend));
 const idPattern = /^[0-9a-f]{32}$/;
 const allowed = new Set([
-  'state', 'sessions', 'drive', 'drivePacked', 'record', 'video', 'races', 'compare', 'memory', 'sync',
+  'state', 'sessions', 'drive', 'drivePacked', 'driveWindow', 'record', 'video', 'races', 'compare', 'memory', 'sync',
   'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
   'historicalTimes', 'saveHistoricalTime',
   'spotify', 'spotifyControl', 'recordingStorage', 'configureRecordingStorage', 'archiveRecordings'

@@ -29,11 +29,11 @@ function locationAt(path: Point[], seconds: number, resampled: boolean) {
   const fraction = Math.max(0, Math.min(1, (seconds - point.elapsed_seconds) / gap));
   return { ...point, x: point.x + (next.x - point.x) * fraction, z: point.z + (next.z - point.z) * fraction };
 }
-type Props = { points: Point[]; time: number; seek: (time: number) => void; custom?: MapImage | null;
+type Props = { points: Point[]; cursorPoints?: Point[]; time: number; seek: (time: number) => void; custom?: MapImage | null;
   other?: Point[]; otherTime?: number; markers?: { index: number; label: string }[]; differences?: number[];
   resampled?: boolean; ghostMode?: 'clock' | 'distance'; setGhostMode?: (mode: 'clock' | 'distance') => void };
 
-export function RouteMap({ points, time, seek, custom, other, otherTime = time, markers, differences,
+export function RouteMap({ points, cursorPoints = points, time, seek, custom, other, otherTime = time, markers, differences,
   resampled = false, ghostMode, setGhostMode }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const route = useRef<HTMLCanvasElement>(null);
@@ -92,7 +92,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     return { project, tiles, high, center, scale, width, height };
   }, [points, bounds, size, camera, custom, margin]);
 
-  const currentPoint = locationAt(points, time, resampled);
+  const currentPoint = locationAt(cursorPoints, time, resampled);
   const center = currentPoint && camera.mode === 'car' ? world(currentPoint) : projection?.center;
   const shift = projection && center ? (projection.center[0] - center[0]) * projection.scale : 0;
   const lift = projection && center ? (projection.center[1] - center[1]) * projection.scale : 0;
@@ -243,9 +243,9 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
       }
       ctx.stroke();
     }
-    cursor(points, time);
+    cursor(cursorPoints, time);
     if (other) cursor(other, otherTime, true);
-  }, [points, other, projection, size, time, otherTime, margin, shift, lift, resampled]);
+  }, [cursorPoints, other, projection, size, time, otherTime, margin, shift, lift, resampled]);
 
   const terrain = custom && projection && (() => {
     const [left, right, top, bottom] = custom.bounds;

@@ -8,8 +8,10 @@ export type Song = Timed & { title: string; artist: string; state: string };
 export type Drive = { session: Session; name: string; note: string; favorite: boolean;
   music: Song[]; points: Point[]; telemetry: Sample[]; clip: { offset: number; estimated: boolean } | null;
   summary: { average_mph: number | null; peak_hp: number | null; best_lap_s: number | null };
+  detail_windowed?: boolean;
   moments?: { time: number; label: string; detail?: string }[];
   laps: { lap: number; start: number; max_speed_mph: number; best_lap_s: number | null }[] };
+export type ReplayWindow = Pick<Drive, 'points' | 'telemetry'> & { start: number; end: number };
 export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number; active_driving_seconds?: number;
   receiver_error: string | null; forward_error: string | null; capture: string | null; saving: boolean;
   latest: Sample | null; ffmpeg: boolean; notice: string | null; spotify: string; phone_url: string | null;
@@ -53,19 +55,22 @@ declare global {
 }
 
 type PackedSeries = { fields: string[]; rows: number[][] };
-function unpackSeries({ fields, rows }: PackedSeries) {
+type PackedReplay = { points: PackedSeries; telemetry: PackedSeries };
+function unpackSeries<T extends Timed>({ fields, rows }: PackedSeries): T[] {
   return rows.map(row => {
     const record: Record<string, number> = {};
     for (let i = 0; i < fields.length; i++) record[fields[i]] = row[i];
-    return record;
+    return record as T;
   });
 }
 export async function call<T>(method: string, ...args: unknown[]): Promise<T> {
   if (method !== 'drive') return window.vroom.call<T>(method, ...args);
-  const drive = await window.vroom.call<Omit<Drive, 'points' | 'telemetry'> & {
-    points: PackedSeries; telemetry: PackedSeries
-  }>('drivePacked', ...args);
+  const drive = await window.vroom.call<Omit<Drive, 'points' | 'telemetry'> & PackedReplay>('drivePacked', ...args);
   return { ...drive, points: unpackSeries(drive.points), telemetry: unpackSeries(drive.telemetry) } as T;
+}
+export async function replayWindow(id: string, start: number, end: number): Promise<ReplayWindow> {
+  const windowData = await call<Pick<ReplayWindow, 'start' | 'end'> & PackedReplay>('driveWindow', id, start, end);
+  return { ...windowData, points: unpackSeries(windowData.points), telemetry: unpackSeries(windowData.telemetry) };
 }
 export const clock = (seconds: number, decimal = false) => {
   const safe = Math.max(0, seconds || 0);

@@ -92,6 +92,31 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(self.rec.telemetry_at(session, 1.2)['car_ordinal'], 123)
         self.assertIsNone(self.rec.telemetry_at('bad', 0))
 
+    def test_full_rate_batches_keep_every_packet_and_support_replay_windows(self):
+        self.rec.close()
+        db_path = Path(self.temp.name) / 'drives.sqlite3'
+        self.rec = Recorder(db_path, interval=0, batch_writes=True)
+        key = self.rec.start(current=0)
+        packets = [demo_packet(index) for index in range(145)]
+        for index, packet in enumerate(packets):
+            self.rec.accept(packet, current=index / 144)
+
+        self.rec.stop()
+        self.rec.close()
+        self.rec = Recorder(db_path)
+        saved = self.rec.db.execute('SELECT packet FROM telemetry_packets WHERE session_id=? ORDER BY elapsed_seconds', (key,))
+        self.assertEqual([row[0] for row in saved], packets)
+        self.assertEqual(self.rec.detail(key)['session']['point_count'], 145)
+        overview = self.rec.detail(key, max_points=12)['points']
+        self.assertLessEqual(len(overview), 12)
+        self.assertEqual((overview[0]['elapsed_seconds'], overview[-1]['elapsed_seconds']), (0, 1))
+        bounds = (0.25, 0.5)
+        points = self.rec.route_points(key, bounds=bounds)
+        telemetry = self.rec.telemetry_samples(key, bounds=bounds)
+        self.assertEqual([point['elapsed_seconds'] for point in points], [sample['elapsed_seconds'] for sample in telemetry])
+        self.assertEqual(len(telemetry), 37)
+        self.assertEqual(self.rec.telemetry_at(key, 0.497)['elapsed_seconds'], 0.5)
+
     def test_manually_stopped_auto_session_stays_stopped_until_idle(self):
         self.rec.auto_record = True
         self.rec.idle_seconds = 45

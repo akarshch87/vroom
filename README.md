@@ -32,7 +32,7 @@ Use **Historical times** in Race Log to enter older results from a Forza results
 
 Forza broadcasts lap timing and race position. Some runs end before a finish signal is observed. vroom labels those finishes as unconfirmed. Sector and corner comparisons are based on telemetry rather than the game's official sector boundaries.
 
-Drive details shows the telemetry sample nearest the replay position, including lap and race fields when the game supplies them. New recordings retain the complete packet at the sampling interval, so additional telemetry can be used later. Older recordings retain their existing route data but do not have full packets. The game does not send a race name or a result after the finish.
+Drive details shows the telemetry sample nearest the replay position, including lap and race fields when the game supplies them. The desktop recorder saves every valid driving packet it receives and batches disk writes. For long drives, replay loads full-resolution telemetry around the playhead and uses a lighter overview for the rest of the session. Older recordings play at their saved sample density. The game does not send a race name or a result after the finish.
 
 Garage groups saved drives by car. Garage, Lifetime stats, Drive details, Lap history, and Compare drives open in the main replay window. The included car catalog is partial. A custom garage name applies to that car for future sessions. Lap history shows Forza's running best lap.
 
