@@ -8,7 +8,7 @@ const world = (point: Point): XY => [
   2087415 + (point.z - 3888.595) * (2141 / -5751.675)
 ];
 const tileUrl = 'https://tiles.mapgenie.io/games/forza-horizon-6/one/default-v2';
-const speedPalette = [[104, 210, 255], [149, 166, 255], [208, 141, 255], [255, 120, 190], [255, 182, 146]];
+const speedPalette = [[255, 83, 104], [255, 145, 77], [255, 216, 92], [168, 235, 90], [72, 228, 129]];
 const ownColor = '#ff80bd', ghostColor = '#a9e8ff';
 const followMargin = 128;
 

@@ -129,7 +129,7 @@ h3 svg { color: var(--secondary); }
 .map-tools button { min-width: 31px; min-height: 31px; padding: 4px; background: #131a24ed; border-radius: 9px; }
 .map-legend { position: absolute; bottom: 11px; left: 11px; display: flex; align-items: center; gap: 8px; background: #121923ee; border: 1px solid #40505b; padding: 3px 8px 3px 4px; border-radius: 10px; }
 .map-legend select { font-size: 11px; padding: 2px 4px; min-height: 24px; border: 0; background-color: transparent; }
-.legend-gradient { width: 43px; height: 4px; border-radius: 9px; background: linear-gradient(90deg, #68d2ff, #95a6ff, #d08dff, #ff78be, #ffb692); }
+.legend-gradient { width: 43px; height: 4px; border-radius: 9px; background: linear-gradient(90deg, #ff5368, #ff914d, #ffd85c, #a8eb5a, #48e481); }
 .legend-gradient.drive { background: linear-gradient(90deg, #6ce3be, #768da8, #fb7487); }
 .legend-gradient.delta { background: linear-gradient(90deg, #4de8b1, #ded8ec, #fb7487); }
 .map-ghost-legend { position: absolute; top: 9px; left: 9px; max-width: calc(100% - 56px);
