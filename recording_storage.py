@@ -1,8 +1,11 @@
 """Optional archive of completed clips in a Drive for desktop folder."""
-import filecmp
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import tempfile
 
 
@@ -61,7 +64,20 @@ def _google_drive_status():
 class RecordingStorage:
     def __init__(self, directory):
         self.settings = Path(directory) / 'recording-storage.json'
-        self.destination = _stored_path(_read_json(self.settings))
+        saved = _read_json(self.settings)
+        config = saved if isinstance(saved, dict) else {'folder': saved}
+        self.destination = _stored_path(config.get('folder'))
+        self.remote = config.get('remote') if isinstance(config.get('remote'), str) else None
+        self.automatic = config.get('automatic') is True
+
+    def _save(self, destination, remote, automatic):
+        _write_json(self.settings, {'folder': str(destination) if destination else None,
+                                    'remote': remote, 'automatic': automatic})
+        self.destination, self.remote, self.automatic = destination, remote, automatic
+
+    def _verifier(self):
+        local = self.settings.parent / 'tools' / 'rclone.exe'
+        return shutil.which('rclone') or (str(local) if local.is_file() else None)
 
     def status(self):
         installed, mount = _google_drive_status()
@@ -70,7 +86,8 @@ class RecordingStorage:
         except OSError:
             reachable = False
         return {'folder': str(self.destination) if self.destination else None,
-                'reachable': reachable, 'installed': installed, 'mount': mount}
+                'reachable': reachable, 'installed': installed, 'mount': mount,
+                'remote': self.remote, 'automatic': self.automatic, 'verifier': bool(self._verifier())}
 
     def select(self, folder):
         destination = Path(folder).resolve(strict=True) if folder else None
@@ -83,9 +100,28 @@ class RecordingStorage:
             with tempfile.NamedTemporaryFile(dir=destination, suffix='.part', delete=False) as test:
                 probe = Path(test.name)
             probe.unlink()
-        _write_json(self.settings, str(destination) if destination else None)
-        self.destination = destination
+        if destination != self.destination:
+            self._save(destination, None, False)
         return self.status()
+
+    def configure(self, remote, automatic):
+        remote = remote.strip() if isinstance(remote, str) else ''
+        if remote and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. -]*:[^\r\n\\]*', remote):
+            raise ValueError('Enter the configured rclone path, such as drive:Vroom.')
+        if automatic and (not remote or not self.destination or not self._verifier()):
+            raise ValueError('Choose a Drive folder and configure rclone before enabling automatic sync.')
+        self._save(self.destination, remote or None, bool(automatic))
+        return self.status()
+
+    @staticmethod
+    def _pending(local):
+        return local.with_suffix('.upload.json')
+
+    def queue(self, local):
+        _write_json(self._pending(local), [str(self.destination), self.remote])
+
+    def queued(self, local):
+        return _read_json(self._pending(local)) == [str(self.destination), self.remote]
 
     @staticmethod
     def _reference(local):
@@ -101,35 +137,89 @@ class RecordingStorage:
         value = record.get('estimated_offset') if isinstance(record, dict) else None
         return value if type(value) in (float, int) else None
 
-    def archive(self, local, *, estimated_offset=None, cancel=None):
+    @staticmethod
+    def _rclone(executable, *args):
+        try:
+            return subprocess.run([executable, *args], capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace', timeout=12, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise OSError('Google Drive verification is unavailable. The local video is safe.') from error
+
+    def _verify(self, executable, remote, local, size, cancel, progress):
+        name, subpath = remote.split(':', 1)
+        path = name + ':' + '/'.join(part for part in (subpath.strip('/'), local.name) if part)
+        result = self._rclone(executable, 'lsjson', path, '--stat', '--hash', '--hash-type', 'MD5',
+                              '--retries', '1', '--low-level-retries', '1', '--contimeout', '5s', '--timeout', '5s')
+        try:
+            item = json.loads(result.stdout) if result.returncode == 0 else {}
+            cloud_hash = item.get('Hashes', {}).get('MD5', '')
+            if item.get('IsDir') or item.get('Size') != size or not re.fullmatch(r'[a-fA-F0-9]{32}', cloud_hash):
+                return False
+        except (AttributeError, TypeError, ValueError):
+            return False
+        digest = hashlib.md5(usedforsecurity=False)
+        progress('checking', 0, size)
+        with local.open('rb') as stream:
+            while chunk := stream.read(4 * 1024 * 1024):
+                if cancel and cancel.is_set():
+                    raise InterruptedError('The transfer was interrupted.')
+                digest.update(chunk)
+                progress('checking', stream.tell(), size)
+        if digest.hexdigest() != cloud_hash.lower():
+            raise OSError('Google Drive returned a different checksum. The local video is safe.')
+        return True
+
+    def archive(self, local, *, estimated_offset=None, cancel=None, progress=lambda *args: None):
         destination = self.destination
         if not destination:
             return local
+        remote, verifier = self.remote, self._verifier()
         saved = destination / local.name
         temporary = None
         try:
+            if not remote or not verifier:
+                raise OSError('Configure rclone verification before syncing recordings.')
             if not destination.is_dir():
                 raise OSError('The Google Drive folder is unavailable.')
+            remote_name = remote.split(':', 1)[0] + ':'
+            profiles = self._rclone(verifier, 'listremotes', '--long')
+            if profiles.returncode != 0 or not any(line.rstrip().split()[-1:] == ['drive'] and
+                    line.lstrip().startswith(remote_name + ' ') for line in profiles.stdout.splitlines()):
+                raise OSError('Choose a configured Google Drive remote in rclone.')
+            original = local.stat()
+            size = original.st_size
             if saved.exists():
-                if not filecmp.cmp(local, saved, shallow=False):
+                if saved.stat().st_size != size:
                     raise OSError('The Google Drive folder already contains a different file with this name.')
             else:
+                progress('copying', 0, size)
                 with local.open('rb') as source, tempfile.NamedTemporaryFile(
                         dir=destination, suffix='.part', delete=False) as target:
                     temporary = Path(target.name)
-                    while chunk := source.read(1024 * 1024):
+                    while chunk := source.read(4 * 1024 * 1024):
                         if cancel and cancel.is_set():
                             raise InterruptedError('The transfer was interrupted.')
                         target.write(chunk)
+                        progress('copying', source.tell(), size)
                     target.flush()
                     os.fsync(target.fileno())
-                if temporary.stat().st_size != local.stat().st_size:
+                if temporary.stat().st_size != size:
                     raise OSError('The Google Drive copy is incomplete.')
                 if saved.exists():
                     raise OSError('The Google Drive folder already contains this recording.')
                 temporary.rename(saved)
+            progress('verifying', size, size)
+            if not self._verify(verifier, remote, local, size, cancel, progress):
+                return None
+            current = local.stat()
+            if (current.st_size, current.st_mtime_ns) != (size, original.st_mtime_ns) or cancel and cancel.is_set():
+                raise OSError('The local video changed or syncing was interrupted.')
             _write_json(self._reference(local), {'folder': str(destination), 'estimated_offset': estimated_offset})
             local.unlink()
+            try:
+                self._pending(local).unlink(missing_ok=True)
+            except OSError:
+                pass
             return saved
         except OSError as error:
             raise RuntimeError(f'Video saved locally. Could not finish archiving to Google Drive. {error}') from error

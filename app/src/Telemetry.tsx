@@ -1,14 +1,33 @@
 import { useId } from 'react';
 import { Gauge } from 'lucide-react';
-import { clock, number, valueAt, type Point, type Sample, type Timed } from './model';
+import { clock, indexAt, number, valueAt, type Point, type Sample, type Timed } from './model';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const wheelKeys = ['front_left', 'front_right', 'rear_left', 'rear_right'];
 const wheelLabels = ['FL', 'FR', 'RL', 'RR'];
+const hudContinuous = ['throttle', 'brake', 'steering', 'power_w', 'torque_nm', 'boost_psi', 'fuel',
+  'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', ...wheelKeys.map(key => 'tire_combined_slip_' + key)];
 export const gear = (value?: number) => value === 0 ? 'R' : value === 255 ? 'N' : value ?? '–';
 export function recordedValueAt<T extends Timed>(points: T[], time: number) {
   const sample = valueAt(points, time);
   return sample && time - sample.elapsed_seconds <= 2 ? sample : undefined;
+}
+
+export function interpolatedHudSample(samples: Sample[], time: number) {
+  const index = indexAt(samples, time);
+  const first = samples[index];
+  if (!first || time - first.elapsed_seconds > .6) return undefined;
+  const next = samples[index + 1];
+  const span = next ? next.elapsed_seconds - first.elapsed_seconds : 0;
+  if (!next || span <= 0 || span > .6) return first;
+  const fraction = (time - first.elapsed_seconds) / span;
+  const result = { ...first };
+  for (const field of hudContinuous) {
+    if (field === 'current_lap_s' && next[field] < first[field]) continue;
+    if (Number.isFinite(first[field]) && Number.isFinite(next[field]))
+      result[field] = first[field] + (next[field] - first[field]) * fraction;
+  }
+  return result;
 }
 
 function pedalPercent(value?: number) {
@@ -29,6 +48,7 @@ export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample
     { label: 'Position', value: sample.race_position > 0 ? sample.race_position : NaN, unit: '' },
   ].filter(metric => Number.isFinite(metric.value)) : [];
   const lapTime = sample && sample.race_position > 0 && sample.current_lap_s > 0 ? sample.current_lap_s : 0;
+  const slips = wheelKeys.map(wheel => Math.abs(sample?.['tire_combined_slip_' + wheel] ?? NaN));
   return <div className="recording-hud" aria-label="Recording telemetry">
     <div className="recording-hud-inputs">
       <Meter label="Throttle" value={throttle} hue="#dafa77" />
@@ -39,6 +59,10 @@ export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample
     {(metrics.length > 0 || lapTime > 0) && <div className="recording-hud-extra">
       {metrics.map(({ label, value, unit, places }) => <span key={label}>{label} <b>{number(value, places)} {unit}</b></span>)}
       {lapTime > 0 && <span>Lap time <b>{clock(lapTime, true)}</b></span>}
+    </div>}
+    {slips.some(Number.isFinite) && <div className="recording-slip" aria-label="Combined tire slip" title="Combined tire slip. 1.0 marks loss of grip.">
+      {slips.map((value, i) => <span key={wheelLabels[i]} className={value >= 1 ? 'losing-grip' : ''}>
+        <small>{wheelLabels[i]} slip</small><b>{number(value, 2)}</b></span>)}
     </div>}
   </div>;
 }

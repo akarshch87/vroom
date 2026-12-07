@@ -1,4 +1,4 @@
-export type Session = { id: string; started_at: string; ended_at: string; duration_seconds: number;
+export type Session = { id: string; started_at: string; ended_at: string; duration_seconds: number; driving_seconds?: number;
   distance_miles: number; max_speed_mph: number; car_ordinal: number | null; car?: string; video?: boolean;
   name: string; note: string; favorite: boolean };
 export type Timed = { elapsed_seconds: number };
@@ -10,15 +10,17 @@ export type Drive = { session: Session; name: string; note: string; favorite: bo
   summary: { average_mph: number | null; peak_hp: number | null; best_lap_s: number | null };
   moments?: { time: number; label: string; detail?: string }[];
   laps: { lap: number; start: number; max_speed_mph: number; best_lap_s: number | null }[] };
-export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number;
+export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number; active_driving_seconds?: number;
   receiver_error: string | null; forward_error: string | null; capture: string | null; saving: boolean;
   latest: Sample | null; ffmpeg: boolean; notice: string | null; spotify: string; phone_url: string | null;
   forward_port: number | null; export: { state: string; name?: string; message?: string } | null;
-  archive: { state: 'running' | 'done'; total: number; done: number; archived: number; message?: string | null } | null };
+  archive: { state: 'running' | 'done'; phase?: 'queued' | 'copying' | 'verifying' | 'checking'; total: number;
+    done: number; archived: number; waiting?: number; transferred?: number; size?: number; message?: string | null } | null };
 export type MapImage = { src: string; bounds: number[] };
-export type RecordingStorage = { folder: string | null; reachable: boolean; installed: boolean; mount: string | null };
+export type RecordingStorage = { folder: string | null; reachable: boolean; installed: boolean; mount: string | null;
+  remote: string | null; automatic: boolean; verifier: boolean };
 export type Car = { car_ordinal: number; name: string; drives: number; distance_miles: number;
-  duration_seconds: number; max_speed_mph: number };
+  duration_seconds: number; driving_seconds?: number; max_speed_mph: number };
 export type RacePoint = { x: number; z: number; t: number; race_time?: number | null; mph: number; throttle: number; brake: number; rpm: number; steering: number; slip: number };
 export type RaceStatus = 'finished' | 'restarted' | 'incomplete';
 export type RaceCandidate = { key: string; race_id: string | null; started_at: string; ended_at: string;
@@ -77,6 +79,7 @@ export const raceStatus = { finished: 'Finished', restarted: 'Restarted', incomp
 export const displayName = (session: Session) => session.name || session.car || 'Drive · ' + date(session.started_at);
 export const number = (value?: number | null, places = 0) => value == null || !Number.isFinite(value) ? '—'
   : value.toLocaleString(undefined, { maximumFractionDigits: places, minimumFractionDigits: places });
+export const drivingTime = (seconds: number) => seconds >= 3600 ? number(seconds / 3600, 1) + ' hr' : number(Math.floor(seconds / 60)) + ' min';
 export const delta = (value: number) => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(2) + ' s';
 export function indexAt<T extends Timed>(points: T[], time: number) {
   if (!points.length || time < points[0].elapsed_seconds) return -1;
@@ -91,6 +94,19 @@ export function indexAt<T extends Timed>(points: T[], time: number) {
 export function valueAt<T extends Timed>(points: T[], time: number) {
   const index = indexAt(points, time);
   return index < 0 ? undefined : points[index];
+}
+export function drivingSegmentStarts(rows: Timed[], start: number, end: number) {
+  const starts: number[] = [];
+  if (start > end) return starts;
+  let segmentStart = rows[0]?.elapsed_seconds;
+  for (let i = 0; i < rows.length && segmentStart <= end; i++) {
+    const last = rows[i].elapsed_seconds;
+    const next = rows[i + 1]?.elapsed_seconds;
+    if (next != null && next - last <= 2) continue;
+    if (last >= start) starts.push(Math.max(segmentStart, start));
+    segmentStart = next;
+  }
+  return starts;
 }
 export const racePoints = (run: Run, gameClock = false): Point[] => run.path.map(p => ({
   x: p.x, z: p.z, elapsed_seconds: gameClock ? p.race_time ?? p.t - run.start_seconds : p.t - run.start_seconds, speed_mph: p.mph,

@@ -4,7 +4,7 @@
   outline-offset: -3px;
   background: #0b0e12;
 }
-.recording-shell:fullscreen {
+.recording-shell:fullscreen, .race-review .recording-shell:fullscreen {
   width: 100%;
   height: 100%;
   max-height: none;
@@ -43,6 +43,39 @@
 }
 .recording-tools button:hover { background: #2d3847; }
 .recording-tools output { min-width: 36px; text-align: center; }
+.replay-layout, .replay-pins { display: grid; gap: 12px; align-items: start; min-width: 0; }
+.replay-layout.has-pins { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); container-type: inline-size; }
+@container (max-width: 840px) { .replay-layout.has-pins .stage { grid-template-columns: minmax(0, 1fr); } }
+.replay-layout > .replay, .replay-pins > div { min-width: 0; }
+.replay-pins { position: sticky; top: 0; max-height: calc(100vh - 110px); overflow: auto; padding: 1px; }
+.replay-layout-menu { position: relative; width: max-content; font-size: 12px; }
+.replay-layout-menu[open] { z-index: 10; }
+.replay-layout-menu summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 6px 9px;
+  border: 1px solid var(--line); border-radius: 8px; color: #e2e8ee; background: #171e29; }
+.replay-layout-menu summary::-webkit-details-marker { display: none; }
+.drive-tools .replay-layout-menu summary { min-height: 32px; padding: 4px 10px; gap: 8px;
+  background: var(--control); border-radius: 8px; font-weight: 650; }
+.drive-tools .replay-layout-menu summary:hover { background: var(--control-hover); }
+.replay-layout-options { position: absolute; right: 0; top: calc(100% + 5px); display: grid; gap: 7px; width: max-content;
+  padding: 9px; border: 1px solid #536079; background: #171e29; border-radius: 10px; box-shadow: 0 8px 22px #0008; }
+.replay-layout-options label { display: flex; align-items: center; justify-content: space-between; gap: 11px; }
+.recording-tools .replay-layout-options { top: auto; bottom: calc(100% + 5px); left: 0; right: auto; }
+.gameplay-panel { position: absolute; z-index: 2; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid #5a687d; border-radius: 10px; background: #131a24ed; box-shadow: 0 3px 16px #0008; }
+.gameplay-panel:focus-within { z-index: 3; }
+.gameplay-panel-grip, .gameplay-panel-size { touch-action: none; user-select: none; }
+.gameplay-panel button.gameplay-panel-grip { cursor: grab; border: 0; border-radius: 0; min-height: 24px; justify-content: flex-start;
+  padding: 3px 8px; font-size: 11px; color: #d0dbe6; background: #242f3e; }
+.gameplay-panel button.gameplay-panel-size { position: absolute; right: 0; bottom: 0; cursor: nwse-resize;
+  padding: 3px; min-height: 22px; min-width: 22px; border-radius: 8px 0 0 0; background: #283649; }
+.gameplay-panel button.gameplay-panel-size.resize-left { left: 0; right: auto; cursor: nesw-resize; border-radius: 0 8px 0 0; }
+.gameplay-panel-content { flex: 1; min-height: 0; overflow: auto; padding-bottom: 9px; }
+.gameplay-panel-content > .card, .gameplay-panel-content .interactive-trace { border: 0; border-radius: 0; }
+.gameplay-panel-content > .stage-card, .gameplay-panel .gameplay-panel-content .stage-card .route-map { height: 100%; }
+.gameplay-panel-content > .stage-card > .panel-heading { display: none; }
+.gameplay-panel-content .interactive-trace .trace-scope { height: clamp(58px, 24cqh, 240px); }
+.gameplay-panel-content { container-type: size; }
+.recording-tools, .recording-full-transport, .recording-status { z-index: 4; }
 .recording-tool-divider { width: 1px; height: 18px; margin: 0 3px; background: #7281986b; }
 .recording-full-transport {
   position: absolute;
@@ -65,17 +98,20 @@
   font-size: 12px;
 }
 .recording-hud {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: min(260px, calc(100% - 20px));
+  width: 100%;
   padding: 8px 10px;
   border: 1px solid #a8b6c351;
   border-radius: 11px;
   background: #10151eea;
   box-shadow: 0 2px 12px #0d111784;
-  pointer-events: none;
 }
+.gameplay-panel .recording-hud { border: 0; box-shadow: none; background: transparent; }
+.recording-slip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.recording-slip span { display: grid; gap: 2px; padding: 4px; text-align: center; border-radius: 6px; background: #253344; }
+.recording-slip small { font-size: 9px; white-space: nowrap; }
+.recording-slip b { font: 750 clamp(12px, 5.3cqw, 24px)/1.15 Consolas, monospace; color: #a0efd4; }
+.recording-slip .losing-grip b { color: #ff8b9a; }
+.trace-lines { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .recording-hud-inputs { display: flex; gap: 8px; }
 .recording-hud-inputs > .meter { flex: 1; min-width: 0; margin: 0; }
 .recording-hud-inputs .meter > div:first-child { font-size: 10px; gap: 3px; padding-bottom: 0; }

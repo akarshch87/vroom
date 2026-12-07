@@ -37,7 +37,8 @@ def lap_summary(samples):
 def garage_summary(sessions, car_names=None):
     """Group recorded sessions by first observed car; no pre-vroom history."""
     names = car_names or {}
-    grouped = defaultdict(lambda: {'drives': 0, 'distance_miles': 0.0, 'duration_seconds': 0.0, 'max_speed_mph': 0.0})
+    grouped = defaultdict(lambda: {'drives': 0, 'distance_miles': 0.0, 'duration_seconds': 0.0,
+                                   'driving_seconds': 0.0, 'max_speed_mph': 0.0})
     for session in sessions:
         ordinal = session.get('car_ordinal')
         if ordinal is None:
@@ -46,6 +47,7 @@ def garage_summary(sessions, car_names=None):
         row['drives'] += 1
         row['distance_miles'] += session.get('distance_miles', 0)
         row['duration_seconds'] += session.get('duration_seconds', 0)
+        row['driving_seconds'] += session.get('driving_seconds', session.get('duration_seconds', 0))
         row['max_speed_mph'] = max(row['max_speed_mph'], session.get('max_speed_mph', 0))
     return [dict(car_ordinal=ordinal, name=names.get(str(ordinal), f'Car {ordinal}'), **data)
             for ordinal, data in sorted(grouped.items(), key=lambda item: (-item[1]['distance_miles'], item[0]))]

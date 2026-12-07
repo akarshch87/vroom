@@ -6,7 +6,7 @@ import { gear, recordedValueAt } from './Telemetry';
 type Window = { start: number; end: number };
 type Datum = { elapsed_seconds: number; value: number };
 type Channel = { label: string; field: string; color: string; unit: string; scale?: number; signed?: boolean; fromPoints?: boolean; factor?: number };
-type Series = Channel & { values: Datum[]; high: number };
+type Series = Channel & { values: Datum[]; high: number; slipGain?: number };
 
 const channels: Channel[] = [
   { label: 'Speed', field: 'speed_mph', color: '#78d5ff', unit: 'mph', fromPoints: true },
@@ -15,7 +15,7 @@ const channels: Channel[] = [
   { label: 'RPM', field: 'rpm', color: '#bba5ff', unit: 'rpm' },
   { label: 'Steering', field: 'steering', color: '#f4bf67', unit: '%', scale: 100, factor: 100 / 127, signed: true },
   { label: 'Power', field: 'power_w', color: '#81e79e', unit: 'hp', factor: 1 / 745.7, signed: true },
-  { label: 'Slip', field: 'tire_slip_ratio', color: '#6de1c3', unit: '', signed: true }
+  { label: 'Slip', field: 'tire_combined_slip', color: '#6de1c3', unit: '', scale: 2 }
 ];
 
 const defaultChannels = ['Speed', 'Throttle', 'Brake'];
@@ -29,7 +29,7 @@ function windowAt(bounds: Window, start: number, length: number): Window {
   return { start: left, end: left + width };
 }
 
-function seriesFor(channel: Channel, points: Point[], telemetry: Sample[], wheel: string): Series {
+function seriesFor(channel: Channel, points: Point[], telemetry: Sample[], wheel: string, slipGain: number): Series {
   let { field, factor = 1 } = channel;
   if (channel.label === 'Slip') field += '_' + wheel;
   const numeric = (row: Point | Sample, key: string) => (row as Sample)[key];
@@ -38,11 +38,19 @@ function seriesFor(channel: Channel, points: Point[], telemetry: Sample[], wheel
   else if (field === 'speed_mph') { field = 'speed_mps'; factor = 2.236936; }
   let high = 0;
   const values = rows.map(row => {
-    const value = numeric(row, field) * factor;
+    const raw = numeric(row, field) * factor;
+    const value = channel.label === 'Slip' ? Math.abs(raw) : raw;
     if (Number.isFinite(value)) high = Math.max(high, Math.abs(value));
     return { elapsed_seconds: row.elapsed_seconds, value };
   });
-  return { ...channel, values: values.some(row => Number.isFinite(row.value)) ? values : [], high: channel.scale ?? Math.max(high, 1) };
+  return { ...channel, values: values.some(row => Number.isFinite(row.value)) ? values : [],
+    high: channel.scale ?? Math.max(high, 1), slipGain: channel.label === 'Slip' ? slipGain : undefined };
+}
+
+function traceY(series: Series, value: number) {
+  const ratio = series.slipGain ? Math.asinh(value * series.slipGain) / Math.asinh(series.high * series.slipGain) : value / series.high;
+  const normalized = clamp(ratio, series.signed ? -1 : 0, 1);
+  return series.signed ? 50 - normalized * 42 : 94 - normalized * 86;
 }
 
 function visiblePath(series: Series, view: Window) {
@@ -62,8 +70,7 @@ function visiblePath(series: Series, view: Window) {
     if (index === previous) return;
     const row = rows[index];
     const x = (row.elapsed_seconds - view.start) / (view.end - view.start) * GRAPH_WIDTH;
-    const normalized = clamp(row.value / series.high, series.signed ? -1 : 0, 1);
-    const y = series.signed ? 50 - normalized * 42 : 94 - normalized * 86;
+    const y = traceY(series, row.value);
     path.push((move ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1));
     if (move) path.push('l0.01,0');
     move = false;
@@ -96,7 +103,10 @@ function visiblePath(series: Series, view: Window) {
 }
 
 const TraceLines = memo(function TraceLines({ series, start, end }: { series: Series[]; start: number; end: number }) {
+  const slip = series.find(channel => channel.slipGain);
   return <svg viewBox={'0 0 ' + GRAPH_WIDTH + ' 100'} preserveAspectRatio="none" aria-hidden="true">
+    {slip && <line x1="0" x2={GRAPH_WIDTH} y1={traceY(slip, 1)} y2={traceY(slip, 1)} stroke="#6de1c380"
+      strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
     {series.map(channel => <path key={channel.label} d={visiblePath(channel, { start, end })} fill="none" stroke={channel.color}
       strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
   </svg>;
@@ -115,10 +125,17 @@ export function Trace({ drive, time, start, end, seek, jump }: {
   const [dragging, setDragging] = useState(false);
   const [enabled, setEnabled] = useState(defaultChannels);
   const [wheel, setWheel] = useState('front_left');
-  const view = windowAt(bounds, range.start, range.end - range.start);
-  const span = view.end - view.start;
-  const series = useMemo(() => channels.map(channel => seriesFor(channel, drive.points, drive.telemetry, wheel)),
-    [drive.points, drive.telemetry, wheel]);
+  const [slipGain, setSlipGain] = useState(12);
+  const bounded = windowAt(bounds, range.start, range.end - range.start);
+  const span = bounded.end - bounded.start;
+  const scrub = dragging && drag.current && !drag.current.pan ? drag.current : null;
+  const viewStart = scrub?.start ?? (follow ? time - span / 2 : bounded.start);
+  const view = { start: viewStart, end: viewStart + span };
+  const redrawStep = Math.min(.35, span / 16);
+  const lineStart = follow ? Math.floor((view.start - start) / redrawStep) * redrawStep + start : view.start;
+  const lineSpan = follow ? span + redrawStep : span;
+  const series = useMemo(() => channels.map(channel => seriesFor(channel, drive.points, drive.telemetry, wheel, slipGain)),
+    [drive.points, drive.telemetry, wheel, slipGain]);
   const selected = useMemo(() => series.filter(channel => enabled.includes(channel.label)), [series, enabled]);
   const hasData = series.some(channel => channel.values.length);
   const inside = time >= view.start && time <= view.end;
@@ -131,22 +148,17 @@ export function Trace({ drive, time, start, end, seek, jump }: {
   useEffect(() => {
     const jumped = lastJump.current !== jump;
     lastJump.current = jump;
-    if (jumped) setFollow(true);
-    if ((follow || jumped) && !inside) setRange(windowAt({ start, end }, time - span * .25, span));
+    if (jumped && !follow && !inside) setRange(windowAt(bounds, time - span / 2, span));
   }, [jump, follow, inside, start, end, time, span]);
 
   function panBy(distance: number) {
     setFollow(false);
-    setRange(previous => windowAt(bounds, previous.start + distance, previous.end - previous.start));
+    setRange(windowAt(bounds, view.start + distance, span));
   }
 
   function zoom(factor: number, relative: number) {
-    setRange(previous => {
-      const current = windowAt(bounds, previous.start, previous.end - previous.start);
-      const oldLength = current.end - current.start;
-      const newLength = clamp(oldLength * factor, Math.min(2, end - start), end - start);
-      return windowAt(bounds, current.start + (oldLength - newLength) * relative, newLength);
-    });
+    const newLength = clamp(span * factor, Math.min(2, end - start), end - start);
+    setRange(windowAt(bounds, view.start + (span - newLength) * relative, newLength));
   }
 
   useEffect(() => {
@@ -165,7 +177,7 @@ export function Trace({ drive, time, start, end, seek, jump }: {
     };
     element.addEventListener('wheel', wheelZoom, { passive: false });
     return () => element.removeEventListener('wheel', wheelZoom);
-  }, [start, end, span, hasData]);
+  }, [start, end, span, view.start, hasData]);
 
   function fromPointer(event: PointerEvent<HTMLDivElement>) {
     const { left, width } = event.currentTarget.getBoundingClientRect();
@@ -197,11 +209,13 @@ export function Trace({ drive, time, start, end, seek, jump }: {
         <button className="icon-button" aria-label="Zoom into telemetry" title="Zoom in" disabled={!hasData || span <= 2.001}
           onClick={() => zoom(1 / 1.7, relative)}><Plus size={15} /></button>
         <button className="icon-button" aria-label="Fit full telemetry timeline" title="Fit full timeline" disabled={!hasData || scale <= 1.001}
-          onClick={() => setRange(bounds)}><Scan size={15} /></button>
+          onClick={() => { setFollow(false); setRange(bounds); }}><Scan size={15} /></button>
         <button aria-label="Pan telemetry" title="Pan the timeline by dragging" aria-pressed={panActive} className={panActive ? 'active' : ''}
           disabled={!hasData || !canPan} onClick={() => setPan(!pan)}><Hand size={15} /><span>Pan</span></button>
-        <button aria-label="Follow replay playhead" title={follow ? 'Stop following the playhead' : 'Return to the playhead and follow'} aria-pressed={follow}
-          className={follow ? 'active' : ''} disabled={!hasData} onClick={() => follow ? setFollow(false) : focusPlayhead()}><Crosshair size={15} /><span>Follow</span></button>
+        <button aria-label="Follow replay playhead" title={follow ? 'Stop centering the playhead' : 'Keep the playhead centered'} aria-pressed={follow}
+          className={follow ? 'active' : ''} disabled={!hasData} onClick={() => {
+            if (follow) { setRange(view); setFollow(false); } else focusPlayhead();
+          }}><Crosshair size={15} /><span>Follow</span></button>
       </div>
     </div>
     <div className="trace-controls">
@@ -216,9 +230,11 @@ export function Trace({ drive, time, start, end, seek, jump }: {
           <i style={{ background: channel.color }} />{channel.label}{active && <b>{legend}</b>}
         </button>;
       })}</div>
-      {enabled.includes('Slip') && <select aria-label="Slip trace wheel" value={wheel} onChange={event => setWheel(event.target.value)}>
+      {enabled.includes('Slip') && <><select aria-label="Slip trace wheel" value={wheel} onChange={event => setWheel(event.target.value)}>
         {wheels.map(([field, label]) => <option key={field} value={field}>{label} tire</option>)}
-      </select>}
+      </select><select aria-label="Slip vertical magnification" value={slipGain} onChange={event => setSlipGain(Number(event.target.value))}>
+        <option value={4}>Slip zoom low</option><option value={12}>Slip zoom medium</option><option value={32}>Slip zoom high</option>
+      </select></>}
     </div>
     <div ref={node} className={'scope trace-scope' + (panActive ? ' panning' : '') + (dragging ? ' dragging' : '')}
       role="slider" aria-label="Telemetry replay position" aria-valuemin={start} aria-valuemax={end} aria-valuenow={time}
@@ -254,14 +270,20 @@ export function Trace({ drive, time, start, end, seek, jump }: {
         } else seek(view.start + fromPointer(event) * span);
       }}
       onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-      <TraceLines series={selected} start={view.start} end={view.end} />
+      <div className="trace-lines" style={{ left: (lineStart - view.start) / span * 100 + '%', width: lineSpan / span * 100 + '%' }}>
+        <TraceLines series={selected} start={lineStart} end={lineStart + lineSpan} />
+      </div>
       {inside && hasData && <div className="trace-playhead" style={{ left: relative * 100 + '%' }} />}
       {graphEmpty && <div className="trace-empty">{!hasData ? 'No telemetry recorded' : !selected.length ? 'Choose a trace above' : 'No selected telemetry in this window'}</div>}
     </div>
-    <div className="trace-axis">{Array.from({ length: 5 }, (_, i) => <span key={i}>{axis(view.start - start + span * i / 4)}</span>)}</div>
+    <div className="trace-axis">{Array.from({ length: 5 }, (_, i) => {
+      const tick = view.start + span * i / 4;
+      return <span key={i}>{tick >= start && tick <= end ? axis(tick - start) : ''}</span>;
+    })}</div>
     <div className="trace-footer">
       <span>Playhead <b>{clock(time - start, true)}</b></span>
       <span>Gear <b>{gear(sample?.gear ?? point?.gear)}</b></span>
+      {enabled.includes('Slip') && <span>Dashed line <b>1.0 slip</b></span>}
       {!!sample?.current_lap_s && <span>Lap time <b>{clock(sample.current_lap_s, true)}</b></span>}
       <span className="trace-hint">Drag to {panActive ? 'pan' : 'scrub'} · Scroll to zoom</span>
     </div>

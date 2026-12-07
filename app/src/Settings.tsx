@@ -10,18 +10,33 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
   const [bounds, setBounds] = useState(['', '', '', '']);
   const [storage, setStorage] = useState<RecordingStorage | null>(null);
   const [changingStorage, setChangingStorage] = useState(false);
+  const [remote, setRemote] = useState('');
   const archive = state?.archive;
   const archiving = archive?.state === 'running';
   useEffect(() => { void window.vroom.login().then(setStartup).catch(fail); }, []);
-  useEffect(() => { void call<RecordingStorage>('recordingStorage').then(setStorage).catch(fail); }, []);
+  useEffect(() => { void call<RecordingStorage>('recordingStorage').then(result => {
+    setStorage(result); setRemote(result.remote ?? '');
+  }).catch(fail); }, []);
   async function changeStorage(useLocal = false) {
     setChangingStorage(true);
     try {
       const result = await window.vroom.recordingFolder(useLocal);
-      if (result) setStorage(result);
+      if (result) { setStorage(result); setRemote(result.remote ?? ''); }
     } catch (error) { fail(error); }
     finally { setChangingStorage(false); }
   }
+  async function configureStorage(path: string, automatic: boolean) {
+    setChangingStorage(true);
+    try {
+      const result = await call<RecordingStorage>('configureRecordingStorage', path, automatic);
+      setStorage(result);
+      setRemote(result.remote ?? '');
+    } catch (error) { fail(error); }
+    finally { setChangingStorage(false); }
+  }
+  const storageBusy = changingStorage || !!state?.capture || !!state?.saving || archiving;
+  const phase = archive?.phase;
+  const determinate = (phase === 'copying' || phase === 'checking') && !!archive?.size;
   return <div className="settings-grid">
     <section className="card settings-panel"><h3><Radio size={18} /> Forza Data Out</h3>
       <div className="settings-row"><div><b>Telemetry receiver</b><span>Forza settings → HUD and Gameplay → Data Out</span></div>
@@ -42,7 +57,8 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
         <strong className={state?.ffmpeg ? 'gain' : 'muted'}>{state?.ffmpeg ? 'Ready' : 'Unavailable'}</strong></div>
     </section>
     <section className="card settings-panel"><h3><HardDrive size={18} /> Recording storage</h3>
-      <p>{storage?.folder ? 'New gameplay recordings are saved to this Google Drive folder.' : 'New gameplay recordings are saved on this PC.'}</p>
+      <p>{storage?.automatic ? 'New recordings sync automatically. Vroom removes the original after Google Drive verifies it.'
+        : 'New recordings are kept on this PC until you sync them.'}</p>
       {storage?.folder && <p><code style={{ overflowWrap: 'anywhere' }}>{storage.folder}</code></p>}
       {storage?.folder && !storage.reachable && <p className="warning">The selected folder is unavailable. New recordings will be kept on this PC.</p>}
       {storage && !storage.folder && !storage.mount && <p>{storage.installed
@@ -55,15 +71,33 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
           onClick={() => void changeStorage(true)}>Save on this PC</button>}
       </div>
       {storage?.folder && <>
-        <p>Archiving moves completed local videos into the selected folder. Check Google Drive for desktop for upload progress.</p>
-        <button type="button" disabled={!storage.reachable || changingStorage || archiving}
-          onClick={() => void call('archiveRecordings').catch(fail)}>Archive existing recordings</button>
-        {archive && <p role="status">{archiving
-          ? archive.total ? `Archived ${archive.archived} of ${archive.total} recordings.` : 'Finding completed recordings…'
-          : !archive.total ? 'No local recordings to archive.'
-          : archive.archived === archive.total ? `Archived ${archive.archived} recordings.`
-          : `Archived ${archive.archived} of ${archive.total}. ${archive.total - archive.archived} kept on this PC.`}</p>}
-        {!archiving && archive?.message && <p className="warning">{archive.message}</p>}
+        <form className="storage-verification" onSubmit={event => {
+          event.preventDefault(); void configureStorage(remote, Boolean(storage.automatic && remote.trim()));
+        }}>
+          <label htmlFor="drive-verification-path">Google Drive verification path</label>
+          <div className="inline-form"><input id="drive-verification-path" value={remote} placeholder="drive:Vroom"
+            disabled={storageBusy} onChange={event => setRemote(event.target.value)} />
+            <button disabled={storageBusy || remote.trim() === (storage.remote ?? '')}>Save path</button></div>
+          <p>{storage.verifier ? 'Use the rclone path for the same folder you selected above.'
+            : 'Install rclone and configure a Google Drive remote to verify uploads.'}</p>
+        </form>
+        <label className="settings-row"><div><b>Sync new recordings automatically</b><span>Starts after the video finishes saving.</span></div>
+          <input type="checkbox" checked={storage.automatic} disabled={storageBusy || !storage.remote || !storage.verifier}
+            onChange={event => void configureStorage(storage.remote ?? '', event.target.checked)} /></label>
+        <button type="button" disabled={!storage.reachable || !storage.remote || !storage.verifier || storageBusy}
+          onClick={() => void call('archiveRecordings').catch(fail)}>Sync existing recordings</button>
+        {archive && <div className="storage-progress" role="status" aria-live="polite">
+          {archiving && <progress aria-label="Recording sync progress" max={determinate ? archive.size : undefined}
+            value={determinate ? archive.transferred : undefined} />}
+          {!archiving && !!archive.waiting && <progress aria-label="Waiting for Google Drive verification" />}
+          <p>{archiving ? phase === 'copying' ? 'Copying to Google Drive for desktop.' : phase === 'checking' ? 'Checking the cloud checksum.'
+            : phase === 'verifying' ? 'Waiting for Google Drive to confirm the upload.' : 'Finding recordings to sync.'
+            : !archive.total ? 'No local recordings to sync.'
+            : archive.waiting ? `${archive.waiting} awaiting Google Drive. Vroom will retry automatically.`
+            : `${archive.archived} of ${archive.total} verified in Google Drive.`}</p>
+          {archiving && archive.total > 1 && <small>{archive.archived} of {archive.total} verified</small>}
+          {archive.message && <p className="warning">{archive.message}</p>}
+        </div>}
       </>}
     </section>
     <section className="card settings-panel"><h3><Music2 size={18} /> Soundtrack</h3>

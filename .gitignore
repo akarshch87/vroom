@@ -7,6 +7,7 @@ __pycache__/
 *.exe
 *.lock
 videos/
+recording-storage.json
 app/.build-tools/
 app/node_modules/
 app/dist/

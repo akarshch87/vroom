@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-import sqlite3
 import struct
 import sys
 import threading
+import time
 
 from analysis_tools import garage_summary, replay_summary, lap_summary
 from garage import Garage
@@ -31,10 +31,10 @@ DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 DETAIL_FIELDS = (
     'elapsed_seconds', 'speed_mps', 'rpm', 'rpm_max', 'power_w', 'torque_nm', 'boost_psi',
-    'steering', 'throttle', 'brake', 'gear', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position',
+    'steering', 'throttle', 'brake', 'gear', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position', 'fuel',
     'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', 'current_race_time_s',
 ) + tuple(f'{field}_{wheel}' for field in (
-    'tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m'
+    'tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'tire_combined_slip', 'suspension_travel_m'
 ) for wheel in WHEELS)
 
 
@@ -47,7 +47,7 @@ def drive_id(value):
 class DesktopService:
     def __init__(self, directory, port):
         self.directory = directory
-        self.recorder = Recorder(directory / 'drivebook.sqlite3', auto_record=True)
+        self.recorder = Recorder(directory / 'drivebook.sqlite3', interval=1 / 20, auto_record=True)
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder)
@@ -65,6 +65,7 @@ class DesktopService:
         self.capture_task = None
         self.archive_state = None
         self.archive_task = None
+        self.retry_archive_at = 0
         self.notice = None
         self.phone = None
         self.phone_url = None
@@ -89,6 +90,9 @@ class DesktopService:
                 if self.capture and not self.saving and (
                         self.capture != self.recorder.session_id or not self.video.is_recording):
                     self.stop_video()
+            if time.monotonic() >= self.retry_archive_at:
+                self.retry_archive_at = time.monotonic() + 20
+                self.archive_recordings(manual=False)
 
     def state(self):
         with self.recorder.lock:
@@ -180,11 +184,14 @@ class DesktopService:
         self.saving = True
 
         def finish():
+            queued = False
             try:
                 path = self.video.stop()
                 info = self.video.capture_info(session)
                 self.recorder.set_video_capture(session, origin, info)
-                self.video.archive(session, path, cancel=self.cancel)
+                if self.recording_storage.automatic:
+                    self.recording_storage.queue(path)
+                    queued = True
                 rate = f' · {info.frames / info.duration:.1f} fps' if info.duration else ''
                 self.notice = f'Video saved{rate}'
             except (OSError, RuntimeError, sqlite3.Error) as error:
@@ -194,6 +201,8 @@ class DesktopService:
                     self.capture = None
                     self.capture_origin = None
                     self.saving = False
+                    if queued:
+                        self.retry_archive_at = 0
 
         self.capture_task = threading.Thread(target=finish, daemon=True)
         self.capture_task.start()
@@ -340,50 +349,65 @@ class DesktopService:
                 raise ValueError('Wait for existing recordings to finish archiving before changing the folder.')
             return self.recording_storage.select(folder)
 
-    def archive_recordings(self):
-        if self.archive_task and self.archive_task.is_alive():
-            return
-        destination = self.recording_storage.destination
-        if not destination or not destination.is_dir():
-            raise ValueError('Choose a reachable Google Drive folder first.')
+    def configure_recording_storage(self, remote, automatic):
+        with self.recorder.lock:
+            if self.capture or self.saving or self.archive_task and self.archive_task.is_alive():
+                raise ValueError('Wait for recording or syncing to finish before changing storage settings.')
+            return self.recording_storage.configure(remote, automatic)
 
-        def transfer():
-            pending = []
-            try:
-                sessions = self.completed()
-            except sqlite3.Error as error:
-                self.archive_state = {'state': 'done', 'total': 0, 'done': 0, 'archived': 0, 'message': str(error)}
+    def archive_recordings(self, manual=True):
+        with self.recorder.lock:
+            if self.cancel.is_set() or self.archive_task and self.archive_task.is_alive():
                 return
-            for row in sessions:
+            storage = self.recording_storage
+            if not storage.destination or not storage.remote or not storage.destination.is_dir():
+                if manual:
+                    raise ValueError('Choose a reachable Drive folder and configure verification first.')
+                return
+            folder = self.directory / 'videos'
+            if not manual and not any(storage.queued(path) for path in folder.glob('*.mp4')):
+                return
+            self.archive_state = {'state': 'running', 'phase': 'queued', 'total': 0, 'done': 0, 'archived': 0}
+            self.archive_task = threading.Thread(target=self.transfer_recordings, args=(manual, folder), daemon=True)
+            self.archive_task.start()
+
+    def transfer_recordings(self, manual, folder):
+        storage = self.recording_storage
+        done = archived = waiting = total = 0
+        last_error = None
+        try:
+            sessions = {row['id']: row for row in self.completed()}
+            pending = [path for path in sorted(folder.glob('*.mp4')) if DRIVE_ID.fullmatch(path.stem)
+                       and path.stem != self.capture and (path.stem in sessions if manual else storage.queued(path))]
+            total = len(pending)
+            if manual:
+                for path in pending:
+                    storage.queue(path)
+            for path in pending:
                 if self.cancel.is_set():
                     return
-                if row['id'] != self.capture:
-                    path = self.video.local_clip_path(row['id'])
-                    if path:
-                        pending.append((row, path))
-            done = archived = 0
-            last_error = None
-            self.archive_state = {'state': 'running', 'total': len(pending), 'done': done, 'archived': archived}
-            for row, path in pending:
-                if self.cancel.is_set():
-                    return
-                key = row['id']
+                key = path.stem
+
+                def progress(phase, transferred, size):
+                    self.archive_state = dict(state='running', phase=phase, total=total, done=done,
+                                              archived=archived, transferred=transferred, size=size)
+
                 try:
                     estimated = None
-                    if self.recorder.video_offset(key) is None:
-                        estimated = self.video.estimate_start(path, row)
-                    self.video.archive(key, path, estimated_offset=estimated, cancel=self.cancel)
-                    archived += 1
-                except (RuntimeError, sqlite3.Error) as error:
+                    if key in sessions and self.recorder.video_offset(key) is None:
+                        estimated = self.video.estimate_start(path, sessions[key])
+                    result = self.video.archive(key, path, estimated_offset=estimated, cancel=self.cancel, progress=progress)
+                    archived += result is not None
+                    waiting += result is None
+                except (OSError, RuntimeError, sqlite3.Error) as error:
                     last_error = str(error)
                 done += 1
-                self.archive_state = {'state': 'running', 'total': len(pending), 'done': done, 'archived': archived}
-            self.archive_state = {'state': 'done', 'total': len(pending), 'done': done,
-                                  'archived': archived, 'message': last_error}
-
-        self.archive_state = {'state': 'running', 'total': 0, 'done': 0, 'archived': 0}
-        self.archive_task = threading.Thread(target=transfer, daemon=True)
-        self.archive_task.start()
+        except (OSError, sqlite3.Error) as error:
+            last_error = str(error)
+        finally:
+            self.retry_archive_at = time.monotonic() + 20
+            self.archive_state = dict(state='done', total=total, done=done, archived=archived, waiting=waiting,
+                                      message=last_error)
 
     def clip_directory(self, key):
         key = drive_id(key)
@@ -418,6 +442,7 @@ class DesktopService:
             'spotify': self.spotify_connect,
             'startup': self.start_with_windows,
             'recordingStorage': self.recording_storage.status, 'recordingStorageSet': self.set_recording_storage,
+            'configureRecordingStorage': self.configure_recording_storage,
             'clipDirectory': self.clip_directory, 'archiveRecordings': self.archive_recordings,
             'spotifyControl': lambda action: self.spotify.control(action) if self.spotify else None,
         }

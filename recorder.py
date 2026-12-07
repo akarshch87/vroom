@@ -73,6 +73,7 @@ class Recorder:
         self.session_id = None
         self.started_monotonic = None
         self.last_saved = None
+        self.active_driving = 0.0
         self.latest = None
         self.latest_packet = None
         self.last_packet = None
@@ -92,6 +93,7 @@ class Recorder:
             self.automatic_session = automatic
             self.last_music = None
             self.last_saved = None
+            self.active_driving = 0.0
             return session_id
 
     def stop(self, pause_auto=True):
@@ -134,6 +136,8 @@ class Recorder:
                                 (self.session_id, elapsed, bytes(packet)))
                 self.db.execute('UPDATE sessions SET car_ordinal=COALESCE(car_ordinal, ?) WHERE id=?',
                                 (data['car_ordinal'], self.session_id))
+            if self.last_saved is not None and current - self.last_saved <= 2:
+                self.active_driving += max(0.0, current - self.last_saved)
             self.last_saved = current
 
     def record_music(self, media, current=None):
@@ -181,7 +185,7 @@ class Recorder:
             if detailed and latest is not None:
                 latest = {**self.latest_packet, **latest}
             return {'receiving': receiving, 'recording': bool(self.session_id),
-                    'latest': latest,
+                    'latest': latest, 'active_driving_seconds': self.active_driving if self.session_id else 0.0,
                     'session_id': self.session_id, 'receiver_error': self.receiver_error,
                     'auto_paused': self.auto_paused, 'forward_error': self.forward_error}
 
@@ -225,18 +229,19 @@ class Recorder:
             return dict(cached)
         previous = None
         count = 0
-        distance = elapsed = peak = 0.0
+        distance = elapsed = peak = driving = 0.0
         for elapsed, x, z, mph in self.db.execute(
                 'SELECT elapsed_seconds,x,z,speed_mph FROM points WHERE session_id=? ORDER BY elapsed_seconds', (key,)):
             count += 1
             peak = max(peak, mph)
             if previous and elapsed - previous[0] <= 2:
+                driving += elapsed - previous[0]
                 step = math.hypot(x - previous[1], z - previous[2])
                 if step <= 250:
                     distance += step
             previous = (elapsed, x, z)
         summary = dict(id=key, started_at=started, ended_at=ended, car_ordinal=car, point_count=count,
-                       duration_seconds=round(elapsed, 1), max_speed_mph=round(peak, 1),
+                       duration_seconds=round(elapsed, 1), driving_seconds=round(driving, 1), max_speed_mph=round(peak, 1),
                        distance_miles=round(distance / 1609.344, 2))
         if ended:
             self._completed_summaries[key] = dict(summary)

@@ -50,6 +50,17 @@ class RecorderTests(unittest.TestCase):
         self.assertTrue(self.rec.status()['recording'])
         self.assertEqual(len(self.rec.sessions()), 2)
 
+    def test_driving_time_excludes_pauses_in_live_and_saved_totals(self):
+        key = self.rec.start(current=100)
+        for sample_time in (100, 101, 115, 116):
+            self.rec.accept(fixture(), current=sample_time)
+        self.assertEqual(self.rec.status()['active_driving_seconds'], 2)
+        self.rec.stop()
+        self.assertEqual(self.rec.status()['active_driving_seconds'], 0)
+        summary = self.rec.detail(key)['session']
+        self.assertEqual(summary['duration_seconds'], 16)
+        self.assertEqual(summary['driving_seconds'], 2)
+
     def test_race_samples_are_denser_than_free_roam_with_a_running_game_clock(self):
         self.rec.interval = .2
         session = self.rec.start(current=0)
@@ -172,6 +183,9 @@ class RecorderTests(unittest.TestCase):
                 sender.sendto(payload, ('127.0.0.1', listen_port))
             forwarded, _ = destination.recvfrom(4096)
             self.assertEqual(forwarded, payload)
+            deadline = time.monotonic() + 1
+            while not self.rec.status()['receiving'] and time.monotonic() < deadline:
+                time.sleep(.01)
             self.assertTrue(self.rec.status()['receiving'])
         finally:
             stop.set()

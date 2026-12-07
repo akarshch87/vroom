@@ -139,10 +139,10 @@ class VideoLibrary:
     def local_clip_path(self, session_id):
         return self._nonempty(self._session_path(session_id))
 
-    def archive(self, session_id, path, *, estimated_offset=None, cancel=None):
+    def archive(self, session_id, path, *, estimated_offset=None, cancel=None, progress=lambda *args: None):
         """Transfer a newly finalized recording to its configured folder."""
         if self.storage and self._session_path(session_id) == path:
-            return self.storage.archive(path, estimated_offset=estimated_offset, cancel=cancel)
+            return self.storage.archive(path, estimated_offset=estimated_offset, cancel=cancel, progress=progress)
         return path
 
     def estimated_start(self, path, session):

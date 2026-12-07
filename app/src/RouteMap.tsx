@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, MapPin, Maximize, Minus, Plus } from 'lucide-react';
 import { indexAt, type MapImage, type Point } from './model';
 
@@ -9,6 +9,17 @@ const world = (point: Point): XY => [
 ];
 const tileUrl = 'https://tiles.mapgenie.io/games/forza-horizon-6/one/default-v2';
 const mapColors = ['#61cafa', '#50e2bc', '#d6f96a', '#f6b55a', '#ff647c'];
+const followMargin = 128;
+function locationAt(path: Point[], seconds: number) {
+  const index = Math.max(0, indexAt(path, seconds));
+  const point = path[index];
+  if (!point) return null;
+  const next = path[index + 1];
+  const gap = next ? next.elapsed_seconds - point.elapsed_seconds : 0;
+  if (!next || gap <= 0 || gap >= 2 || Math.hypot(next.x - point.x, next.z - point.z) > 250) return point;
+  const fraction = Math.max(0, Math.min(1, (seconds - point.elapsed_seconds) / gap));
+  return { ...point, x: point.x + (next.x - point.x) * fraction, z: point.z + (next.z - point.z) * fraction };
+}
 type Props = { points: Point[]; time: number; seek: (time: number) => void; custom?: MapImage | null;
   other?: Point[]; otherTime?: number; markers?: { index: number; label: string }[]; differences?: number[] };
 
@@ -24,6 +35,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
   const [failed, setFailed] = useState('');
   const [loaded, setLoaded] = useState('');
   const [mode, setMode] = useState('speed');
+  const margin = camera.mode === 'car' ? followMargin : 0;
   const dragging = useRef<{ x: number; y: number; initial: [number, number] } | null>(null);
   useEffect(() => {
     const element = frame.current!;
@@ -50,7 +62,8 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     const scale = camera.mode === 'fit' ? fit : camera.scale ?? Math.max(1.25, fit);
     const center: XY = camera.mode === 'fit' ? [(left + right) / 2, (top + bottom) / 2]
       : camera.center ?? world(points[0]);
-    const origin = [center[0] - size[0] / (2 * scale), center[1] - size[1] / (2 * scale)];
+    const width = size[0] + margin * 2, height = size[1] + margin * 2;
+    const origin = [center[0] - width / (2 * scale), center[1] - height / (2 * scale)];
     const project = (point: Point) => {
       const [x, y] = world(point);
       return [(x - origin[0]) * scale, (y - origin[1]) * scale];
@@ -59,28 +72,30 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     const unit = 256 * 2 ** (14 - zoom);
     const tiles: { url: string; x: number; y: number; side: number }[] = [];
     if (!custom && unit * scale >= 32) {
-      for (let y = Math.floor(origin[1] / unit); y <= Math.floor((origin[1] + size[1] / scale) / unit); y++) {
-        for (let x = Math.floor(origin[0] / unit); x <= Math.floor((origin[0] + size[0] / scale) / unit); x++) {
+      for (let y = Math.floor(origin[1] / unit); y <= Math.floor((origin[1] + height / scale) / unit); y++) {
+        for (let x = Math.floor(origin[0] / unit); x <= Math.floor((origin[0] + width / scale) / unit); x++) {
           tiles.push({ url: [tileUrl, zoom, y, x + '.jpg'].join('/'), x: (x * unit - origin[0]) * scale,
             y: (y * unit - origin[1]) * scale, side: unit * scale });
         }
       }
     }
-    return { project, tiles, high, center, scale };
-  }, [points, bounds, size, camera, custom]);
+    return { project, tiles, high, center, scale, width, height };
+  }, [points, bounds, size, camera, custom, margin]);
 
-  const currentPoint = points[Math.max(0, indexAt(points, time))];
-  useEffect(() => {
-    if (!currentPoint || !projection || camera.mode !== 'car') return;
-    const [x, y] = projection.project(currentPoint);
-    if (Math.abs(x - size[0] / 2) > size[0] * .33 || Math.abs(y - size[1] / 2) > size[1] * .33) {
-      setCamera({ center: world(currentPoint), scale: projection.scale, mode: 'car' });
+  const currentPoint = locationAt(points, time);
+  const center = currentPoint && camera.mode === 'car' ? world(currentPoint) : projection?.center;
+  const shift = projection && center ? (projection.center[0] - center[0]) * projection.scale : 0;
+  const lift = projection && center ? (projection.center[1] - center[1]) * projection.scale : 0;
+  useLayoutEffect(() => {
+    if (!center || !projection || camera.mode !== 'car') return;
+    if (Math.abs(shift) > margin / 2 || Math.abs(lift) > margin / 2) {
+      setCamera({ center, scale: projection.scale, mode: 'car' });
     }
-  }, [currentPoint, projection, size, camera.mode]);
+  }, [center, shift, lift, projection, margin, camera.mode]);
 
   const zoom = (factor: number, x = 0, y = 0) => {
-    if (!projection) return;
-    const { center, scale: previous } = projection;
+    if (!projection || !center) return;
+    const previous = projection.scale;
     const scale = Math.max(.025, Math.min(128, previous * factor));
     setCamera({ scale, mode: camera.mode === 'fit' || x || y ? 'free' : camera.mode,
       center: [center[0] + x * (1 / previous - 1 / scale), center[1] + y * (1 / previous - 1 / scale)] });
@@ -97,7 +112,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     };
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
-  }, [projection, camera.mode]);
+  }, [projection, camera.mode, center?.[0], center?.[1]]);
 
   const tileKey = projection?.tiles.map(tile => tile.url).join() || '';
   const tileReady = loaded === tileKey && !!tileKey;
@@ -105,8 +120,8 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     const view = route.current;
     if (!view || !projection) return;
     const ratio = window.devicePixelRatio || 1;
-    view.width = Math.round(size[0] * ratio);
-    view.height = Math.round(size[1] * ratio);
+    view.width = Math.round(projection.width * ratio);
+    view.height = Math.round(projection.height * ratio);
     const ctx = view.getContext('2d');
     if (!ctx) return;
     ctx.scale(ratio, ratio);
@@ -118,7 +133,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
         const a = path[i - 1], b = path[i];
         if (b.elapsed_seconds - a.elapsed_seconds > 3 || Math.hypot(b.x - a.x, b.z - a.z) > 250) continue;
         const [x, y] = projection.project(a), [u, v] = projection.project(b);
-        if (Math.max(x,u) < -4 || Math.min(x,u) > size[0]+4 || Math.max(y,v) < -4 || Math.min(y,v) > size[1]+4) continue;
+        if (Math.max(x,u) < -4 || Math.min(x,u) > projection.width + 4 || Math.max(y,v) < -4 || Math.min(y,v) > projection.height + 4) continue;
         const speed = Math.round(b.speed_mph / projection.high * (mapColors.length - 1));
         const drift = differences?.[i] ?? 0;
         const shade = mode === 'delta' ? (drift < -0.06 ? '#4de8b1' : drift > 0.06 ? '#fb7487' : '#d6f96a')
@@ -161,17 +176,11 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     ctx.clearRect(0, 0, size[0], size[1]);
 
     function cursor(path: Point[], color: string, seconds: number) {
-      const current = indexAt(path, seconds);
-      const point = path[Math.max(0, current)];
+      const point = locationAt(path, seconds);
       if (!point || !ctx || !projection) return;
       const [x, y] = projection.project(point);
-      const next = path[current + 1];
-      const gap = next ? next.elapsed_seconds - point.elapsed_seconds : 0;
-      const fraction = gap > 0 && gap < 3 && Math.hypot(next.x - point.x, next.z - point.z) <= 250
-        ? Math.max(0, Math.min(1, (seconds - point.elapsed_seconds) / gap)) : 0;
-      const [u, v] = fraction ? projection.project(next) : [x, y];
       ctx.beginPath();
-      ctx.arc(x + (u - x) * fraction, y + (v - y) * fraction, 7, 0, Math.PI * 2);
+      ctx.arc(x - margin + shift, y - margin + lift, 7, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.strokeStyle = '#121820';
@@ -180,7 +189,7 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     }
     if (other) cursor(other, '#aabaff', otherTime);
     cursor(points, '#d9fb75', time);
-  }, [points, other, projection, size, time, otherTime]);
+  }, [points, other, projection, size, time, otherTime, margin, shift, lift]);
 
   const terrain = custom && projection && (() => {
     const [left, right, top, bottom] = custom.bounds;
@@ -190,8 +199,8 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
       width: Math.abs(x1 - x2), height: Math.abs(y1 - y2), transform: 'scale(' + Math.sign(x2 - x1) + ',' + Math.sign(y2 - y1) + ')' }} />;
   })();
   return <div className="route-map" ref={frame} onPointerDown={event => {
-    if (event.target !== canvas.current || !projection || event.button !== 0) return;
-    dragging.current = { x: event.clientX, y: event.clientY, initial: projection.center };
+    if (event.target !== canvas.current || !projection || !center || event.button !== 0) return;
+    dragging.current = { x: event.clientX, y: event.clientY, initial: center };
     event.currentTarget.setPointerCapture(event.pointerId);
   }} onPointerMove={event => {
     const start = dragging.current;
@@ -208,23 +217,27 @@ export function RouteMap({ points, time, seek, custom, other, otherTime = time, 
     let nearest = -1, smallest = 16;
     points.forEach((point, index) => {
       const [x, y] = projection.project(point);
-      const distance = Math.hypot(x + box.left - event.clientX, y + box.top - event.clientY);
+      const distance = Math.hypot(x - margin + shift + box.left - event.clientX, y - margin + lift + box.top - event.clientY);
       if (distance < smallest) { nearest = index; smallest = distance; }
     });
     if (nearest >= 0) seek(points[nearest].elapsed_seconds);
   }}>
-    {terrain}
-    {failed !== tileKey && !custom && projection?.tiles.map(tile => <img alt="" draggable={false} key={tile.url}
-      src={tile.url} className="map-image" style={{ left: tile.x, top: tile.y, width: tile.side + 1, height: tile.side + 1 }}
-      onLoad={() => setLoaded(tileKey)} onError={() => setFailed(tileKey)} />)}
     {projection ? <>
-      <canvas ref={route} aria-hidden="true" />
+      <div className="map-scene" style={{ left: -margin, top: -margin, width: projection.width, height: projection.height,
+        transform: `translate3d(${shift}px,${lift}px,0)` }}>
+        {terrain}
+        {failed !== tileKey && !custom && projection.tiles.map(tile => <img alt="" draggable={false} key={tile.url}
+          src={tile.url} className="map-image" style={{ left: tile.x, top: tile.y, width: tile.side + 1, height: tile.side + 1 }}
+          onLoad={() => setLoaded(tileKey)} onError={() => setFailed(tileKey)} />)}
+        <canvas ref={route} aria-hidden="true" />
+      </div>
       <canvas ref={canvas} aria-label="Route map. Click a route point to seek." />
       <div className="map-tools">
         <button title="Zoom in" aria-label="Zoom in" disabled={projection.scale >= 128} onClick={() => zoom(1.6)}><Plus size={15} /></button>
         <button title="Zoom out" aria-label="Zoom out" disabled={projection.scale <= .025} onClick={() => zoom(1 / 1.6)}><Minus size={15} /></button>
-        <button title="Center on car at this zoom" aria-label="Center on car" onClick={() => setCamera({
-          scale: projection.scale, center: world(currentPoint), mode: 'car'
+        <button title="Keep the car centered at this zoom" aria-label="Follow car on map" aria-pressed={camera.mode === 'car'}
+          className={camera.mode === 'car' ? 'active' : ''} onClick={() => setCamera({
+          scale: projection.scale, center: center ?? null, mode: camera.mode === 'car' ? 'free' : 'car'
         })}><Crosshair size={15} /></button>
         <button title="Fit entire route" aria-label="Fit entire route" onClick={() => setCamera({ scale: null, center: null, mode: 'fit' })}><Maximize size={15} /></button>
       </div>

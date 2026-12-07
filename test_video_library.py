@@ -1,7 +1,12 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
+from recording_storage import RecordingStorage
 from video_library import VideoLibrary
 
 
@@ -69,6 +74,44 @@ class VideoLibraryTests(unittest.TestCase):
             self.lib.start(self.session, seconds=0)
         with self.assertRaises(FileNotFoundError):
             self.lib.playback(self.session)
+
+    def test_drive_sync_retries_without_removing_unverified_video(self):
+        root = Path(self.temp.name)
+        mount = root / 'drive'
+        mount.mkdir()
+        local = root / (self.session + '.mp4')
+        content = b'finished replay'
+        local.write_bytes(content)
+        storage = RecordingStorage(root)
+        storage.select(mount)
+        phases = []
+
+        def rclone(*args):
+            if args[1] == 'listremotes':
+                return CompletedProcess(args, 0, 'drive: drive\n')
+            return CompletedProcess(args, 1, '') if cloud_hash is None else CompletedProcess(args, 0, json.dumps({
+                'Size': len(content), 'Hashes': {'MD5': cloud_hash}, 'IsDir': False,
+            }))
+
+        with patch.object(storage, '_verifier', return_value='rclone'), patch.object(storage, '_rclone', side_effect=rclone):
+            storage.configure('drive:Vroom', True)
+            storage.queue(local)
+            cloud_hash = None
+            self.assertIsNone(storage.archive(local, progress=lambda phase, *_: phases.append(phase)))
+            self.assertEqual(local.read_bytes(), content)
+            self.assertTrue(storage.queued(local))
+            cloud_hash = '0' * 32
+            with self.assertRaisesRegex(RuntimeError, 'different checksum'):
+                storage.archive(local)
+            self.assertEqual(local.read_bytes(), content)
+            cloud_hash = hashlib.md5(content, usedforsecurity=False).hexdigest()
+            self.assertEqual(storage.archive(local, estimated_offset=2.5), mount / local.name)
+        self.assertFalse(local.exists())
+        self.assertFalse(storage.queued(local))
+        self.assertEqual(storage.archived_path(local).read_bytes(), content)
+        self.assertEqual(storage.estimated_offset(local), 2.5)
+        self.assertIn('copying', phases)
+        self.assertIn('verifying', phases)
 
 
 if __name__ == "__main__":

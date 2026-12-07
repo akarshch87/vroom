@@ -16,7 +16,9 @@ vroom starts recording when driving data arrives. An automatic recording ends af
 
 Pick a saved drive and choose Play replay. Gameplay, telemetry, and the route share a drive clock. Click a marker, a song, or a point on the route to seek. Nearby moments share a numbered marker and remain individually selectable. Scroll over the map to zoom around the pointer. **Center on car** keeps the current zoom, and **Fit entire route** shows the whole drive. Use Drive details to edit the name, notes, and video start offset.
 
-Gameplay can go fullscreen and zoom up to 4×. Drag a zoomed video to pan. The optional HUD adds inputs, power, boost, and G-forces in the upper right. On the telemetry traces, drag to scrub, scroll to zoom, and switch to **Pan** to move the visible time window. **Follow** keeps the playhead in view.
+Gameplay can go fullscreen and zoom up to 4×. Drag a zoomed video to pan. Use **Layout** to pin the HUD, traces, map, or drive moments on the right or place them over gameplay. Drag an overlay by its title and resize it using the corner handle. **Next gameplay** jumps to the first driving sample after the next gap. Active driving time in the library and Lifetime stats switches from minutes to hours at 60 minutes.
+
+The HUD shows per-wheel combined slip along with driver inputs, power, boost, and G-forces. Select **Slip** in the traces to choose a wheel and magnification. The dashed guide stays at 1.0. **Follow** centers the trace playhead while playing, and the route map can keep the car centered at the current zoom. Drag to scrub or enable **Pan** to move the trace window.
 
 ## Races
 
@@ -46,11 +48,9 @@ For Spotify, create a Spotify developer application, register `http://127.0.0.1:
 
 The standalone studio stores `drivebook.sqlite3` and the `videos` folder under `%APPDATA%\vroom`. The root launcher uses the repository folder, so it can open drives recorded with earlier versions. You can point the studio at an existing library with `--data-dir=<folder>` while the earlier vroom is closed. The online basemap requests tiles for the visible area. Distance is an estimate that skips large jumps and long gaps.
 
-To store new gameplay videos in Google Drive, sign in to Drive for desktop and choose **Settings → Recording storage → Choose Google Drive folder** in vroom. Select a folder under Google Drive in File Explorer. Stream files mode frees disk space as Drive manages its cache. Check Drive for desktop for upload progress and allow space for the recording and Drive's cache while saving. [Google Drive streaming settings](https://support.google.com/drive/answer/13470231)
+To sync gameplay recordings, sign in to Drive for desktop, choose **Stream files**, and select a folder under Google Drive in **Settings → Recording storage**. Install [rclone](https://rclone.org/install/) on PATH or add `rclone.exe` to the vroom `tools` folder. Run `rclone config` to create a Google Drive remote with read-only access, then enter the path for the same Drive folder in **Google Drive verification path**, such as `drive:Vroom`. [rclone Google Drive setup](https://rclone.org/drive/) · [Google Drive streaming settings](https://support.google.com/drive/answer/13470231)
 
-vroom records to a local file, then hands the finished MP4 to Drive for desktop. If the folder is unavailable or the transfer fails, vroom keeps the local MP4 and shows a message. Existing clips and the telemetry database stay where they are when you change the setting. Clips saved in Drive play when their original Drive folder is accessible.
-
-Select **Archive existing recordings** to also move completed videos from this PC into the selected folder. vroom keeps the local video if its copy fails and preserves the video start offset. The Google Drive app manages the upload after vroom saves each file.
+Enable **Sync new recordings automatically** to queue videos after Vroom finishes saving them, or select **Sync existing recordings**. The progress bar shows the local copy, the wait for Google's upload confirmation, and the checksum check. Vroom removes its local original only when Google Drive reports the same size and MD5. Queued videos are retried while vroom is running. Replay reads the streamed copy through Drive for desktop. Allow room for the original recording and Drive's temporary cache.
 
 ## Checks
 

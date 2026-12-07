@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { Clapperboard, Expand, Film, Minus, Plus, Scan, Shrink, Volume2, VolumeX } from 'lucide-react';
-import { clock, type Point, type Sample } from './model';
-import { RecordingHud } from './Telemetry';
+import { clock } from './model';
+import { GameplayPanel, type Panel } from './ReplayLayout';
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const MAX_ZOOM = 4;
@@ -15,14 +15,14 @@ type Props = {
   fault: boolean;
   ready: boolean;
   offset: number;
-  point?: Point;
-  sample?: Sample;
+  overlays: { panel: Panel; content: React.ReactNode }[];
+  layoutMenu: React.ReactNode;
   onReady: (media: HTMLVideoElement) => void;
   onFault: () => void;
   transport: React.ReactNode;
 };
 
-export function Recording({ video, source, visible, fault, ready, offset, point, sample, onReady, onFault, transport }: Props) {
+export function Recording({ video, source, visible, fault, ready, offset, overlays, layoutMenu, onReady, onFault, transport }: Props) {
   const shell = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; x: number; y: number; view: View } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -32,7 +32,6 @@ export function Recording({ video, source, visible, fault, ready, offset, point,
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenFault, setFullscreenFault] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [hud, setHud] = useState(true);
   const ratio = dimensions.width && dimensions.height ? dimensions.width / dimensions.height : 16 / 9;
   const width = Math.min(size.width, size.height * ratio);
   const height = width / ratio;
@@ -75,7 +74,7 @@ export function Recording({ video, source, visible, fault, ready, offset, point,
     const node = shell.current;
     if (!node || !visible) return;
     const wheel = (event: WheelEvent) => {
-      if ((event.target as HTMLElement).closest('button, input, select')) return;
+      if ((event.target as HTMLElement).closest('.gameplay-panel, button, input, select, summary')) return;
       event.preventDefault();
       const rect = node.getBoundingClientRect();
       const factor = Math.exp(-clamp(event.deltaY * (event.deltaMode === 1 ? 18 : 1), -200, 200) / 430);
@@ -100,7 +99,6 @@ export function Recording({ video, source, visible, fault, ready, offset, point,
 
   return <section className="card stage-card recording-card">
     <header className="panel-heading"><h3><Film size={16} /> Gameplay</h3>
-      <div className="chips"><button aria-pressed={hud} className={hud ? 'active' : ''} onClick={() => setHud(!hud)}>HUD</button></div>
     </header>
     <div ref={shell} className={'video-shell recording-shell' + (dragging ? ' dragging' : '')}
       data-zoomed={visible && view.scale > 1} tabIndex={0} aria-label="Gameplay recording"
@@ -116,7 +114,7 @@ export function Recording({ video, source, visible, fault, ready, offset, point,
         }
       }}
       onPointerDown={event => {
-        if (!visible || view.scale === 1 || event.button !== 0 || (event.target as HTMLElement).closest('button, input, select')) return;
+        if (!visible || view.scale === 1 || event.button !== 0 || (event.target as HTMLElement).closest('.gameplay-panel, button, input, select, summary')) return;
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -142,10 +140,11 @@ export function Recording({ video, source, visible, fault, ready, offset, point,
         <strong>{fault ? 'Video could not load' : ready ? 'Outside the recorded clip' : 'Loading recording'}</strong>
         {ready && !fault && offset > 0 && <span>Gameplay starts at {clock(offset)}</span>}
       </div>}
-      {visible && hud && <RecordingHud point={point} sample={sample} />}
+      {overlays.map(({ panel, content }) => <GameplayPanel key={panel} panel={panel} width={size.width} height={size.height}
+        fullscreen={fullscreen}>{content}</GameplayPanel>)}
       {fullscreen && <div className="recording-full-transport">{transport}</div>}
       <div className="recording-tools" aria-label="Recording controls">
-        {fullscreen && <button aria-pressed={hud} className={hud ? 'active' : ''} onClick={() => setHud(!hud)}>HUD</button>}
+        {fullscreen && layoutMenu}
         <button className="icon-button" aria-label="Zoom out of recording" title="Zoom out" disabled={!visible || view.scale === 1}
           onClick={() => zoom(1 / 1.5)}><Minus size={16} /></button>
         <output aria-label="Recording magnification">{Math.round(view.scale * 100)}%</output>
