@@ -1,12 +1,29 @@
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 import { Gauge } from 'lucide-react';
 import { clock, indexAt, number, valueAt, type Point, type Sample, type Timed } from './model';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
-const wheelKeys = ['front_left', 'front_right', 'rear_left', 'rear_right'];
-const wheelLabels = ['FL', 'FR', 'RL', 'RR'];
-const hudContinuous = ['throttle', 'brake', 'steering', 'power_w', 'torque_nm', 'boost_psi', 'fuel',
-  'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', ...wheelKeys.map(key => 'tire_combined_slip_' + key)];
+export const wheels = [['front_left', 'FL'], ['front_right', 'FR'], ['rear_left', 'RL'], ['rear_right', 'RR']];
+const hudContinuous = ['throttle', 'brake', 'steering', 'power_w', 'torque_nm', 'boost_psi',
+  'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', ...wheels.map(([key]) => 'tire_combined_slip_' + key)];
+const slipTitle = 'Combined tire slip. 1.00 marks loss of grip.';
+const wheelSlip = (sample: Sample | null | undefined, wheel: string) => Math.abs(sample?.['tire_combined_slip_' + wheel] ?? NaN);
+export function slipStyle(value?: number): CSSProperties {
+  return { '--slip': typeof value === 'number' && Number.isFinite(value) ? Math.min(1.5, Math.abs(value)) : 0 } as CSSProperties;
+}
+
+function SlipTiles({ sample }: { sample?: Sample | null }) {
+  if (!wheels.some(([wheel]) => Number.isFinite(wheelSlip(sample, wheel)))) return null;
+  return <div className="recording-slip" role="group" aria-label="Combined tire slip" title={slipTitle}>
+    <span className="slip-caption">Tire slip</span>
+    {wheels.map(([wheel, label]) => {
+      const slip = wheelSlip(sample, wheel);
+      return <div key={wheel} className="slip-color slip-tile" style={slipStyle(slip)}>
+        <small>{label}</small><b className="slip-value">{number(slip, 2)}</b>
+      </div>;
+    })}
+  </div>;
+}
 export const gear = (value?: number) => value === 0 ? 'R' : value === 255 ? 'N' : value ?? '–';
 export function recordedValueAt<T extends Timed>(points: T[], time: number) {
   const sample = valueAt(points, time);
@@ -42,13 +59,11 @@ export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample
     { label: 'Power', value: sample.power_w / 745.7, unit: 'hp' },
     { label: 'Torque', value: sample.torque_nm, unit: 'Nm' },
     { label: 'Boost', value: sample.boost_psi, unit: 'psi', places: 1 },
-    { label: 'Fuel', value: sample.fuel * 100, unit: '%' },
     { label: 'Lateral', value: sample.acceleration_x_mps2 / 9.80665, unit: 'g', places: 2 },
     { label: 'Longitudinal', value: sample.acceleration_z_mps2 / 9.80665, unit: 'g', places: 2 },
     { label: 'Position', value: sample.race_position > 0 ? sample.race_position : NaN, unit: '' },
   ].filter(metric => Number.isFinite(metric.value)) : [];
   const lapTime = sample && sample.race_position > 0 && sample.current_lap_s > 0 ? sample.current_lap_s : 0;
-  const slips = wheelKeys.map(wheel => Math.abs(sample?.['tire_combined_slip_' + wheel] ?? NaN));
   return <div className="recording-hud" aria-label="Recording telemetry">
     <div className="recording-hud-inputs">
       <Meter label="Throttle" value={throttle} hue="#dafa77" />
@@ -60,10 +75,7 @@ export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample
       {metrics.map(({ label, value, unit, places }) => <span key={label}>{label} <b>{number(value, places)} {unit}</b></span>)}
       {lapTime > 0 && <span>Lap time <b>{clock(lapTime, true)}</b></span>}
     </div>}
-    {slips.some(Number.isFinite) && <div className="recording-slip" aria-label="Combined tire slip" title="Combined tire slip. 1.0 marks loss of grip.">
-      {slips.map((value, i) => <span key={wheelLabels[i]} className={value >= 1 ? 'losing-grip' : ''}>
-        <small>{wheelLabels[i]} slip</small><b>{number(value, 2)}</b></span>)}
-    </div>}
+    <SlipTiles sample={sample} />
   </div>;
 }
 
@@ -77,7 +89,9 @@ function Meter({ label, value, hue, center = false }: { label: string; value?: n
   </div>;
 }
 
-export function Cockpit({ sample, point, trail = [] }: { sample?: Sample | null; point?: Point; trail?: Sample[] }) {
+export function Cockpit({ sample, point, trail = [], showSlip = false }: {
+  sample?: Sample | null; point?: Point; trail?: Sample[]; showSlip?: boolean;
+}) {
   const id = useId();
   const rpm = sample?.rpm;
   const ratio = rpm == null ? 0 : clamp(rpm / (sample?.rpm_max || 9000));
@@ -123,6 +137,7 @@ export function Cockpit({ sample, point, trail = [] }: { sample?: Sample | null;
         })}
       </svg>
       <div className="gauge-rpm">{number(sample && Math.hypot(sample.acceleration_x_mps2, sample.acceleration_z_mps2) / 9.80665, 2)} <span>G</span></div>
+      {showSlip && <SlipTiles sample={sample} />}
     </section>
   </div>;
 }
@@ -130,11 +145,16 @@ export function Cockpit({ sample, point, trail = [] }: { sample?: Sample | null;
 export function WheelDetails({ current }: { current?: Sample }) {
   return <section className="card wheel-card">
       <div className="section-heading"><h3>Tires & suspension</h3></div>
-      <div className="wheels">{wheelKeys.map((wheel, i) => <div key={wheel}>
-        <small>{wheelLabels[i]}</small><strong>{number(current?.['tire_temperature_' + wheel])}°</strong>
-        <span>Slip {number(current?.['tire_slip_ratio_' + wheel], 2)} · Angle {number(current?.['tire_slip_angle_' + wheel], 2)}</span>
-        <span>Travel {number(current && current['suspension_travel_m_' + wheel] * 1000)} mm</span>
-      </div>)}</div>
+      <div className="wheels">{wheels.map(([wheel, label]) => {
+        const slip = wheelSlip(current, wheel);
+        return <div key={wheel} className="slip-color" style={slipStyle(slip)}>
+          <div className="wheel-heading"><small>{label}</small>
+            <b className="slip-value" title={slipTitle} aria-label={'Combined tire slip ' + number(slip, 2)}>{number(slip, 2)}</b></div>
+          <strong>{number(current?.['tire_temperature_' + wheel])}°</strong>
+          <span>Angle {number(current?.['tire_slip_angle_' + wheel], 2)}</span>
+          <span>Travel {number(current && current['suspension_travel_m_' + wheel] * 1000)} mm</span>
+        </div>;
+      })}</div>
       <div className="mini-metrics"><span>Lap time <b>{current?.current_lap_s ? clock(current.current_lap_s, true) : '–'}</b></span></div>
     </section>;
 }

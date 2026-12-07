@@ -66,7 +66,7 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(parsed['power_w'], 120000.0)
         self.assertEqual(parsed['tire_temperature_rear_right'], 83.0)
         self.assertEqual(parsed['boost_psi'], 12.5)
-        self.assertEqual(parsed['fuel'], .75)
+        self.assertNotIn('fuel', parsed)
         self.assertEqual(parsed['best_lap_s'], 90.0)
         self.assertEqual(parsed['current_race_time_s'], 120.0)
         self.assertEqual(parsed['normalized_driving_line'], -12)

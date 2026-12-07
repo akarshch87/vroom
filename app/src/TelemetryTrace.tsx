@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Activity, Crosshair, Hand, Minus, Plus, Scan } from 'lucide-react';
 import { clock, indexAt, number, type Drive, type Point, type ReplayWindow, type Sample } from './model';
-import { gear, recordedValueAt } from './Telemetry';
+import { gear, recordedValueAt, slipStyle, wheels } from './Telemetry';
 
 type Window = { start: number; end: number };
 type Datum = { elapsed_seconds: number; value: number };
@@ -15,11 +15,10 @@ const channels: Channel[] = [
   { label: 'RPM', field: 'rpm', color: '#bba5ff', unit: 'rpm' },
   { label: 'Steering', field: 'steering', color: '#f4bf67', unit: '%', scale: 100, factor: 100 / 127, signed: true },
   { label: 'Power', field: 'power_w', color: '#81e79e', unit: 'hp', factor: 1 / 745.7, signed: true },
-  { label: 'Slip', field: 'tire_combined_slip', color: '#6de1c3', unit: '', scale: 2 }
+  { label: 'Slip', field: 'tire_combined_slip', color: '#f5a1c4', unit: '', scale: 2 }
 ];
 
 const defaultChannels = ['Speed', 'Throttle', 'Brake'];
-const wheels = [['front_left', 'FL'], ['front_right', 'FR'], ['rear_left', 'RL'], ['rear_right', 'RR']];
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const GRAPH_WIDTH = 1000;
 
@@ -105,7 +104,7 @@ function visiblePath(series: Series, view: Window) {
 const TraceLines = memo(function TraceLines({ series, start, end }: { series: Series[]; start: number; end: number }) {
   const slip = series.find(channel => channel.slipGain);
   return <svg viewBox={'0 0 ' + GRAPH_WIDTH + ' 100'} preserveAspectRatio="none" aria-hidden="true">
-    {slip && <line x1="0" x2={GRAPH_WIDTH} y1={traceY(slip, 1)} y2={traceY(slip, 1)} stroke="#6de1c380"
+    {slip && <line x1="0" x2={GRAPH_WIDTH} y1={traceY(slip, 1)} y2={traceY(slip, 1)} stroke="#f5a1c480"
       strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
     {series.map(channel => <path key={channel.label} d={visiblePath(channel, { start, end })} fill="none" stroke={channel.color}
       strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
@@ -227,13 +226,15 @@ export function Trace({ drive, detail, time, start, end, seek, jump }: {
     <div className="trace-controls">
       <div className="chips">{series.map(channel => {
         const active = enabled.includes(channel.label);
+        const colored = active && channel.label === 'Slip';
         const current = recordedValueAt(channel.values, time)?.value;
         const unit = channel.unit && channel.label !== 'RPM' ? (channel.unit === '%' ? '%': ' ' + channel.unit) : '';
         const legend = Number.isFinite(current) ? number(current, channel.label === 'Slip' ? 2 : 0) + unit : '–';
-        return <button key={channel.label} className={active ? 'active' : ''} aria-pressed={active}
+        return <button key={channel.label} className={colored ? 'active slip-color slip-chip' : active ? 'active' : ''}
+          style={colored ? slipStyle(current) : undefined} aria-pressed={active}
           disabled={!channel.values.length} onClick={() => setEnabled(previous => active
             ? previous.filter(name => name !== channel.label) : [...previous, channel.label])}>
-          <i style={{ background: channel.color }} />{channel.label}{active && <b>{legend}</b>}
+          <i style={{ background: channel.color }} />{channel.label}{active && <b className={colored ? 'slip-value' : ''}>{legend}</b>}
         </button>;
       })}</div>
       {enabled.includes('Slip') && <><select aria-label="Slip trace wheel" value={wheel} onChange={event => setWheel(event.target.value)}>

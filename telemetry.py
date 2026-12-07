@@ -47,14 +47,14 @@ def parse_packet(packet):
     position = struct.unpack_from("<4f", packet, 244)
     power_w, torque_nm = struct.unpack_from("<2f", packet, 260)
     tire_temp = struct.unpack_from("<4f", packet, 268)
-    boost_psi, fuel, distance_m = struct.unpack_from("<3f", packet, 284)
+    boost_psi, distance_m = struct.unpack_from("<f4xf", packet, 284)
     best_lap, last_lap, current_lap, race_time = struct.unpack_from("<4f", packet, 296)
     lap, race_position, throttle, brake, clutch, handbrake, gear, steering = struct.unpack_from("<HBBBBBBb", packet, 312)
     driving_line, ai_brake_difference = struct.unpack_from("<2b", packet, 321)
 
     float_values = (rpm_max, rpm_idle, rpm, *motion, *surface_rumble, *slip_angle,
                     *combined_slip, *suspension_travel, collision_delta, collision_mass,
-                    *position, power_w, torque_nm, *tire_temp, boost_psi, fuel,
+                    *position, power_w, torque_nm, *tire_temp, boost_psi,
                     distance_m, best_lap, last_lap, current_lap, race_time)
     if not all(math.isfinite(value) for value in float_values) or position[3] < 0:
         raise ValueError("Telemetry contains an invalid numeric value")
@@ -75,7 +75,7 @@ def parse_packet(packet):
         "velocity_x_mps": motion[3], "velocity_y_mps": motion[4], "velocity_z_mps": motion[5],
         "angular_velocity_x_rad_s": motion[6], "angular_velocity_y_rad_s": motion[7], "angular_velocity_z_rad_s": motion[8],
         "pitch_rad": motion[10], "roll_rad": motion[11],
-        "power_w": power_w, "torque_nm": torque_nm, "boost_psi": boost_psi, "fuel": fuel,
+        "power_w": power_w, "torque_nm": torque_nm, "boost_psi": boost_psi,
         "best_lap_s": best_lap, "last_lap_s": last_lap, "current_lap_s": current_lap,
         "current_race_time_s": race_time,
         "normalized_driving_line": driving_line,

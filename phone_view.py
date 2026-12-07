@@ -17,7 +17,7 @@ _WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 _CHANNELS = (
     'timestamp_ms', 'speed_mph', 'speed_mps', 'gear', 'rpm', 'rpm_max', 'throttle',
     'brake', 'steering', 'clutch', 'handbrake', 'acceleration_x_mps2',
-    'acceleration_z_mps2', 'power_w', 'torque_nm', 'boost_psi', 'fuel', 'lap',
+    'acceleration_z_mps2', 'power_w', 'torque_nm', 'boost_psi', 'lap',
     'race_position', 'current_lap_s', 'last_lap_s', 'best_lap_s',
 ) + tuple(f'{field}_{wheel}' for field in (
     'tire_temperature', 'tire_combined_slip', 'suspension_travel_m',

@@ -42,11 +42,18 @@ PAGES = {
     'Engine': ('rpm', 'power_hp', 'torque_nm', 'boost_psi'),
     'Grip': ('lateral_g', 'forward_g', 'slip'),
 }
+WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
+SLIP_FIELDS = tuple(f'tire_combined_slip_{wheel}' for wheel in WHEELS)
 PACKET_FIELDS = ('elapsed_seconds', 'rpm', 'rpm_max', 'power_w', 'torque_nm', 'boost_psi',
                  'steering', 'clutch', 'handbrake', 'best_lap_s',
-                 'acceleration_x_mps2', 'acceleration_z_mps2') + tuple(
-                     f'tire_slip_ratio_{corner}'
-                     for corner in ('front_left', 'front_right', 'rear_left', 'rear_right'))
+                 'acceleration_x_mps2', 'acceleration_z_mps2') + SLIP_FIELDS
+
+
+def slip_color(value):
+    slip = abs(value) if value is not None and math.isfinite(value) else 0
+    low, mid, high = (38, 52, 73), (103, 53, 87), (179, 38, 97)
+    first, last, weight = (low, mid, slip / .65) if slip <= .65 else (mid, high, min(1, (slip - .65) / .85))
+    return '#' + ''.join(f'{round(a + (b - a) * weight):02x}' for a, b in zip(first, last))
 
 
 def gauge_readings(point, packet=None):
@@ -63,8 +70,7 @@ def gauge_readings(point, packet=None):
     if 'acceleration_x_mps2' in readings:
         readings['lateral_g'] = readings['acceleration_x_mps2'] / 9.80665
         readings['forward_g'] = readings['acceleration_z_mps2'] / 9.80665
-    slips = [abs(readings[key]) for key in PACKET_FIELDS if key.startswith('tire_slip_ratio_')
-             and key in readings]
+    slips = [abs(readings[key]) for key in SLIP_FIELDS if key in readings]
     if slips:
         readings['slip'] = max(slips)
     return readings
@@ -130,9 +136,14 @@ class TelemetryPanel(tk.Canvas):
             x = width * index
             selected = key == self.channel
             right = x + width - 7 * self.scale
+            fill = slip_color(value) if key == 'slip' else ACTIVE if selected else PALE
             squircle(self, x + 1, 1, right, height - 2, 13 * self.scale,
-                     fill=ACTIVE if selected else PALE, outline=VIOLET if selected else '')
+                     fill=fill, outline=VIOLET if selected else '')
             center = (x + right) / 2
+            if key == 'slip':
+                self.create_text(right - p, p, text=metric.text(value), anchor='ne', fill='#ffffff', font=self.value_font)
+                self.create_text(x + p, height * .78, text=metric.label, anchor='w', fill='#f6e8f1', font=self.caption_font)
+                continue
             self.create_text(center, height * 0.24, text=metric.label, fill=MUTED,
                              font=self.caption_font)
             display = metric.text(value)

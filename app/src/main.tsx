@@ -185,7 +185,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
   }, [point, history]);
   return <div className="live-page">
     {!state?.receiving && <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div>}
-    <Cockpit sample={point} trail={trail} />
+    <Cockpit sample={point} trail={trail} showSlip />
     {state?.receiving && <section className="card pace-card">
       <div><h3>Best lap delta</h3><span className="muted">{reference.current.run?.car_name || 'Same car and route'}</span></div>
       <div className="pace-track">{pace !== null && <i style={{

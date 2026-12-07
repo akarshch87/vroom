@@ -259,7 +259,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     </select>
   </section>;
 
-  const hud = <RecordingHud point={current} sample={interpolatedHudSample(telemetry, time)} />;
+  const hudSample = interpolatedHudSample(telemetry, time);
+  const hud = <RecordingHud point={current} sample={hudSample} />;
   const momentsPanel = cues.length > 0 ? <section className="card soundtrack">
     <div className="panel-heading"><h3><Flag size={16} /> Drive moments</h3><span>{cues.length}</span></div>
     <div className="songs drive-moments" tabIndex={0} aria-label="Drive moments">
@@ -310,7 +311,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     {details && <div className="replay-cockpit">
       <Cockpit point={current} sample={sample} trail={sample ? telemetry.slice(Math.max(0, recentIndex - 18), recentIndex)
         .filter(entry => time - entry.elapsed_seconds <= 2) : []} />
-      <WheelDetails current={sample} />
+      <WheelDetails current={hudSample ?? sample} />
     </div>}
     {(inlineMoments || songs.length > 0 || !range) && <div className={'replay-bottom' + (!inlineMoments || range && !songs.length ? ' replay-bottom-single' : '')}>
       {inlineMoments}

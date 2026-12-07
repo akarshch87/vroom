@@ -34,7 +34,7 @@ MAX_REPLAY_WINDOW = 100
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 DETAIL_FIELDS = (
     'elapsed_seconds', 'speed_mps', 'rpm', 'rpm_max', 'power_w', 'torque_nm', 'boost_psi',
-    'steering', 'throttle', 'brake', 'gear', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position', 'fuel',
+    'steering', 'throttle', 'brake', 'gear', 'clutch', 'handbrake', 'best_lap_s', 'lap', 'race_position',
     'acceleration_x_mps2', 'acceleration_z_mps2', 'current_lap_s', 'current_race_time_s',
 ) + tuple(f'{field}_{wheel}' for field in (
     'tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'tire_combined_slip', 'suspension_travel_m'

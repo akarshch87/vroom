@@ -160,7 +160,7 @@
   }
   .tile[data-instrument="gear"], .tile[data-instrument="laps"] { --accent: var(--blue); }
   .tile[data-instrument="inputs"], .tile[data-instrument="slip"] { --accent: var(--rose); }
-  .tile[data-instrument="rpm"], .tile[data-instrument="fuel"] { --accent: var(--lime); }
+  .tile[data-instrument="rpm"] { --accent: var(--lime); }
   .tile[data-instrument="engine"], .tile[data-instrument="tires"] { --accent: var(--amber); }
   .readout {
     display: flex;
@@ -182,7 +182,7 @@
   .tile[data-instrument="speed"] .readout strong { color: var(--lime); }
   .tile[data-instrument="gear"] .readout strong { color: var(--blue); }
   .tile[data-instrument="rpm"] .readout strong { font-size: clamp(15px, min(22cqw, 52cqh), 210px); }
-  .tile[data-instrument="steering"] .readout strong, .tile[data-instrument="fuel"] .readout strong {
+  .tile[data-instrument="steering"] .readout strong {
     font-size: clamp(15px, min(26cqw, 53cqh), 210px);
   }
   .track {
@@ -248,6 +248,18 @@
   }
   .wheel-grid span { color: var(--muted); font-size: clamp(8px, min(5cqw, 12cqh), 24px); }
   .wheel-grid b { padding-left: 2px; white-space: nowrap; }
+  .slip-grid > div {
+    --slip-rise: clamp(0%, calc(var(--slip, 0) * 153.85%), 100%);
+    --slip-hot: clamp(0%, calc((var(--slip, 0) - .65) * 117.65%), 100%);
+    align-items: flex-end;
+    gap: 2px;
+    background: linear-gradient(145deg, #ffffff22, transparent 55%, #130b2238) #263449;
+    background-color: color-mix(in oklab, color-mix(in oklab, #263449, #673557 var(--slip-rise)), #b32661 var(--slip-hot));
+    transition: background-color 100ms linear;
+  }
+  .slip-grid span { color: #f6e8f1; }
+  .slip-grid b { align-self: flex-start; padding: .18em .28em; border-radius: 4px; background: #130e1b86; color: #fff; }
+  @media (prefers-reduced-motion: reduce) { .slip-grid > div { transition: none; } }
   .stat-grid { gap: clamp(2px, 5cqh, 16px); }
   .force-body {
     display: grid;
@@ -302,6 +314,9 @@
   }
   .dashboard[data-density="solo"] .wheel-grid { gap: clamp(8px, 4cqw, 40px); }
   .dashboard[data-density="solo"] .wheel-grid > div { padding: clamp(8px, 4cqw, 40px); }
+  .dashboard[data-density="solo"] .slip-grid {
+    flex: 1; min-height: 0; grid-template-rows: repeat(2, minmax(0, 1fr)); margin-top: clamp(8px, 4cqh, 30px);
+  }
   .dashboard[data-density="solo"] .input-grid, .dashboard[data-density="solo"] .stat-grid {
     gap: clamp(13px, min(6cqw, 7cqh), 38px);
   }
@@ -454,8 +469,8 @@
       '<div class="channel"><span>' + label + '</span><b data-part="' + part + '">—</b></div>'
     )).join('') + '</div>';
   }
-  function wheelMarkup() {
-    return '<div class="wheel-grid">' + wheelLabels.map((label, index) => (
+  function wheelMarkup(classes = '') {
+    return '<div class="wheel-grid ' + classes + '">' + wheelLabels.map((label, index) => (
       '<div><span>' + label + '</span><b data-part="' + wheelKeys[index] + '">—</b></div>'
     )).join('') + '</div>';
   }
@@ -541,14 +556,6 @@
         unit(fields.boost, data?.boost_psi, 'psi', 1);
       }
     },
-    fuel: {
-      label: 'Fuel', html: readout() + track('bar'),
-      draw(fields, data) {
-        write(fields.main, format(convert(data?.fuel, 100)));
-        write(fields.unit, '%');
-        width(fields.bar, data?.fuel);
-      }
-    },
     laps: {
       label: 'Lap timing', html: channels([['lap', 'Lap / Pos'], ['current', 'Current'], ['last', 'Last'], ['best', 'Best']]),
       draw(fields, data) {
@@ -564,8 +571,15 @@
       draw(fields, data) { wheels(fields, data, 'tire_temperature', 0, 1, '°'); }
     },
     slip: {
-      label: 'Tire slip', html: wheelMarkup(),
-      draw(fields, data) { wheels(fields, data, 'tire_combined_slip', 2, 1, ''); }
+      label: 'Tire slip', html: wheelMarkup('slip-grid'),
+      draw(fields, data) {
+        for (const wheel of wheelKeys) {
+          const reading = Math.abs(data?.['tire_combined_slip_' + wheel]);
+          const badge = fields[wheel];
+          write(badge, format(reading, 2));
+          badge.parentElement.style.setProperty('--slip', Number.isFinite(reading) ? Math.min(1.5, reading) : 0);
+        }
+      }
     },
     suspension: {
       label: 'Suspension travel', html: wheelMarkup(),

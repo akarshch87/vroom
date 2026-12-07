@@ -107,10 +107,28 @@
 }
 .gameplay-panel .recording-hud { border: 0; box-shadow: none; background: transparent; }
 .recording-slip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
-.recording-slip span { display: grid; gap: 2px; padding: 4px; text-align: center; border-radius: 6px; background: #253344; }
-.recording-slip small { font-size: 9px; white-space: nowrap; }
-.recording-slip b { font: 750 clamp(12px, 5.3cqw, 24px)/1.15 Consolas, monospace; color: #a0efd4; }
-.recording-slip .losing-grip b { color: #ff8b9a; }
+.slip-caption { grid-column: 1 / -1; color: #c4ced4; font: 650 10px/1.1 'Segoe UI', sans-serif; text-align: left; }
+.slip-color, .wheels > .slip-color, .chips button.active.slip-color {
+  --slip-rise: clamp(0%, calc(var(--slip, 0) * 153.85%), 100%);
+  --slip-hot: clamp(0%, calc((var(--slip, 0) - .65) * 117.65%), 100%);
+  background: linear-gradient(145deg, #ffffff22, transparent 55%, #130b2238) #263449;
+  background-color: color-mix(in oklab, color-mix(in oklab, #263449, #673557 var(--slip-rise)), #b32661 var(--slip-hot));
+  transition: background-color 100ms linear;
+}
+.slip-tile { display: grid; gap: 4px; min-width: 0; padding: 4px; border-radius: 7px; text-align: left; }
+.slip-tile small { grid-row: 2; padding-left: 2px; color: #f6e8f1; font: 650 9px/1.1 'Segoe UI', sans-serif; }
+.slip-value {
+  justify-self: end; align-self: start; padding: 2px 3px; border-radius: 4px; background: #130e1b86;
+  color: #fff; font: 680 10px/1.1 Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.slip-tile .slip-value { grid-row: 1; font-size: clamp(8px, 3.6cqw, 17px); }
+.grip-card .slip-tile .slip-value { font-size: clamp(8px, 1vw, 12px); }
+.trace-controls .chips button.slip-chip { padding-right: 4px; }
+.wheel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
+.wheels > .slip-color :is(small, span, strong) { color: #f6e8f1; }
+@media (prefers-reduced-motion: reduce) {
+  .slip-color, .wheels > .slip-color, .chips button.active.slip-color { transition: none; }
+}
 .trace-lines { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .recording-hud-inputs { display: flex; gap: 8px; }
 .recording-hud-inputs > .meter { flex: 1; min-width: 0; margin: 0; }

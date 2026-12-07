@@ -12,6 +12,7 @@ from menu_tiles import Entry, INK, MUTED, VIOLET, TileGrid
 from race_history import clock, corner_comparison, input_share, matched_point, same_course, sector_comparison
 from replay_map import project_route
 from race_export import export_ghost
+from telemetry_panel import WHEELS, slip_color
 
 
 def timecode(seconds):
@@ -212,6 +213,16 @@ class RaceView:
         self.corner_notice = self.label(corners, '', 9, MUTED, width=1, anchor='w',
                                         justify='left', wraplength=round(360 * self.app.ui_scale))
         self.corner_notice.pack(fill='x')
+        self.corner_slip = tk.Frame(corners, bg=self.bg)
+        self.corner_wheels = []
+        for name in ('FL', 'FR', 'RL', 'RR'):
+            tile = tk.Frame(self.corner_slip)
+            tile.pack(side='left', fill='x', expand=True, padx=2)
+            number = tk.Label(tile, fg='#ffffff', font=self.app._font(10, True, True))
+            number.pack(anchor='e', padx=5)
+            label = tk.Label(tile, text=name, fg='#f6e8f1', font=self.app._font(9))
+            label.pack(anchor='w', padx=5)
+            self.corner_wheels.append((tile, label, number))
         self.compare()
 
     def compare(self, event=None):
@@ -251,6 +262,7 @@ class RaceView:
                 f'{corner.brake_pct:.0f}% / {corner.best_brake_pct:.0f}%'))
         self.corner_notice.configure(text='Select a turn to inspect it and double-click to replay it.'
                                      if self.corners else 'No distinct corners detected.')
+        self.corner_slip.pack_forget()
         self.draw_map()
         self.draw_traces()
         self.draw_ghosts()
@@ -355,6 +367,7 @@ class RaceView:
         self.scope.create_line(x, 0, x, self.scope.winfo_height(), fill='#fff3ab', tags='cursor')
 
     def corner_detail(self, event=None):
+        self.corner_slip.pack_forget()
         selected = self.turns.selection()
         if not selected:
             return
@@ -370,11 +383,18 @@ class RaceView:
         packet = self.app.recorder.telemetry_at(self.run.session, self.run.path[corner.turn].t)
         detail = f'T{corner.number} · {clock(after)-clock(before):.2f}s · entry {before.mph:.0f} mph'
         if packet:
-            wheel_names = ('front_left', 'front_right', 'rear_left', 'rear_right')
-            stats = ('tire_temperature', 'tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m')
+            stats = ('tire_temperature', 'tire_slip_angle', 'suspension_travel_m')
             detail += '\nFL / FR / RL / RR'
-            for label, field in zip(('Temp', 'Slip ratio', 'Slip angle', 'Travel m'), stats):
-                detail += f"\n{label}  " + ' / '.join(f"{packet[f'{field}_{wheel}']:.2f}" for wheel in wheel_names)
+            for label, field in zip(('Temp', 'Angle', 'Travel m'), stats):
+                detail += f"\n{label}  " + ' / '.join(f"{packet[f'{field}_{wheel}']:.2f}" for wheel in WHEELS)
+            detail += '\nCombined tire slip'
+            for wheel, (tile, label, number) in zip(WHEELS, self.corner_wheels):
+                slip = abs(packet[f'tire_combined_slip_{wheel}'])
+                color = slip_color(slip)
+                tile.configure(bg=color)
+                label.configure(bg=color)
+                number.configure(bg=color, text=f'{slip:.2f}')
+            self.corner_slip.pack(fill='x', pady=(4, 0))
         self.corner_notice.configure(text=detail)
 
     def open_attempt(self, event=None):
