@@ -83,20 +83,35 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       dot = view.project(a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w);
     }
   }
-  const center = view.project(...route.reduce<[number, number]>((sum, p) => [sum[0] + p[0] / route.length, sum[1] + p[1] / route.length], [0, 0]));
-  // Multi-lap races pass the same corner more than once, so push overlapping labels further out.
-  const badges: [number, number][] = [];
-  for (const bend of deltas ? corners : []) {
-    const [x, y] = view.project(...route[bend.apex]);
-    const dx = x - center[0], dy = y - center[1], length = Math.hypot(dx, dy) || 1;
-    let reach = 30, bx = x, by = y;
-    do {
-      bx = Math.max(34, Math.min(width - 34, x + dx / length * reach));
-      by = Math.max(16, Math.min(height - 16, y + dy / length * reach));
-      reach += 27;
-    } while (reach < 300 && badges.some(([ox, oy]) => Math.abs(ox - bx) < 64 && Math.abs(oy - by) < 27));
-    badges.push([bx, by]);
-  }
+  const badges = useMemo(() => {
+    if (!deltas) return [];
+    // Each label sits right beside its own corner, on whichever side is free of the track and of other labels,
+    // with a short leader line back to the apex.
+    const track = view.indices.map(i => view.project(...route[i]));
+    const placed: [number, number][] = [];
+    const halfW = 31, halfH = 13;
+    const clear = (bx: number, by: number) => bx - halfW >= 4 && bx + halfW <= width - 4 && by - halfH >= 30 && by + halfH <= height - 4
+      && !placed.some(([ox, oy]) => Math.abs(ox - bx) < 2 * halfW + 4 && Math.abs(oy - by) < 2 * halfH + 3);
+    const overTrack = (bx: number, by: number) => track.reduce((count, [tx, ty]) =>
+      count + (Math.abs(tx - bx) < halfW + 5 && Math.abs(ty - by) < halfH + 5 ? 1 : 0), 0);
+    return corners.map(bend => {
+      const [x, y] = view.project(...route[bend.apex]);
+      let best: [number, number] | null = null, bestScore = Infinity;
+      for (const reach of [34, 46, 60, 76, 94, 116, 140]) {
+        for (let k = 0; k < 16; k++) {
+          const angle = k / 16 * Math.PI * 2;
+          const bx = x + Math.cos(angle) * reach * 1.5, by = y + Math.sin(angle) * reach * .8;
+          if (!clear(bx, by)) continue;
+          const score = reach + overTrack(bx, by) * 40;
+          if (score < bestScore) { bestScore = score; best = [bx, by]; }
+        }
+        if (best && bestScore <= reach + 1) break;
+      }
+      const spot = best ?? [Math.max(halfW + 4, Math.min(width - halfW - 4, x)), Math.max(30 + halfH, Math.min(height - halfH - 4, y - 30))] as [number, number];
+      placed.push(spot);
+      return spot;
+    });
+  }, [view, route, corners, deltas, width, height]);
   return <svg viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '')} aria-label="Interactive course map" onClick={event => {
     const matrix = event.currentTarget.getScreenCTM();
     if (!matrix) return;
@@ -115,6 +130,13 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
       stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' && shade === 15 ? '#b7aebf' : `hsl(${shade * 4} 78% 64%)`} />)}
+    {deltas && corners.map((bend, index) => {
+      const [x, y] = view.project(...route[bend.apex]);
+      const [bx, by] = badges[index];
+      // Leader line from the apex to the nearest edge of its label.
+      const ex = Math.max(bx - 31, Math.min(bx + 31, x)), ey = Math.max(by - 12, Math.min(by + 12, y));
+      return <g key={'lead' + bend.number} className="eng-badge-lead"><line x1={x} y1={y} x2={ex} y2={ey} /><circle cx={x} cy={y} r="3" /></g>;
+    })}
     {deltas && corners.map((bend, index) => {
       const [x, y] = view.project(...route[bend.apex]);
       const [bx, by] = badges[index];

@@ -14,7 +14,9 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
   const [copiedPhoneLink, setCopiedPhoneLink] = useState('');
   const archive = state?.archive;
   const archiving = archive?.state === 'running';
+  const [tray, setTray] = useState(false);
   useEffect(() => { void window.vroom.login().then(setStartup).catch(fail); }, []);
+  useEffect(() => { void window.vroom.keepInTray?.().then(setTray).catch(fail); }, []);
   useEffect(() => { void call<RecordingStorage>('recordingStorage').then(result => {
     setStorage(result); setRemote(result.remote ?? '');
   }).catch(fail); }, []);
@@ -53,6 +55,8 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
     <section className="card settings-panel"><h3><Monitor size={18} /> Windows</h3>
       <label className="settings-row"><div><b>Start with Windows</b><span>Keep the recorder available in the system tray.</span></div>
         <input type="checkbox" checked={startup} onChange={e => window.vroom.login(e.target.checked).then(setStartup).catch(fail)} /></label>
+      <label className="settings-row"><div><b>Keep recording after closing</b><span>Off: the X button quits vroom. On: it hides in the system tray and keeps recording.</span></div>
+        <input type="checkbox" checked={tray} onChange={e => window.vroom.keepInTray(e.target.checked).then(setTray).catch(fail)} /></label>
       <div className="settings-row"><div><b><Video size={16} /> Gameplay capture</b>
         <span>{state?.ffmpeg ? 'FFmpeg is available.' : 'Add FFmpeg to PATH or the vroom tools folder.'}</span></div>
         <strong className={state?.ffmpeg ? 'gain' : 'muted'}>{state?.ffmpeg ? 'Ready' : 'Unavailable'}</strong></div>

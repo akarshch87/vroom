@@ -1,0 +1,123 @@
+// Plain-English readings of the corner measurements. No AI: fixed rules over the numbers the engineer already measured.
+// Everything is phrased as what was observed against the ghost, not as a proven cause of the time gained or lost.
+import type { Metrics, Split } from './RaceEngineer';
+
+const MPH = 2.236936;
+const num = (m: Metrics | null | undefined, key: string) => {
+  const value = m?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+};
+const fixed = (value: number, places = 0) => Math.abs(value).toFixed(places);
+
+export type Observation = { text: string; weight: number; tone: 'good' | 'bad' | 'neutral' };
+
+/** What stood out in one corner, most significant first. */
+export function cornerObservations(you: Metrics | null | undefined, ghost: Metrics | null | undefined): Observation[] {
+  if (!you?.valid) return [];
+  const out: Observation[] = [];
+  const add = (text: string, weight: number, tone: Observation['tone']) => out.push({ text, weight, tone });
+  const slowest = Math.max(5, num(you, 'min_speed') ?? 20);
+
+  if (ghost?.valid) {
+    // Braking point.
+    const brakeYou = num(you, 'brake_at'), brakeGhost = num(ghost, 'brake_at');
+    if (brakeYou != null && brakeGhost != null) {
+      const diff = brakeYou - brakeGhost;
+      if (Math.abs(diff) >= 8) add(`You braked ${fixed(diff)} m ${diff < 0 ? 'earlier' : 'later'} than the ghost.`, Math.abs(diff) / 8, diff < 0 ? 'bad' : 'neutral');
+    } else if (brakeYou != null && brakeGhost == null) add('You braked here; the ghost didn\'t brake at all.', 2.5, 'bad');
+    else if (brakeYou == null && brakeGhost != null) add(`The ghost braked here (${fixed((num(ghost, 'brake_peak') ?? 0) * 100)}% pedal); you didn't.`, 1.5, 'neutral');
+    const peakYou = num(you, 'brake_peak'), peakGhost = num(ghost, 'brake_peak');
+    if (brakeYou != null && brakeGhost != null && peakYou != null && peakGhost != null && Math.abs(peakYou - peakGhost) >= .25)
+      add(`You pressed the brake ${peakYou > peakGhost ? 'harder' : 'more lightly'} (${fixed(peakYou * 100)}% vs ${fixed(peakGhost * 100)}%).`, 1, 'neutral');
+
+    // Throttle pickup.
+    const throttleYou = num(you, 'throttle_at'), throttleGhost = num(ghost, 'throttle_at');
+    if (throttleYou != null && throttleGhost != null) {
+      const diff = throttleYou - throttleGhost, seconds = diff / slowest;
+      if (Math.abs(diff) >= 6) add(`You got back on the throttle ${fixed(diff)} m (about ${fixed(seconds, 1)} s) ${diff > 0 ? 'later' : 'sooner'} than the ghost.`,
+        Math.abs(seconds) / .15, diff > 0 ? 'bad' : 'good');
+    }
+
+    // Speeds through the corner.
+    const speedLine = (key: string, phrase: (more: boolean, mph: string) => string, scale: number) => {
+      const a = num(you, key), b = num(ghost, key);
+      if (a == null || b == null) return;
+      const diff = (a - b) * MPH;
+      if (Math.abs(diff) >= 3) add(phrase(diff > 0, fixed(diff)), Math.abs(diff) / scale, diff > 0 ? 'good' : 'bad');
+    };
+    speedLine('min_speed', (more, mph) => `You carried ${mph} mph ${more ? 'more' : 'less'} speed through the slowest point.`, 3);
+    speedLine('exit_speed', (more, mph) => `You came out of the corner ${mph} mph ${more ? 'faster' : 'slower'}.`, 3);
+    speedLine('entry_speed', (more, mph) => `You arrived ${mph} mph ${more ? 'faster' : 'slower'}.`, 5);
+
+    // Grip: tyre slip ratio (spin or lock) and slip angle (sliding sideways).
+    const slipYou = num(you, 'slip_ratio'), slipGhost = num(ghost, 'slip_ratio');
+    if (slipYou != null && slipGhost != null && slipYou >= .5 && slipYou > slipGhost * 1.6)
+      add(`Your tyres slipped much more than the ghost's (peak ${slipYou.toFixed(2)} vs ${slipGhost.toFixed(2)})${brakeYou != null ? ', so a wheel may have locked or spun' : ', a sign of wheelspin'}.`, 2, 'bad');
+    else if (slipYou != null && slipGhost != null && slipGhost >= .5 && slipGhost > slipYou * 1.6)
+      add(`The ghost's tyres slipped much more than yours (peak ${slipGhost.toFixed(2)} vs ${slipYou.toFixed(2)}).`, .8, 'neutral');
+    const angleYou = num(you, 'slip_angle'), angleGhost = num(ghost, 'slip_angle');
+    if (angleYou != null && angleGhost != null && angleYou >= .3 && angleYou > angleGhost * 1.5)
+      add('You slid sideways more than the ghost (more drift).', 1.6, 'bad');
+
+    // Steering and line.
+    const fixesYou = num(you, 'corrections'), fixesGhost = num(ghost, 'corrections');
+    if (fixesYou != null && fixesGhost != null && fixesYou - fixesGhost >= 2)
+      add(`You corrected the steering ${fixesYou} times (ghost ${fixesGhost}).`, 1.2, 'bad');
+    const lineYou = num(you, 'line_error'), lineGhost = num(ghost, 'line_error');
+    if (lineYou != null && lineGhost != null && lineYou - lineGhost >= 1.5)
+      add(`Your line was about ${fixed(lineYou - lineGhost, 1)} m further from the usual path.`, 1, 'neutral');
+  } else {
+    // No ghost: describe the corner on its own.
+    const entry = num(you, 'entry_speed'), low = num(you, 'min_speed'), exit = num(you, 'exit_speed');
+    if (entry != null && low != null && exit != null)
+      add(`In at ${fixed(entry * MPH)} mph, down to ${fixed(low * MPH)}, out at ${fixed(exit * MPH)} mph.`, 1, 'neutral');
+    const slip = num(you, 'slip_ratio');
+    if (slip != null && slip >= 1) add(`Tyre slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
+  }
+  if (you.collision === true) add('Contact was detected in this corner.', 3, 'bad');
+  return out.sort((a, b) => b.weight - a.weight);
+}
+
+export type RunDebrief = { headline: string; best: { corner: number; delta: number; why?: string }[];
+  improve: { corner: number; delta: number; why?: string }[]; highlights: string[] };
+
+/** A short debrief for the whole run: the corners that went best, the ones to work on, and a few highlights. */
+export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal }: {
+  splits: Split[]; deltas: Map<number, number | null>; finish: number | null; ghostFinish: number | null;
+  topSpeed: number | null; ideal: number | null }): RunDebrief | null {
+  const timed = splits.flatMap(row => {
+    const value = row.corner == null ? null : deltas.get(row.corner);
+    return value == null ? [] : [{ row, corner: row.corner!, delta: value }];
+  });
+  const highlights: string[] = [];
+  const why = (row: Split, tone: 'good' | 'bad') => cornerObservations(row.current, row.reference).find(item => item.tone === tone)?.text;
+  const best = timed.filter(item => item.delta <= -.03).sort((a, b) => a.delta - b.delta).slice(0, 3)
+    .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'good') }));
+  const improve = timed.filter(item => item.delta >= .03).sort((a, b) => b.delta - a.delta).slice(0, 3)
+    .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'bad') }));
+  if (!timed.length && finish == null) return null;
+
+  let headline = '';
+  if (finish != null && ghostFinish != null) {
+    const gap = finish - ghostFinish;
+    headline = Math.abs(gap) < .005 ? 'Dead level with the ghost.' : `${fixed(gap, 2)} s ${gap < 0 ? 'faster' : 'slower'} than the ghost.`;
+  } else if (timed.length) {
+    const sum = timed.reduce((total, item) => total + item.delta, 0);
+    headline = `${fixed(sum, 2)} s ${sum < 0 ? 'gained' : 'lost'} over the ${timed.length} corners you completed.`;
+  }
+  if (timed.length) {
+    const won = timed.filter(item => item.delta < 0).length;
+    highlights.push(`Faster than the ghost in ${won} of ${timed.length} corners.`);
+    const gained = timed.filter(item => item.delta < 0).reduce((total, item) => total + item.delta, 0);
+    const lost = timed.filter(item => item.delta > 0).reduce((total, item) => total + item.delta, 0);
+    if (gained < -.05 && lost > .05) highlights.push(`Gained ${fixed(gained, 2)} s in some corners and gave back ${fixed(lost, 2)} s in others.`);
+    if (improve.length) {
+      const recoverable = improve.reduce((total, item) => total + item.delta, 0);
+      highlights.push(`Matching the ghost in Turn${improve.length > 1 ? 's' : ''} ${improve.map(item => item.corner).join(', ')} alone would be worth about ${fixed(recoverable, 2)} s.`);
+    }
+  }
+  if (topSpeed != null) highlights.push(`Top speed ${fixed(topSpeed * MPH)} mph.`);
+  if (ideal != null && finish != null && finish - ideal > .05)
+    highlights.push(`Your best sectors from every attempt add up to ${fixed(finish - ideal, 2)} s quicker than this run.`);
+  return { headline, best, improve, highlights };
+}
