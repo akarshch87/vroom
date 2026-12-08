@@ -181,7 +181,7 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     })}
     {dot && <circle cx={dot[0]} cy={dot[1]} r="6" className="eng-active-dot" />}
     {ghost && <circle cx={ghost[0]} cy={ghost[1]} r={mode === 'ideal' ? 5 : 8} className={mode === 'ideal' ? 'eng-ghost-ideal' : 'eng-ghost-dot'} />}
-    {ghost && mode !== 'ideal' && <text className="eng-ghost-tag" x={ghost[0]} y={ghost[1] - 13} textAnchor="middle">ghost</text>}
+    {ghost && mode !== 'ideal' && <text className="eng-ghost-tag" x={ghost[0]} y={ghost[1] - 13} textAnchor="middle">{data.comparison === 'ideal' ? 'best lap' : 'ghost'}</text>}
   </svg>;
 }
 
@@ -207,8 +207,10 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
   };
   const max = Math.max(1, ...indices.map(i => Math.max(data.current[i]?.[3] ?? 0, data.reference[i]?.[3] ?? 0)));
   const extent = Math.max(.1, ...indices.map(i => Math.abs(gap(i) ?? 0)));
-  const chart = (caption: string, value: string, paths: [string, string][]) => <div className="eng-chart" key={caption}>
-    <div><span>{caption}</span><strong>{value}</strong></div><svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
+  // Every chart says what its colors are.
+  const chart = (caption: string, value: string, paths: [string, string][], legend: [string, string][]) => <div className="eng-chart" key={caption}>
+    <div><span>{caption}</span><span className="eng-chart-key">{legend.map(([style, label]) => <span key={label}><i className={style} />{label}</span>)}</span>
+      <strong>{value}</strong></div><svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
       onClick={event => {
         const box = event.currentTarget.getBoundingClientRect();
         const px = (event.clientX - box.left) / box.width * width;
@@ -224,15 +226,17 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
   const hereGap = gap(cursor);
   return <><div className="eng-charts">{mode === 'pace' ? <>
     {chart('Speed', here ? `${number(here[3] * 2.236936, 1)} mph` : '—', [
-      ['eng-own', series(i => data.current[i]?.[3] ?? null, 0, max)], ['eng-ref', series(i => data.reference[i]?.[3] ?? null, 0, max)]])}
-    {(ideal ? !!data.ideal?.ghost.length : !!data.comparison) && chart(ideal ? 'Gap to synthetic ghost' : 'Cumulative time gap', hereGap == null ? '—' : delta(hereGap), [
-      ['eng-loss', series(i => gap(i) == null ? null : Math.max(0, gap(i)!), -extent, extent)],
-      ['eng-gain', series(i => gap(i) == null ? null : Math.min(0, gap(i)!), -extent, extent)]])}
+      ['eng-own', series(i => data.current[i]?.[3] ?? null, 0, max)], ['eng-ref', series(i => data.reference[i]?.[3] ?? null, 0, max)]],
+      [['eng-own', 'You'], ...(data.comparison ? [['eng-ref', data.comparison === 'ideal' ? 'Theoretical best lap' : 'Ghost'] as [string, string]] : [])])}
+    {(ideal ? !!data.ideal?.ghost.length : !!data.comparison) && chart(ideal ? 'Gap to your theoretical best lap' : 'Time gap, adding up along the lap', hereGap == null ? '—' : delta(hereGap), [
+      ['eng-loss', series(i => gap(i) == null || gap(i)! < 0 ? null : gap(i), -extent, extent)],
+      ['eng-gain', series(i => gap(i) == null || gap(i)! > 0 ? null : gap(i), -extent, extent)]],
+      [['eng-loss', 'Behind (above the middle line)'], ['eng-gain', 'Ahead (below)']])}
   </> : chart('Brake · Throttle · Steering', `${number(distance[cursor] ?? 0)} m`, [
     ['eng-loss', series(i => data.current[i]?.[5] ?? null, -1, 1)], ['eng-gain', series(i => data.current[i]?.[6] ?? null, -1, 1)],
     ['eng-ref', series(i => data.current[i]?.[7] ?? null, -1, 1)], ['eng-loss dashed', series(i => data.reference[i]?.[5] ?? null, -1, 1)],
     ['eng-gain dashed', series(i => data.reference[i]?.[6] ?? null, -1, 1)], ['eng-ref dashed', series(i => data.reference[i]?.[7] ?? null, -1, 1)],
-  ])}</div><input type="range" className="eng-range" min={first} max={last} value={cursor} aria-label="Seek by course distance" onChange={e => select(+e.target.value)} /></>;
+  ], [['eng-loss', 'Brake'], ['eng-gain', 'Throttle'], ['eng-ref', 'Steering'], ['eng-own dashed', 'Dashed: ghost']])}</div><input type="range" className="eng-range" min={first} max={last} value={cursor} aria-label="Seek by course distance" onChange={e => select(+e.target.value)} /></>;
 }
 
 export type Channel = 'speed' | 'throttle' | 'brake' | 'steering' | 'rpm' | 'gear' | 'power' | 'slip' | 'gap';
@@ -416,7 +420,7 @@ export function LapTraces({ data, cursor, corner, channels, span, telemetry, sel
   });
   const here = data.current[cursor], there = data.reference[cursor];
   const pct = (value?: number | null) => value == null ? '—' : number(value * 100) + '%';
-  const versus = (mine: string, ghost: string | null) => ghost == null ? mine : `${mine} · ghost ${ghost}`;
+  const versus = (mine: string, ghost: string | null) => ghost == null ? mine : `${mine} · ${data.comparison === 'ideal' ? 'best lap' : 'ghost'} ${ghost}`;
   const value: Record<Channel, string> = {
     speed: here ? versus(`${number(here[3] * 2.236936)} mph`, there ? number(there[3] * 2.236936) : null) : '—',
     throttle: here ? versus(pct(here[6]), there ? pct(there[6]) : null) : '—',

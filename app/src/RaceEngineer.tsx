@@ -259,7 +259,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     .map(row => [row.corner!, cornerDelta(row)])), [splits, partial, bestMode]);
   const debrief = useMemo(() => data ? runDebrief({ splits, deltas, finish: run.comparable ? run.elapsed : null,
     ghostFinish: run.comparable && reference && !bestMode ? stitched ? data.ideal?.estimate ?? null : reference.elapsed : null,
-    topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who, seed: run.key + '|' + (reference?.key ?? '') })
+    topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who, seed: run.key + '|' + (reference?.key ?? ''), limit: stitched ? Infinity : 3 })
     : null, [data, splits, deltas, reference, run, bestMode, who, stitched]);
   // A turn clicked elsewhere on the page: select it here and move the replay there.
   useEffect(() => {
@@ -357,7 +357,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     </div>}
     {between}
     {panels.traces && <section className="analysis-traces" aria-label="Traces by distance">
-      <header><h2 className="rail-title">{data.comparison ? `Traces · you vs ${stitched ? 'your best lap' : 'ghost'}, by distance` : 'Traces · by distance'}</h2>
+      <header><h2 className="rail-title">{data.comparison ? stitched ? 'You vs your theoretical best lap' : 'You vs ghost' : 'Your traces'}
+        {stitched && <span className="not-ml" title="Built from your own fastest sections, not predicted by a model">not ML</span>}</h2>
         <div className="trace-zoom">
           <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
             onClick={() => setSpan(wider)}>−</button>
@@ -380,24 +381,26 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     </section>}
     {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
-        <span>Corner by corner</span><small>Your time in every corner and straight, next to the ghost's</small></summary>{section === 'sectors' && <div>{rows(splits)}</div>}</details>
+        <span>Corner by corner</span><small>Your time in every corner and straight, next to {stitched ? 'your theoretical best lap' : "the ghost's"}</small></summary>{section === 'sectors' && <div>{rows(splits)}</div>}</details>
       <details open={section === 'ideal'}><summary onClick={event => { event.preventDefault(); toggle('ideal')(); }}>
-        <span>Theoretical best</span><small>{ideal?.estimate != null ? time(ideal.estimate) + ' if you stitched together your best corners from every attempt' : 'Needs a few clean finishes first'}</small></summary>
+        <span>Theoretical best <span className="not-ml">not ML</span></span><small>{ideal?.estimate != null ? time(ideal.estimate) + ': your fastest section of the track from every run, joined where the speeds match' : 'Needs a few clean finishes first'}</small></summary>
         {section === 'ideal' && <div className="eng-grid"><div>
-          <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> Synthetic ghost</span>
+          <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> Theoretical best lap</span>
             <button className="eng-action" disabled={!ideal?.ghost.length} onClick={() => setPlaying(!playing)}>
               {playing ? <Pause size={14} /> : <Play size={14} />}{playing ? 'Pause' : 'Play ghost'}</button></div>
             <CourseMap data={data} cursor={cursor} mode="ideal" select={point} marker={marker} ghostClock={ghostClock} /></div>
           <Traces data={data} cursor={cursor} mode="pace" ideal select={point} /></div>
           <div className="eng-side"><label className="eng-select">Eligible vehicles<select value={scope} onChange={e => { setPlaying(false); setGhostClock(null); setScope(e.target.value); }}>
             <option value="car">Current car</option><option value="class">Current class</option><option value="all">All cars</option></select></label>
-            {ideal ? <><dl className="eng-total"><div><dt>Raw sector sum</dt><dd>{time(ideal.raw)}</dd></div>
-              <div><dt>Compatible synthetic time</dt><dd>{time(ideal.estimate)}</dd></div><div><dt>Best recorded</dt><dd>{time(ideal.best)}</dd></div></dl>
-              <p className="eng-muted">{ideal.eligible} eligible {ideal.eligible === 1 ? 'attempt' : 'attempts'}. Select a sector to open its source.</p>
+            {ideal ? <><dl className="eng-total"><div><dt>Theoretical best (sections that join up)</dt><dd>{time(ideal.estimate)}</dd></div>
+              <div><dt>Every fastest section added up</dt><dd>{time(ideal.raw)}</dd></div><div><dt>Your best finish</dt><dd>{time(ideal.best)}</dd></div></dl>
+              <p className="eng-muted">Plain arithmetic on your own times, not ML. From {ideal.eligible} {ideal.eligible === 1 ? 'run' : 'runs'}. Click a section to watch it.</p>
               {(ideal.sectors.length ? ideal.sectors : ideal.raw_sectors).map((source, i) => {
                 const attempt = runs.find(item => item.key === source.key);
+                const numbered = history?.runs.find(item => item.key === source.key)?.number;
+                const car = attempt ? attempt.car_name ?? (attempt.car == null ? 'Unknown car' : `Car ${attempt.car}`) : null;
                 return <button className="eng-row" key={i} onClick={() => openDrive(source.session, source.start)}><b>{title(data.splits[i])}</b>
-                  <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
+                  <span>{[numbered != null ? `Run ${numbered}` : null, car, setup(source.config)].filter(Boolean).join(' · ')}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
               })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</div></div>}</details>
       <details open={section === 'profile'}><summary onClick={event => { event.preventDefault(); toggle('profile')(); }}>
         <span>Driver profile</span><small>Are you getting faster, and what do you keep doing</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} />}</details>

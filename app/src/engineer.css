@@ -32,3 +32,4 @@
 .engineer .eng-suggestions button,.engineer .eng-action{background:#181a21;color:#dfe2e8}
 .engineer .eng-asked{background:#22242d;color:#fff}
 .engineer .eng-suggestions button,.engineer .eng-action{border:0}
+.eng-chart-key{display:flex;flex-wrap:wrap;gap:4px 12px;margin-right:auto;margin-left:14px}.eng-chart-key>span{display:inline-flex;align-items:center;gap:5px}.eng-chart-key i{display:inline-block;width:14px;height:0;border-top:2px solid currentColor}.eng-chart-key i.eng-own{color:var(--eng-pink)}.eng-chart-key i.eng-ref{color:var(--eng-blue)}.eng-chart-key i.eng-loss{color:var(--eng-red)}.eng-chart-key i.eng-gain{color:var(--eng-green)}.eng-chart-key i.dashed{border-top-style:dashed;color:var(--eng-dim)}

@@ -189,7 +189,7 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
       </div>
     </section>
 
-    <section className="run-debrief overview-verdict">
+    {!embedded && <section className="run-debrief overview-verdict">
       <div className="run-debrief-cols two">
         <div><h3>{word(praise, seed + '|steady')}</h3>{steady.length ? <ul>{steady.map(item => <li key={item.split.number}>
           <button type="button" onClick={() => setPicked(item.split.number)}><b>{splitName(item.split)}</b><strong className="gain">±{(item.spread / 2).toFixed(2)}</strong></button>
@@ -200,7 +200,7 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
           <span>Typically {item.room.toFixed(2)} s slower than your best (<button type="button" className="text-link" onClick={() => go(item.best)}>{runName(item.best)}</button>).</span></li>)}</ul>
           : <p className="eng-muted">Nothing expensive enough to roast. Yet.</p>}</div>
       </div>
-    </section>
+    </section>}
 
     {analysis && !embedded && <section className="analysis-map overview-map">
       <div className="analysis-map-tools">

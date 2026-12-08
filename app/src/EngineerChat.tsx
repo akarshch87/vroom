@@ -41,7 +41,7 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek, t
     setWaiting(current => current === asked ? undefined : current);
   }
   return <section className="engineer eng-chat" aria-label="vroomie">
-    <header className="eng-chat-head"><h2 className="vroomie-name">vroomie<small>the vroom AI</small></h2>
+    <header className="eng-chat-head"><h2 className="vroomie-name">vroomie</h2>
       <span className="eng-ai-status" role="status"><span className={assistant?.active ? 'on' : ''} />
         {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
           : 'Built-in answers' : 'Checking…'}</span></header>
@@ -50,7 +50,7 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek, t
         : <p className="eng-muted">Reading your telemetry…</p>)}
       {turns.map((turn, i) => <div className="eng-turn" key={i}><p className="eng-asked">{turn.question}</p>
         {turn.result ? <><Evidence report={turn.result} seek={seek} turnAt={turnAt} /><small className="eng-muted">{turn.result.provider}
-          {turn.result.tools?.length ? ' · AI wording, every number checked against your telemetry' : ''}</small></>
+          </small></>
           : turn.error ? <p role="alert" className="loss">{turn.error}</p> : <p className="eng-muted eng-thinking">Reading your telemetry…</p>}</div>)}
     </div>
     {!turns.length && <div className="eng-suggestions">

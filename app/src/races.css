@@ -318,3 +318,4 @@
 .scope-switch button[aria-pressed=true] { background: var(--accent); color: #14060d; }
 .race-all .race-video .video-shell { height: auto; aspect-ratio: 16 / 9; max-height: 72vh; }
 .race-all .overview { margin-top: 4px; }
+.not-ml { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--selection-border); color: var(--quiet); font: 500 11px/1.5 inherit; letter-spacing: .02em; text-transform: none; vertical-align: middle; }

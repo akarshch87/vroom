@@ -86,9 +86,9 @@ export type RunDebrief = { headline: string; best: { corner: number; delta: numb
   improve: { corner: number; delta: number; why?: string }[]; highlights: string[] };
 
 /** A short debrief for the whole run: the corners that went best, the ones to work on, and a few highlights. */
-export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal, who = 'the ghost', seed = '' }: {
+export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal, who = 'the ghost', seed = '', limit = 3 }: {
   splits: Split[]; deltas: Map<number, number | null>; finish: number | null; ghostFinish: number | null;
-  topSpeed: number | null; ideal: number | null; who?: string; seed?: string }): RunDebrief | null {
+  topSpeed: number | null; ideal: number | null; who?: string; seed?: string; limit?: number }): RunDebrief | null {
   const timed = splits.flatMap(row => {
     const value = row.corner == null ? null : deltas.get(row.corner);
     return value == null ? [] : [{ row, corner: row.corner!, delta: value }];
@@ -97,11 +97,11 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
   const why = (row: Split, tone: 'good' | 'bad') => cornerObservations(row.current, row.reference, who).find(item => item.tone === tone)?.text;
   // Against your best ever, nothing can beat it, so the good corners are the ones where this run matched it.
   const bestEver = who !== 'the ghost';
-  const best = bestEver ? timed.filter(item => item.delta <= .02).sort((a, b) => a.delta - b.delta).slice(0, 3)
+  const best = bestEver ? timed.filter(item => item.delta <= .02).sort((a, b) => a.delta - b.delta).slice(0, limit)
     .map(item => ({ corner: item.corner, delta: item.delta, why: item.delta <= .005 ? 'This run is your best ever here.' : 'Within a whisker of your best ever.' }))
-    : timed.filter(item => item.delta <= -.03).sort((a, b) => a.delta - b.delta).slice(0, 3)
+    : timed.filter(item => item.delta <= -.03).sort((a, b) => a.delta - b.delta).slice(0, limit)
     .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'good') }));
-  const improve = timed.filter(item => item.delta >= .03).sort((a, b) => b.delta - a.delta).slice(0, 3)
+  const improve = timed.filter(item => item.delta >= .03).sort((a, b) => b.delta - a.delta).slice(0, limit)
     .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'bad') }));
   if (!timed.length && finish == null) return null;
 
