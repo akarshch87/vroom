@@ -32,7 +32,9 @@ export type RaceStatus = 'finished' | 'restarted' | 'incomplete';
 export type RaceCandidate = { key: string; race_id: string | null; started_at: string; ended_at: string;
   start_seconds: number; end_seconds: number; status: RaceStatus };
 export type RaceCourse = { id: string; name: string };
-export type RaceSelection = { raceId?: string; attempt?: string };
+export type RaceSelection = { raceId?: string; attempt?: string;
+  /** hub: the two-button race home; overview: every attempt at once. Absent: one attempt. */
+  view?: 'hub' | 'overview'; seek?: number };
 export type Run = Omit<RaceCandidate, 'race_id'> & { session: string; date: string; car: number | null; car_name: string | null;
   elapsed: number; length: number; path: RacePoint[]; verdict: string; peak: number; inputs: number[];
   number: number; video: boolean; telemetry: boolean; comparable: boolean; performance_index?: number | null; car_class?: number | null };

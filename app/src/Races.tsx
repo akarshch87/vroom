@@ -5,6 +5,7 @@ import { HistoricalResults } from './HistoricalResults';
 import { RaceEngineer, type Analysis } from './RaceEngineer';
 import { readChannels, type Channel } from './EngineerPlots';
 import { Replay } from './Replay';
+import { RaceOverview, type Overview } from './RaceOverview';
 import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints,
   type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type Sample, type State } from './model';
 import './races.css';
@@ -106,7 +107,7 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
         <div className="race-row race-row-head" role="row"><span role="columnheader">Race</span><span role="columnheader">Your best</span>
           <span role="columnheader">Car</span><span role="columnheader">Attempts</span><span role="columnheader">Progress</span><span role="columnheader">Last raced</span></div>
         {rows.map(({ group, best, manual, last }) => <button type="button" role="row" key={group.id} className="race-row"
-          onClick={() => select({ raceId: group.id, attempt: (best ?? group.runs[0])?.key })}>
+          onClick={() => select({ raceId: group.id, view: 'hub' })}>
           <span role="cell" className="race-name">{group.name}</span>
           <span role="cell" className="race-time">{best ? clock(best.elapsed, true) : manual ? clock(manual.elapsed, true) : '—'}</span>
           <span role="cell">{best ? [carName(best), classPI(best.car_class, best.performance_index)].filter(Boolean).join(' · ')
@@ -121,13 +122,54 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
   </div>;
 }
 
-function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, ghostLabels, best, state, fail, openDrive, select, revision, renamed }: {
+/** The page a race opens on: pick the big picture or the attempts one by one. */
+function RaceHub({ group, best, select }: { group: Race; best?: Run; select: (value: RaceSelection) => void }) {
+  const finished = group.runs.filter(run => run.comparable).length;
+  const latest = [...group.runs].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+  return <div className="race-page race-hub">
+    <header className="race-head"><div className="page-title">
+      <button type="button" className="crumb" onClick={() => select({})}>Races /</button>
+      <h1>{group.name}</h1>
+      <p>{group.runs.length} {group.runs.length === 1 ? 'attempt' : 'attempts'}, {finished} finished{best ? ` · best ${clock(best.elapsed, true)} in the ${carName(best)}` : ''}</p>
+    </div></header>
+    <div className="hub-choices">
+      <button type="button" className="hub-choice" onClick={() => select({ raceId: group.id, view: 'overview' })}>
+        <strong>Overview</strong>
+        <span>Every attempt at once. Your theoretical best, the corners you nail and the ones that cost you, and a deep dive into each turn.</span>
+      </button>
+      <button type="button" className="hub-choice" onClick={() => select({ raceId: group.id, attempt: (best ?? latest)?.key })}>
+        <strong>Let's see the attempts myself</strong>
+        <span>Watch one attempt with the map, traces and vroomie. Race it against a ghost, or against your best ever at every corner.</span>
+      </button>
+    </div>
+  </div>;
+}
+
+type OverviewResult = { raceId: string; data?: Overview; status?: string };
+
+function OverviewPage({ group, result, select }: { group: Race; result?: OverviewResult; select: (value: RaceSelection) => void }) {
+  const finishes = group.runs.filter(run => run.comparable).length;
+  return <div className="race-page race-overview">
+    <header className="race-head"><div className="page-title">
+      <span className="crumbs"><button type="button" className="crumb" onClick={() => select({})}>Races /</button>
+        <button type="button" className="crumb" onClick={() => select({ raceId: group.id, view: 'hub' })}>{group.name} /</button></span>
+      <h1>Overview</h1>
+      <p>{group.name}, every attempt at once.</p>
+    </div></header>
+    {!result ? <div className="empty roomy"><strong>Going through every attempt…</strong><span>The first time can take about ten seconds.</span></div>
+      : result.data ? <RaceOverview data={result.data} finishes={finishes}
+        open={(key, time) => select({ raceId: group.id, attempt: key, seek: time })} />
+      : <div className="empty roomy"><strong>Not enough data for an overview yet.</strong><span>{result.status}</span></div>}
+  </div>;
+}
+
+function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, ghostLabels, best, state, fail, openDrive, select, revision, renamed, initialSeek, bestCorners }: {
   group: Race; run: Run; drive?: Drive; custom: MapImage | null; reference?: Run; references?: Run[]; ghost: string; setGhost: (value: string) => void; ghostLabels: { best: string; previous: string };
   best?: Run; state: State | null; fail: (error: unknown) => void; openDrive: (session: string, time: number) => void;
-  select: (value: RaceSelection) => void; revision: number; renamed: () => void }) {
+  select: (value: RaceSelection) => void; revision: number; renamed: () => void; initialSeek?: number; bestCorners?: Overview | 'failed' }) {
   const [naming, setNaming] = useState<string>();
-  const [requested, setRequested] = useState<{ time: number }>();
-  const [replayTime, setReplayTime] = useState(run.start_seconds);
+  const [requested, setRequested] = useState<{ time: number } | undefined>(() => initialSeek != null ? { time: initialSeek } : undefined);
+  const [replayTime, setReplayTime] = useState(initialSeek ?? run.start_seconds);
   const [now, setNow] = useState<Sample>();
   const [result, setResult] = useState<{ key: string; data?: Comparison }>();
   const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string; failed?: string }>({ scope: 'car' });
@@ -181,7 +223,8 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   return <div className="race-page race-review">
     <header className="race-head">
       <div className="page-title">
-        <button type="button" className="crumb" onClick={() => select({})}>Races /</button>
+        <span className="crumbs"><button type="button" className="crumb" onClick={() => select({})}>Races /</button>
+          <button type="button" className="crumb" onClick={() => select({ raceId: group.id, view: 'hub' })}>Race hub /</button></span>
         <h1>{group.name}</h1>
         {naming != null && run.car != null ? <form className="car-naming" onSubmit={event => {
           event.preventDefault();
@@ -211,6 +254,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
       {(run.comparable || run.status === 'restarted') && <label className="ghost-select">Ghost<select value={ghost} disabled={!references?.length} onChange={event => setGhost(event.target.value)}>
         <option value="best">{ghostLabels.best}</option>
         <option value="previous">{ghostLabels.previous}</option>
+        <option value="corners">Your best ever at every corner</option>
         {(references ?? []).map(item => <option key={item.key} value={'run:' + item.key}>{attemptLabel(item)}</option>)}
       </select></label>}
       {reference && <button type="button" className="quiet" disabled={!comparison || !state?.ffmpeg || exportState?.state === 'running'}
@@ -227,6 +271,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
       <div className="race-analysis">
         <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
           now={now} panels={view} onAnalysis={onAnalysis} seek={seek} telemetry={drive?.telemetry} drive={drive} range={range}
+          bestCorners={ghost === 'corners' ? bestCorners ?? 'loading' : undefined}
           setChannels={channels => setView({ ...view, channels })} />
         {view.engineer && !side && chat}
       </div>
@@ -303,6 +348,20 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     return () => { active = false; };
   }, [attempt, revision, fail]);
 
+  // Every attempt at once, for the overview and for racing your best ever at every corner.
+  const [overview, setOverview] = useState<OverviewResult>();
+  const wantOverview = group && group.runs.length && (selected.view === 'overview' || !selected.view && ghost === 'corners') ? group : undefined;
+  useEffect(() => {
+    if (!wantOverview) return;
+    let active = true;
+    const raceId = wantOverview.id;
+    void call<Overview | { status: string }>('raceOverview', wantOverview.runs[0].key).then(data => {
+      if (active) setOverview(data.status === null ? { raceId, data: data as Overview } : { raceId, status: data.status });
+    }).catch(error => { if (active) setOverview({ raceId, status: String(error?.message ?? error) }); });
+    return () => { active = false; };
+  }, [wantOverview?.id, wantOverview?.runs.length, revision]);
+  const overviewHere = overview?.raceId === group?.id ? overview : undefined;
+
   useEffect(() => {
     if (!session) return;
     let active = true;
@@ -322,7 +381,10 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
       <h1>{group.name}</h1><p>No recorded attempts. Only times entered by hand.</p></div></header>
     <HistoricalResults catalog={catalog} raceId={group.id} rows={historical} fail={fail} saved={setHistorical} />
   </div>;
-  return <RaceReview key={run.key} group={group} run={run} drive={drive} custom={custom} reference={reference}
+  if (selected.view === 'hub') return <RaceHub group={group} best={fastest(group.runs.filter(item => item.comparable))} select={select} />;
+  if (selected.view === 'overview') return <OverviewPage group={group} result={overviewHere} select={select} />;
+  return <RaceReview key={run.key + '|' + (selected.seek ?? '')} initialSeek={selected.seek}
+    bestCorners={overviewHere ? overviewHere.data ?? 'failed' : undefined} group={group} run={run} drive={drive} custom={custom} reference={reference}
     references={matching ? alternatives.filter(item => item.comparable) : undefined} ghost={ghost} setGhost={setGhost} ghostLabels={ghostLabels} best={best}
     state={state} fail={fail} openDrive={openDrive} select={select} revision={revision} renamed={() => setReload(value => value + 1)} />;
 }
