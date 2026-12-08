@@ -61,11 +61,25 @@ class GroundingTests(unittest.TestCase):
         found = [(token, value) for token, value, _ in numbers_in('Lap 1:23.45, lost +0.42 s at Turn 3, S1 class, 3rd gear, 1,200 rpm')]
         self.assertEqual(found, [('1:23.45', 83.45), ('+0.42', .42), ('3', 3.), ('1,200', 1200.)])
 
-    def test_rounding_and_sign_are_allowed_but_invented_values_are_not(self):
+    def test_rounding_is_allowed_but_invented_values_are_not(self):
         sources = [dict(delta_s=.4237, exit=81.66), 'race 83.452']
-        self.assertEqual(ungrounded('You lost 0.42 s, gained back -0.4 s, exit 82 mph, finished 1:23.45', sources), [])
+        self.assertEqual(ungrounded('You lost 0.42 s, exit 82 mph, finished 1:23.45', sources), [])
         self.assertEqual(ungrounded('You lost 0.47 s and braked 12 m late', sources), ['0.47', '12'])
         self.assertEqual(ungrounded('Turn 2 and two others', []), [])
+        self.assertEqual(ungrounded('You lost 3 s there', []), ['3'])
+
+    def test_gained_versus_lost_must_match_the_sign(self):
+        sources = [dict(splits=[dict(split='T3', delta_s=.42), dict(split='T7', delta_s=-.31)])]
+        self.assertEqual(ungrounded('You lost 0.42 s at T3. You gained 0.31 s at Turn 7.', sources), [])
+        self.assertEqual(ungrounded('You gained 0.42 s at T3.', sources), ['0.42'])
+        self.assertEqual(ungrounded('T7 was 0.31 s slower.', sources), ['0.31'])
+        self.assertEqual(ungrounded('T3: +0.42 s. T7: -0.31 s.', sources), [])
+        self.assertEqual(ungrounded('T3: -0.42 s.', sources), ['-0.42'])
+
+    def test_a_gap_must_belong_to_the_turn_it_is_written_next_to(self):
+        sources = [dict(splits=[dict(split='T3', delta_s=.42), dict(split='T7', delta_s=.31)])]
+        self.assertEqual(ungrounded('You lost 0.31 s at T3.', sources), ['0.31'])
+        self.assertEqual(ungrounded('You lost 0.31 s at T7 and 0.42 s at T3.', sources), [])
 
 
 class AssistantTests(unittest.TestCase):
@@ -100,12 +114,12 @@ class AssistantTests(unittest.TestCase):
         result = self.run_with(fake)
         self.assertTrue(result['grounded'])
         self.assertEqual(result['provider'], 'Ollama · qwen3:8b')
-        self.assertEqual(result['evidence'][0]['label'], 'Turn 1')
+        self.assertEqual(result['evidence'][0]['label'], 'T1')
         self.assertEqual(result['evidence'][0]['time'], self.row['current']['start'])
         url, payload, _ = fake.requests[1]
         self.assertTrue(url.endswith('/api/chat'))
         self.assertEqual(payload['messages'][-1]['role'], 'tool')
-        self.assertEqual(json.loads(payload['messages'][-1]['content'])['splits'][0]['split'], 'Turn 1')
+        self.assertEqual(json.loads(payload['messages'][-1]['content'])['splits'][0]['split'], 'T1')
 
     def test_invented_number_is_corrected_or_never_shown(self):
         delta = round(self.row['delta'], 2)

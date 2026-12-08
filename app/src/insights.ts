@@ -50,12 +50,12 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
     speedLine('exit_speed', (more, mph) => `You came out of the corner ${mph} mph ${more ? 'faster' : 'slower'}.`, 3);
     speedLine('entry_speed', (more, mph) => `You arrived ${mph} mph ${more ? 'faster' : 'slower'}.`, 5);
 
-    // Grip: tyre slip ratio (spin or lock) and slip angle (sliding sideways).
+    // Grip: tire slip ratio (spin or lock) and slip angle (sliding sideways).
     const slipYou = num(you, 'slip_ratio'), slipGhost = num(ghost, 'slip_ratio');
     if (slipYou != null && slipGhost != null && slipYou >= .5 && slipYou > slipGhost * 1.6)
-      add(`Your tyres slipped much more than the ghost's (peak ${slipYou.toFixed(2)} vs ${slipGhost.toFixed(2)})${brakeYou != null ? ', so a wheel may have locked or spun' : ', a sign of wheelspin'}.`, 2, 'bad');
+      add(`Your tires slipped much more than the ghost's (peak ${slipYou.toFixed(2)} vs ${slipGhost.toFixed(2)})${brakeYou != null ? ', so a wheel may have locked or spun' : ', a sign of wheelspin'}.`, 2, 'bad');
     else if (slipYou != null && slipGhost != null && slipGhost >= .5 && slipGhost > slipYou * 1.6)
-      add(`The ghost's tyres slipped much more than yours (peak ${slipGhost.toFixed(2)} vs ${slipYou.toFixed(2)}).`, .8, 'neutral');
+      add(`The ghost's tires slipped much more than yours (peak ${slipGhost.toFixed(2)} vs ${slipYou.toFixed(2)}).`, .8, 'neutral');
     const angleYou = num(you, 'slip_angle'), angleGhost = num(ghost, 'slip_angle');
     if (angleYou != null && angleGhost != null && angleYou >= .3 && angleYou > angleGhost * 1.5)
       add('You slid sideways more than the ghost (more drift).', 1.6, 'bad');
@@ -73,7 +73,7 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
     if (entry != null && low != null && exit != null)
       add(`In at ${fixed(entry * MPH)} mph, down to ${fixed(low * MPH)}, out at ${fixed(exit * MPH)} mph.`, 1, 'neutral');
     const slip = num(you, 'slip_ratio');
-    if (slip != null && slip >= 1) add(`Tyre slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
+    if (slip != null && slip >= 1) add(`Tire slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
   }
   if (you.collision === true) add('Contact was detected in this corner.', 3, 'bad');
   const Who = who.charAt(0).toUpperCase() + who.slice(1);
@@ -123,7 +123,7 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
     if (gained < -.05 && lost > .05) highlights.push(`Gained ${fixed(gained, 2)} s in some corners and gave back ${fixed(lost, 2)} s in others.`);
     if (improve.length) {
       const recoverable = improve.reduce((total, item) => total + item.delta, 0);
-      highlights.push(`Matching the ghost in Turn${improve.length > 1 ? 's' : ''} ${improve.map(item => item.corner).join(', ')} alone would be worth about ${fixed(recoverable, 2)} s.`);
+      highlights.push(`Matching the ghost in ${improve.map(item => 'T' + item.corner).join(', ')} alone would be worth about ${fixed(recoverable, 2)} s.`);
     }
   }
   if (topSpeed != null) highlights.push(`Top speed ${fixed(topSpeed * MPH)} mph.`);

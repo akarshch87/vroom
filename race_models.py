@@ -5,6 +5,7 @@ from statistics import mean, median, pstdev
 
 
 MODEL_VERSION = 1
+MIN_SESSIONS = 8  # separate recordings on a course before the corner-time model switches on
 FEATURES = ('length', 'angle', 'car_class', 'pi', 'entry_speed')
 BEHAVIOR = ('brake_peak', 'brake_duration', 'steering_peak', 'corrections', 'slip_ratio', 'line_error')
 
@@ -132,7 +133,7 @@ def train(rows):
     sessions = len({row['session'] for row in rows})
     results = dict(version=MODEL_VERSION, rows=len(rows), sessions=sessions, tested=len(test_rows),
                    status='insufficient data', model=None, validation=None, clusters=behavior_clusters(train_rows))
-    if len(train_rows) < 40 or len(test_rows) < 12 or sessions < 8 or len({row['corner'] for row in train_rows}) < 2:
+    if len(train_rows) < 40 or len(test_rows) < 12 or sessions < MIN_SESSIONS or len({row['corner'] for row in train_rows}) < 2:
         return results
     model = ridge(train_rows)
     cohorts = defaultdict(list)

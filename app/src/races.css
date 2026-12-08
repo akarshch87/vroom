@@ -295,6 +295,8 @@
 .deep-table td button:hover { background: var(--control-hover); }
 .deep-table td button small { color: var(--faint); font-size: 11px; }
 .deep-count { color: var(--secondary); }
+.deep-strip-scale { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.deep-strip-scale small { color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
 .deep-strip { width: 140px; height: 16px; display: block; }
 .deep-strip line { stroke: #2c2e38; stroke-width: 1.5; }
 .deep-strip circle { fill: #8b91a0; opacity: .75; }

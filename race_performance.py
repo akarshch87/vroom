@@ -59,6 +59,33 @@ def locked(raw, threshold=-2., hold=.2):
     return False
 
 
+PICKUP = .75
+PICKUP_REACH = 150.
+
+
+def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP_REACH):
+    """Where you got back to 75% throttle after your biggest lift in this corner, as a track distance.
+
+    The pickup often comes before the apex or just after the corner's end, so it is searched for from
+    the lowest throttle in the corner up to reach metres past the end. Returns (distance, flat_out):
+    flat_out means you never dropped below 75% in the corner, so there was nothing to pick back up.
+    """
+    segment = points[start:end + 1]
+    if not segment or any(point is None for point in segment):
+        return None, False
+    lowest = min(range(len(segment)), key=lambda k: segment[k]['throttle'])
+    if segment[lowest]['throttle'] >= threshold:
+        return None, True
+    limit = distance[end] + reach
+    j = start + lowest
+    while j + 1 < len(points) and points[j + 1] is not None and distance[j] <= limit:
+        left, right = points[j], points[j + 1]
+        if left['throttle'] < threshold <= right['throttle']:
+            return distance[j] + (distance[j + 1] - distance[j]) * (threshold - left['throttle']) / (right['throttle'] - left['throttle']), False
+        j += 1
+    return None, False
+
+
 def split_measurements(track, aligned, start, end, apex=None, raw=()):
     segment = aligned['points'][start:end + 1]
     if not segment or any(row is None for row in segment):
@@ -75,17 +102,13 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
     angle = max(abs(point[f'tire_slip_angle_{wheel}']) for point in raw for wheel in WHEELS)
     suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
                      min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
-    brake_at, throttle_at = None, None
+    brake_at = None
     apex = end if apex is None else apex
     for i, (left, right) in enumerate(pairwise(points), start + 1):
-        for field, threshold in (('brake', .08), ('throttle', .75)):
-            if left[field] < threshold <= right[field]:
-                position = distance[i - 1] + (distance[i] - distance[i - 1]) * (
-                    threshold - left[field]) / (right[field] - left[field])
-                if field == 'brake' and i <= apex and brake_at is None:
-                    brake_at = position - a
-                if field == 'throttle' and i >= apex and throttle_at is None:
-                    throttle_at = position - a
+        if left['brake'] < .08 <= right['brake'] and i <= apex and brake_at is None:
+            brake_at = distance[i - 1] + (distance[i] - distance[i - 1]) * (.08 - left['brake']) / (right['brake'] - left['brake']) - a
+    throttle_at, flat_out = throttle_pickup(aligned['points'], distance, start, end)
+    throttle_at = None if throttle_at is None else throttle_at - a
     braking = sum(max(0., right['clock'] - left['clock']) for left, right in pairwise(raw)
                   if (left['brake'] + right['brake']) / 2 >= .08)
     corrections = sum(1 for a, b, c in zip(points, points[1:], points[2:])
@@ -96,7 +119,7 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
                 entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1],
                 start_rpm=first['rpm'], end_rpm=last['rpm'], gear=Counter(point['gear'] for point in raw).most_common(1)[0][0],
                 brake_at=brake_at, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
-                throttle_at=throttle_at, throttle_peak=max(point['throttle'] for point in raw),
+                throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
                 slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),
                 longitudinal=max(abs(point['acceleration_z_mps2']) for point in raw),

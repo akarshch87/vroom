@@ -1,6 +1,8 @@
 """Identify official race attempts and compare their recorded telemetry."""
 from bisect import bisect_left, bisect_right
+from contextlib import closing
 from dataclasses import dataclass, replace
+import sqlite3
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from itertools import pairwise
@@ -384,11 +386,64 @@ def extract_laps(session, packets):
                 start = index
 
 
+# Bump when extract_runs, extract_laps or build_run change, so saved results are worked out again.
+EXTRACT_VERSION = 1
+
+
+def run_to_json(run):
+    fields = {name: getattr(run, name) for name in Run.__dataclass_fields__ if name != 'path'}
+    fields['path'] = [[getattr(spot, name) for name in Spot.__dataclass_fields__] for spot in run.path]
+    return fields
+
+
+def run_from_json(value):
+    return Run(**dict(value, path=tuple(Spot(*spot) for spot in value['path'])))
+
+
+class RunStore:
+    """Races found in each finished drive, saved so vroom doesn't re-read every drive after each start.
+
+    Finding races means decoding every recorded packet of every drive, which takes seconds per drive.
+    A finished drive never changes, so the answer is saved once, next to the race engineer's other results.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('''CREATE TABLE IF NOT EXISTS race_runs (session TEXT NOT NULL, kind TEXT NOT NULL,
+                version INTEGER NOT NULL, ended_at TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(session, kind))''')
+
+    def load(self, session, kind):
+        try:
+            with closing(sqlite3.connect(self.path)) as db:
+                row = db.execute('SELECT version, ended_at, payload FROM race_runs WHERE session=? AND kind=?',
+                                 (session['id'], kind)).fetchone()
+            if row and row[0] == EXTRACT_VERSION and row[1] == session['ended_at']:
+                return tuple(run_from_json(item) for item in json.loads(row[2]))
+        except (sqlite3.Error, ValueError, TypeError, KeyError):
+            pass
+        return None
+
+    def save(self, session, kind, runs):
+        try:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute('INSERT OR REPLACE INTO race_runs VALUES (?, ?, ?, ?, ?)', (
+                    session['id'], kind, EXTRACT_VERSION, session['ended_at'],
+                    json.dumps([run_to_json(run) for run in runs], allow_nan=False)))
+        except (sqlite3.Error, ValueError):
+            pass  # Only a speed-up: next time it is worked out again.
+
+    def forget(self, session_id):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('DELETE FROM race_runs WHERE session=?', (session_id,))
+
+
 class RaceHistory:
-    def __init__(self, recorder):
+    def __init__(self, recorder, store_path=None):
         self.recorder = recorder
         self.attempt_index = {}
         self.lap_index = {}
+        self.store = RunStore(store_path) if store_path else None
         with recorder.lock, recorder.db:
             recorder.db.execute('CREATE TABLE IF NOT EXISTS race_names (run TEXT PRIMARY KEY, name TEXT NOT NULL)')
             recorder.db.execute('''CREATE TABLE IF NOT EXISTS historical_times (
@@ -423,13 +478,24 @@ class RaceHistory:
 
     def _runs(self, session, cache, extract):
         session_id = session['id']
-        if session_id not in cache:
+        if session_id in cache:
+            return cache[session_id]
+        finished = bool(session.get('ended_at'))
+        runs = self.store.load(session, extract.__name__) if finished and self.store else None
+        if runs is None:
             packets = self.recorder.telemetry_samples(session_id, fields=RACE_FIELDS)
             runs = tuple(extract(session, packets))
-            if session.get('ended_at'):
-                cache[session_id] = runs
-            return runs
-        return cache[session_id]
+            if finished and self.store:
+                self.store.save(session, extract.__name__, runs)
+        if finished:
+            cache[session_id] = runs
+        return runs
+
+    def forget(self, session_id):
+        self.attempt_index.pop(session_id, None)
+        self.lap_index.pop(session_id, None)
+        if self.store:
+            self.store.forget(session_id)
 
     def laps(self, sessions):
         return [run for session in sessions for run in self._runs(session, self.lap_index, extract_laps)]

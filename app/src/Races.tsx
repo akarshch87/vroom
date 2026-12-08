@@ -117,7 +117,7 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
           <span role="cell">{last ? shortDate.format(last) : '—'}</span>
         </button>)}
       </div>}
-    <p className="muted race-footnote">Restarts and unfinished attempts are kept inside each race. To name a race that wasn't recognised, open the drive and choose Edit.</p>
+    <p className="muted race-footnote">Restarts and unfinished attempts are kept inside each race. To name a race that wasn't recognized, open the drive and choose Edit.</p>
     <HistoricalResults catalog={catalog} rows={historical} fail={fail} saved={rows => saved(rows)} />
   </div>;
 }
@@ -135,11 +135,11 @@ function RaceHub({ group, best, select }: { group: Race; best?: Run; select: (va
     <div className="hub-choices">
       <button type="button" className="hub-choice" onClick={() => select({ raceId: group.id, view: 'overview' })}>
         <strong>Overview</strong>
-        <span>Every attempt at once. Your theoretical best, the corners you nail and the ones that cost you, and a deep dive into each turn.</span>
+        <span>Your theoretical best, the corners you nail, the ones that cost you, and every turn up close.</span>
       </button>
       <button type="button" className="hub-choice" onClick={() => select({ raceId: group.id, attempt: (best ?? latest)?.key })}>
         <strong>Let's see the attempts myself</strong>
-        <span>Watch one attempt with the map, traces and vroomie. Race it against a ghost, or against your best ever at every corner.</span>
+        <span>One attempt at a time, with video, map and traces, against a ghost or your best at every corner.</span>
       </button>
     </div>
   </div>;
@@ -154,10 +154,9 @@ function OverviewPage({ group, result, select }: { group: Race; result?: Overvie
       <span className="crumbs"><button type="button" className="crumb" onClick={() => select({})}>Races /</button>
         <button type="button" className="crumb" onClick={() => select({ raceId: group.id, view: 'hub' })}>{group.name} /</button></span>
       <h1>Overview</h1>
-      <p>{group.name}, every attempt at once.</p>
     </div></header>
-    {!result ? <div className="empty roomy"><strong>Going through every attempt…</strong><span>The first time can take about ten seconds.</span></div>
-      : result.data ? <RaceOverview data={result.data} finishes={finishes}
+    {!result ? <div className="empty roomy"><strong>Loading the overview…</strong></div>
+      : result.data ? <RaceOverview data={result.data} finishes={finishes} carName={key => { const run = group.runs.find(item => item.key === key); return run ? carName(run) : undefined; }}
         open={(key, time) => select({ raceId: group.id, attempt: key, seek: time })} />
       : <div className="empty roomy"><strong>Not enough data for an overview yet.</strong><span>{result.status}</span></div>}
   </div>;
@@ -215,7 +214,8 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const hasVideo = Boolean(run.video && drive?.clip);
   // Side by side, the engineer sits under the video; stacked, it follows the analysis.
   const side = hasVideo && (view.mode === 'split' || view.mode === 'auto' && wide);
-  const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />;
+  const turnAt = (corner: number) => { const data = analysis.data; const bend = data?.track.corners.find(item => item.number === corner); return bend ? data?.current[bend.start]?.[4] : undefined; };
+  const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} turnAt={turnAt} />;
   const status = !run.comparable ? run.status === 'restarted'
       ? reference ? undefined : 'Restarted before the finish. Finish this race once to get a ghost for the corners you reached.'
       : 'No finish was detected for this attempt.'
@@ -270,6 +270,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
         {view.engineer && side && chat}</div>
       <div className="race-analysis">
         <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
+          openAttempt={(key, time) => select({ raceId: group.id, attempt: key, seek: time })}
           now={now} panels={view} onAnalysis={onAnalysis} seek={seek} telemetry={drive?.telemetry} drive={drive} range={range}
           bestCorners={ghost === 'corners' ? bestCorners ?? 'loading' : undefined}
           setChannels={channels => setView({ ...view, channels })} />
@@ -348,7 +349,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     return () => { active = false; };
   }, [attempt, revision, fail]);
 
-  // Every attempt at once, for the overview and for racing your best ever at every corner.
+  // All attempts on the course, for the overview and for racing your best ever at every corner.
   const [overview, setOverview] = useState<OverviewResult>();
   const wantOverview = group && group.runs.length && (selected.view === 'overview' || !selected.view && ghost === 'corners') ? group : undefined;
   useEffect(() => {

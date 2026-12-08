@@ -7,8 +7,10 @@ type Turn = { question: string; result?: Report; error?: string };
 const suggestions = ['Where did I lose time?', 'What should I fix first?', 'How have I improved?', 'What is my theoretical best?'];
 
 /** The race engineer conversation, sized to sit beside the replay. */
-export function EngineerChat({ run, reference, scope, revision, debrief, seek }: {
+export function EngineerChat({ run, reference, scope, revision, debrief, seek, turnAt }: {
   run: Run; reference?: Run; scope: string; revision: number; debrief?: Report; seek: (time: number) => void;
+  /** Replay time of a turn, so every turn an answer names can be clicked. */
+  turnAt?: (corner: number) => number | undefined;
 }) {
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const [question, setQuestion] = useState('');
@@ -41,11 +43,11 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek }:
         {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
           : 'Built-in answers' : 'Checking…'}</span></header>
     <div className="eng-thread" aria-live="polite">
-      {!turns.length && (debrief ? <div className="eng-turn"><Evidence report={debrief} seek={seek} /></div>
+      {!turns.length && (debrief ? <div className="eng-turn"><Evidence report={debrief} seek={seek} turnAt={turnAt} /></div>
         : <p className="eng-muted">Reading your telemetry…</p>)}
       {turns.map((turn, i) => <div className="eng-turn" key={i}><p className="eng-asked">{turn.question}</p>
-        {turn.result ? <><Evidence report={turn.result} seek={seek} /><small className="eng-muted">{turn.result.provider}
-          {turn.result.tools?.length ? ` · checked ${turn.result.tools.map(name => name.replaceAll('_', ' ')).join(', ')}` : ''}</small></>
+        {turn.result ? <><Evidence report={turn.result} seek={seek} turnAt={turnAt} /><small className="eng-muted">{turn.result.provider}
+          {turn.result.tools?.length ? ' · AI wording, every number checked against your telemetry' : ''}</small></>
           : turn.error ? <p role="alert" className="loss">{turn.error}</p> : <p className="eng-muted eng-thinking">Reading your telemetry…</p>}</div>)}
     </div>
     {!turns.length && <div className="eng-suggestions">

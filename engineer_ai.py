@@ -45,7 +45,8 @@ Rules:
 - Times are seconds. Positive delta_s means slower than the reference, negative means faster.
 - Clue confidence comes from the tools. Present low-confidence clues as things to check, not causes.
 - Forza only reports what is listed in the tools. Do not mention tire wear, fuel, weather, track names or opponents unless a tool reports them.
-- Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "Turn N" and straights as "Straight N".
+- Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "TN" (for example T3) and straights as "SN" (for example S2), exactly as the tools name them.
+- Say "gained" or "faster" only for a negative delta and "lost" or "slower" only for a positive one. Put each gap in the same sentence as the turn it belongs to.
 - If the data cannot answer the question, say what is missing (for example, choose a reference attempt)."""
 
 
@@ -73,7 +74,14 @@ def _setup(config):
 
 
 def _label(row):
-    return f"Turn {row['corner']}" if row['corner'] else f"Straight {row['number']}"
+    return f"T{row['corner']}" if row['corner'] else f"S{row['number']}"
+
+
+def _label_pattern(label):
+    """T3 also matches "Turn 3" and "turn #3"; S2 also matches "Straight 2"."""
+    kind, number = label[0], label[1:]
+    word = 'turn|corner' if kind == 'T' else 'straight'
+    return rf'\b(?:{kind}{number}|(?:{word})\s*#?\s*{number})\b'
 
 
 METRICS = (
@@ -215,7 +223,7 @@ class Toolbox:
         corners = self.review['track']['corners']
         bend = next((item for item in corners if item['number'] == turn), None)
         if bend is None:
-            return dict(error=f'Turn {turn} does not exist. This route has {len(corners)} detected turns.')
+            return dict(error=f'T{turn} does not exist. This route has {len(corners)} detected turns.')
         row = next((row for row in self.splits if row['corner'] == turn), None)
         if row is None:
             return dict(turn=turn, note='No split covers this turn.')
@@ -262,17 +270,17 @@ NUMBER = re.compile(r'(?<![\w.])[-+−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])[
 ORDINAL = re.compile(r'^(st|nd|rd|th)\b')
 
 
-def numbers_in(text):
-    """Yield (token, value, decimals) for each number a reader would take as a figure."""
+def _scan(text):
+    """Yield (token, value, decimals, end) for each number a reader would take as a figure."""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
-        yield str(text), float(text), None
+        yield str(text), float(text), None, None
         return
     text = str(text)
     covered = []
     for match in CLOCK.finditer(text):
         covered.append(match.span())
         seconds = int(match[1]) * 60 + float(match[2])
-        yield match[0], seconds, len(match[2].split('.')[1]) if '.' in match[2] else 0
+        yield match[0], seconds, len(match[2].split('.')[1]) if '.' in match[2] else 0, match.end()
     for match in NUMBER.finditer(text):
         if any(a <= match.start() < b for a, b in covered):
             continue
@@ -281,7 +289,13 @@ def numbers_in(text):
             continue
         cleaned = token.replace(',', '').replace('−', '-')
         decimals = len(cleaned.split('.')[1]) if '.' in cleaned else 0
-        yield token, float(cleaned), decimals
+        yield token, float(cleaned), decimals, match.end()
+
+
+def numbers_in(text):
+    """Yield (token, value, decimals) for each number a reader would take as a figure."""
+    for token, value, decimals, _ in _scan(text):
+        yield token, value, decimals
 
 
 def _collect(value, into):
@@ -297,18 +311,87 @@ def _collect(value, into):
         into.update(number for _, number, _ in numbers_in(value))
 
 
+GAIN_WORDS = re.compile(r'\b(?:gain(?:ed|s|ing)?|faster|quicker|ahead|made up|picked up|saved|better by)\b', re.I)
+LOSS_WORDS = re.compile(r'\b(?:lost|lose|loses|losing|loss|slower|behind|cost|costs|costing|bled|dropped|gave up|gave away|worse by)\b', re.I)
+SPLIT_NAME = re.compile(r'\b(?:([TS])(\d{1,3})|(turn|corner|straight)\s*#?\s*(\d{1,3}))\b', re.I)
+SENTENCES = re.compile(r'(?<=[.!?;])\s+|\n+')
+# A unit right after a small whole number means it is a measurement, not a count like "2 corners".
+UNIT_AFTER = re.compile(r'\s*(?:s\b|sec|second|mph|km|kph|m\b|metre|meter|%|rpm|g\b)', re.I)
+
+
+def _gaps(value, into, label=None):
+    """Signed time gaps in tool results, as (split label or None, seconds). Positive means slower."""
+    if isinstance(value, dict):
+        label = value.get('split', label) if isinstance(value.get('split', label), str) else label
+        for key in ('delta_s', 'gap_to_reference_s'):
+            gap = value.get(key)
+            if isinstance(gap, (int, float)) and not isinstance(gap, bool) and abs(gap) >= .005:
+                into.append((label if key == 'delta_s' else None, float(gap)))
+        for item in value.values():
+            _gaps(item, into, label)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _gaps(item, into, label)
+
+
+def _named_splits(sentence):
+    names = set()
+    for match in SPLIT_NAME.finditer(sentence):
+        if match[1]:
+            names.add(match[1].upper() + match[2])
+        else:
+            names.add(('S' if match[3].lower() == 'straight' else 'T') + match[4])
+    return names
+
+
+def _direction(token, sentence):
+    """+1 when the sentence says slower or lost, -1 for faster or gained, 0 when it doesn't say."""
+    if token[0] == '+':
+        return 1
+    if token[0] in '-−':
+        return -1
+    gain, loss = bool(GAIN_WORDS.search(sentence)), bool(LOSS_WORDS.search(sentence))
+    return 1 if loss and not gain else -1 if gain and not loss else 0
+
+
 def ungrounded(text, sources):
-    """Numbers in text that no source states (allowing the reader's rounding and a dropped sign)."""
+    """Numbers in text that the measurements don't back up.
+
+    A number must appear in a tool result (allowing the reader's rounding). A time gap must also go
+    the right way: "gained 0.42 s" is wrong when the measurement says 0.42 s lost. And a gap written
+    next to a turn must be that turn's gap, not another turn's.
+    """
     known = set()
     for source in sources:
         _collect(source, known)
-    known.update(range(0, 6))  # counting words like "two corners" written as digits
+    gaps = []
+    for source in sources:
+        _gaps(source, gaps)
     missing = []
-    for token, value, decimals in numbers_in(text):
-        candidates = (value, abs(value), -value)
-        tolerance = .5 * 10 ** -decimals + 1e-9 if decimals is not None else 1e-9
-        if not any(abs(abs(known_value) - abs(candidate)) <= tolerance for candidate in candidates for known_value in known):
-            missing.append(token)
+    for sentence in SENTENCES.split(str(text)):
+        names = _named_splits(sentence)
+        labels = [match.span() for match in SPLIT_NAME.finditer(sentence)]
+        for token, value, decimals, end in _scan(sentence):
+            if any(a <= end - len(token) < b for a, b in labels):
+                continue  # The 7 in "Turn 7" names a corner, it isn't a measurement.
+            tolerance = .5 * 10 ** -decimals + 1e-9 if decimals is not None else 1e-9
+            close = lambda measured: abs(abs(measured) - abs(value)) <= tolerance
+            counting = decimals == 0 and value in range(0, 6) and not UNIT_AFTER.match(sentence[end:end + 8])
+            if not counting and not any(close(measured) for measured in known):
+                missing.append(token)
+                continue
+            matches = [(label, gap) for label, gap in gaps if close(gap)]
+            if not matches or counting:
+                continue
+            if names:
+                matches = [(label, gap) for label, gap in matches if label is None or label in names]
+                other = [measured for measured in known if all(abs(abs(measured) - abs(gap)) > 1e-9 for _, gap in gaps)]
+                if not matches and not any(close(measured) for measured in other):
+                    missing.append(token)  # That gap belongs to a different turn.
+                    continue
+            claimed = _direction(token, sentence)
+            if matches and claimed and not any((gap > 0) == (claimed > 0) for _, gap in matches):
+                missing.append(token)  # Gained versus lost the wrong way round.
     return missing
 
 
@@ -663,7 +746,7 @@ def evidence(toolbox, text):
     """Replay links for the splits the answer mentions, in the order mentioned."""
     found = []
     for label, row in toolbox.seen:
-        match = re.search(r'\b' + re.escape(label) + r'\b', text, re.I)
+        match = re.search(_label_pattern(label), text, re.I)
         if match:
             found.append((match.start(), label, row))
     items = []

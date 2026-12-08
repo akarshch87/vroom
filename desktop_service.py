@@ -16,6 +16,7 @@ import time
 from analysis_tools import garage_summary, lap_summary
 from garage import Garage
 from instance import InstanceLock
+from library import Backups, prepare as prepare_library
 from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
@@ -56,12 +57,17 @@ def drive_id(value):
 
 
 class DesktopService:
-    def __init__(self, directory, port):
+    def __init__(self, directory, port, home=None):
         self.directory = directory
+        # The folder vroom.exe lives in. It differs from the library once the library moved out of the code folder.
+        self.home = home or directory
+        self.backups = Backups(directory)
+        self.next_backup_check = 0
         self.recorder = Recorder(directory / 'drivebook.sqlite3', interval=0, auto_record=True, batch_writes=True)
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
-        self.history = RaceHistory(self.recorder)
+        self.history = RaceHistory(self.recorder, directory / 'race-engineer.sqlite3')
+        self.overviews = {}
         self.engineer = Engineer(directory)
         self.engineer_ai = EngineerAI(directory)
         self.review_lock = threading.Lock()
@@ -108,6 +114,9 @@ class DesktopService:
             if time.monotonic() >= self.retry_archive_at:
                 self.retry_archive_at = time.monotonic() + 20
                 self.archive_recordings(manual=False)
+            if time.monotonic() >= self.next_backup_check:
+                self.next_backup_check = time.monotonic() + 600
+                self.backups.start_if_due()
 
     def state(self):
         with self.recorder.lock:
@@ -351,7 +360,13 @@ class DesktopService:
             if not run.race_id:
                 return dict(status='This attempt isn\'t matched to a course yet.')
             peers = [item for item in group if item.comparable or (item.status == 'restarted' and item.race_id)]
-            return self.engineer.overview(peers)
+            # Only worked out again when an attempt on this course is added, removed or changes.
+            key = (run.race_id, tuple(sorted((item.key, item.status, item.end_seconds, item.comparable) for item in peers)))
+            if key not in self.overviews:
+                if len(self.overviews) > 8:
+                    self.overviews.clear()
+                self.overviews[key] = self.engineer.overview(peers)
+            return self.overviews[key]
         raise ValueError('Choose a recorded race.')
 
     def race_engineer_ask(self, attempt, reference, scope, question, history=None):
@@ -426,8 +441,8 @@ class DesktopService:
 
     def start_with_windows(self, enabled=None):
         if enabled is not None:
-            startup.set_enabled(self.directory, bool(enabled))
-        return startup.enabled(self.directory)
+            startup.set_enabled(self.home, bool(enabled))
+        return startup.enabled(self.home)
 
     def custom_map(self):
         record = self.maps.load()
@@ -514,8 +529,8 @@ class DesktopService:
             # The video goes first: if Windows has it open, nothing else is removed and you can retry.
             self.video.delete(key)
             self.recorder.delete_session(key)
-        self.history.attempt_index.pop(key, None)
-        self.history.lap_index.pop(key, None)
+        self.history.forget(key)
+        self.overviews.clear()
         with self.review_lock:
             self.last_review = None
             self.engineer.forget(key)
@@ -616,7 +631,12 @@ def main():
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='race-engineer')
     ai_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='race-engineer-ai')
     try:
-        service = DesktopService(args.data_dir, args.port)
+        try:
+            library = prepare_library(args.data_dir)
+        except (OSError, sqlite3.Error) as error:
+            send({'fatal': f'vroom could not move your drive library ({error}). Nothing was deleted. Your drives are still in {args.data_dir}.'})
+            return
+        service = DesktopService(library, args.port, home=args.data_dir)
         send({'ready': True})
         for line in sys.stdin:
             request = None
