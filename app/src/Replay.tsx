@@ -17,6 +17,8 @@ type Props = {
   startAt?: number;
   moments?: ReplayMoment[];
   actions?: ReactNode;
+  /** Race review: only the stage, transport and traces; the page around it shows the rest. */
+  compact?: boolean;
   onPositionChange?: (time: number) => void;
   seekRequest?: { time: number };
   route?: ReactNode | ((time: number, seek: (time: number) => void) => ReactNode);
@@ -33,7 +35,7 @@ function setMediaTime(media: HTMLVideoElement | null, relative: number) {
   }
 }
 
-export function Replay({ drive, custom, range, startAt, moments, actions, onPositionChange, seekRequest, route, hideRoute }: Props) {
+export function Replay({ drive, custom, range, startAt, moments, actions, onPositionChange, seekRequest, route, hideRoute, compact }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const offset = drive.clip?.offset ?? 0;
   const start = Math.max(0, range?.start ?? 0);
@@ -278,7 +280,7 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     .map(panel => ({ panel, content: contents[panel] }));
   const menu = <LayoutMenu layout={layout} set={place} available={available} video={showVideo} />;
   const inlineMap = placement('route') === 'main' && map;
-  const inlineMoments = placement('moments') === 'main' && momentsPanel;
+  const inlineMoments = !compact && placement('moments') === 'main' && momentsPanel;
   return <>
     <div className="drive-tools">{actions}{menu}</div>
     <div className={'replay-layout' + (pinned.length ? ' has-pins' : '')}>
@@ -295,8 +297,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     </div>}
     {transport()}
     {placement('trace') === 'main' && contents.trace}
-    {placement('hud') === 'main' && contents.hud}
-    <section className="card session-telemetry">
+    {!compact && placement('hud') === 'main' && contents.hud}
+    {!compact && <section className="card session-telemetry">
       <div className="panel-heading"><h3><Activity size={16} /> Cockpit</h3>
         <button className={'subtle ' + (details ? 'active' : '')} aria-expanded={details} onClick={() => setDetails(!details)}>
           {details ? 'Hide details' : 'Open cockpit'} <ChevronDown size={15} className={details ? 'flipped' : ''} /></button></div>
@@ -307,8 +309,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         {!range && <div><span>Top speed</span><strong>{number(drive.session.max_speed_mph)} <small>mph</small></strong></div>}
         {!range && <div><span>Peak power</span><strong>{number(drive.summary.peak_hp)} <small>hp</small></strong></div>}
       </div>
-    </section>
-    {details && <div className="replay-cockpit">
+    </section>}
+    {!compact && details && <div className="replay-cockpit">
       <Cockpit point={current} sample={sample} trail={sample ? telemetry.slice(Math.max(0, recentIndex - 18), recentIndex)
         .filter(entry => time - entry.elapsed_seconds <= 2) : []} />
       <WheelDetails current={hudSample ?? sample} />

@@ -1,0 +1,59 @@
+import { useEffect, useState } from 'react';
+import { call, type EngineerAi, type Run } from './model';
+import { Evidence, type Report } from './RaceEngineer';
+import './engineer.css';
+
+type Turn = { question: string; result?: Report; error?: string };
+const suggestions = ['Where did I lose time?', 'What should I fix first?', 'How have I improved?', 'What is my theoretical best?'];
+
+/** The race engineer conversation, sized to sit beside the replay. */
+export function EngineerChat({ run, reference, scope, revision, debrief, seek }: {
+  run: Run; reference?: Run; scope: string; revision: number; debrief?: Report; seek: (time: number) => void;
+}) {
+  const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
+  const [question, setQuestion] = useState('');
+  const [pending, setPending] = useState(false);
+  const [conversation, setConversation] = useState<{ key: string; turns: Turn[] }>();
+  const [assistant, setAssistant] = useState<EngineerAi>();
+  useEffect(() => {
+    let active = true;
+    void call<EngineerAi>('engineerAi').then(value => { if (active) setAssistant(value); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const turns = conversation?.key === key ? conversation.turns : [];
+  async function ask(text: string) {
+    text = text.trim();
+    if (!text || pending) return;
+    // Earlier answers give the model context for follow-ups like "and the next corner?"
+    const history = turns.flatMap(turn => turn.result ? [{ role: 'user', text: turn.question }, { role: 'assistant', text: turn.result.text }] : []);
+    setConversation({ key, turns: [...turns, { question: text }] });
+    setQuestion('');
+    setPending(true);
+    let answered: Turn;
+    try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history) }; }
+    catch (error) { answered = { question: text, error: String((error as Error)?.message ?? error) }; }
+    setConversation({ key, turns: [...turns, answered] });
+    setPending(false);
+  }
+  return <section className="engineer eng-chat" aria-label="Race engineer">
+    <header className="eng-chat-head"><h2>Race engineer</h2>
+      <span className="eng-ai-status" role="status"><span className={assistant?.active ? 'on' : ''} />
+        {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
+          : 'Built-in answers' : 'Checking…'}</span></header>
+    <div className="eng-thread" aria-live="polite">
+      {!turns.length && (debrief ? <div className="eng-turn"><Evidence report={debrief} seek={seek} /></div>
+        : <p className="eng-muted">Reading your telemetry…</p>)}
+      {turns.map((turn, i) => <div className="eng-turn" key={i}><p className="eng-asked">{turn.question}</p>
+        {turn.result ? <><Evidence report={turn.result} seek={seek} /><small className="eng-muted">{turn.result.provider}
+          {turn.result.tools?.length ? ` · checked ${turn.result.tools.map(name => name.replaceAll('_', ' ')).join(', ')}` : ''}</small></>
+          : turn.error ? <p role="alert" className="loss">{turn.error}</p> : <p className="eng-muted eng-thinking">Reading your telemetry…</p>}</div>)}
+    </div>
+    {!turns.length && <div className="eng-suggestions">
+      {suggestions.map(text => <button key={text} disabled={pending} onClick={() => void ask(text)}>{text}</button>)}</div>}
+    <form onSubmit={event => { event.preventDefault(); void ask(question); }}><input value={question} maxLength={500}
+      placeholder={turns.length ? 'Ask a follow-up' : 'Ask about this race'} aria-label="Question for the race engineer"
+      onChange={event => setQuestion(event.target.value)} />
+      <button disabled={pending || !question.trim()} className="eng-action">{pending ? 'Thinking…' : 'Ask'}</button></form>
+    {turns.length > 0 && <button type="button" disabled={pending} className="eng-action eng-new-chat" onClick={() => setConversation(undefined)}>New chat</button>}
+  </section>;
+}

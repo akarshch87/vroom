@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MapPin, Play, Pause, Radio } from 'lucide-react';
-import { call, classPI, clock, delta, number, raceDate, type EngineerAi, type Run } from './model';
+import { call, classPI, clock, delta, number, raceDate, type Run } from './model';
 import { CourseMap, Traces } from './EngineerPlots';
 import './engineer.css';
 
@@ -9,12 +9,11 @@ type Vehicle = { drivetrain: number | null; cylinders: number | null; category: 
   idle: number | null; peak_rpm: number; peak_power: number; peak_torque: number; peak_boost: number; top_speed: number };
 export type Meter = [number, number, number, number, number, number, number, number, number];
 export type Bend = { number: number; start: number; end: number; apex: number; kind: string; angle: number };
-type Note = { label: string; change: number | null; unit: string; confidence: string };
-type Report = { text: string; provider: string; grounded?: boolean; tools?: string[];
+export type Note = { label: string; change: number | null; unit: string; confidence: string };
+export type Report = { text: string; provider: string; grounded?: boolean; tools?: string[];
   evidence: { label: string; time: number; detail: string; notes: Note[] }[] };
-type Turn = { question: string; result?: Report; error?: string };
 type Metrics = Record<string, number | boolean | null> & { valid: boolean; start: number; seconds: number };
-type Split = { start: number; end: number; number: number; corner: number | null; current: Metrics | null; reference: Metrics | null;
+export type Split = { start: number; end: number; number: number; corner: number | null; current: Metrics | null; reference: Metrics | null;
   delta: number | null; evidence: Note[] };
 type Source = { key: string; session: string; start: number; seconds: number; config: Setup };
 export type Analysis = { status: null; track: { route: [number, number][]; distance: number[]; corners: Bend[] };
@@ -30,8 +29,9 @@ export type Analysis = { status: null; track: { route: [number, number][]; dista
     clusters: { score: number; clusters: { label: string; count: number }[] } | null;
     predictions: { corner: number; seconds: number; measured: number; start: number; largest_effect: string }[];
     anomalies: { corner: number; metric: string; value: number; median: number; start: number }[] } };
-const tabs = ['Overview', 'Corner explorer', 'Comparison', 'Theoretical best', 'Race engineer', 'Driver profile'] as const;
-const title = (row: Split) => row.corner ? `Turn ${row.corner}` : `Straight ${row.number}`;
+// The debrief, conversation and headline numbers live beside the replay in the race review.
+const tabs = ['Corner explorer', 'Comparison', 'Theoretical best', 'Driver profile'] as const;
+export const title = (row: Split) => row.corner ? `Turn ${row.corner}` : `Straight ${row.number}`;
 const time = (seconds: number | null) => seconds == null ? '—' : clock(seconds, true);
 const setup = (value: Setup | null) => value ? classPI(value[1], value[2]) || 'PI unavailable' : 'Setup unavailable';
 const gap = (value: number | null) => <strong className={value == null || Math.abs(value) < .005 ? '' : value < 0 ? 'gain' : 'loss'}>
@@ -51,7 +51,7 @@ function measurement(value: number | boolean | null | undefined, unit = '') {
   if (typeof value === 'boolean') return value ? 'Observed' : 'None observed';
   return number(value * (unit === 'mph' ? 2.236936 : unit === '%' || unit === 'cm' ? 100 : 1), 2) + (unit ? ` ${unit}` : '');
 }
-function Evidence({ report, seek }: { report: Report; seek: (time: number) => void }) {
+export function Evidence({ report, seek }: { report: Report; seek: (time: number) => void }) {
   return <div className="eng-debrief"><p>{report.text}</p>{report.evidence.length > 0 && <details open>
     <summary>Supporting telemetry</summary>{report.evidence.map(item => <div key={item.label} className="eng-evidence">
       <button className="eng-row" onClick={() => seek(item.time)}><b>{item.label}</b><span>{item.detail}</span><ArrowUpRight size={14} /></button>
@@ -59,11 +59,12 @@ function Evidence({ report, seek }: { report: Report; seek: (time: number) => vo
     </div>)}</details>}</div>;
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime }: {
+export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, onAnalysis }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
   openDrive: (session: string, time: number) => void; revision: number; replayTime: number;
+  onAnalysis?: (analysis: Analysis | undefined, scope: string) => void;
 }) {
-  const [tab, setTab] = useState<typeof tabs[number]>('Overview');
+  const [tab, setTab] = useState<typeof tabs[number]>('Corner explorer');
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
   const [turn, setTurn] = useState(1);
@@ -71,15 +72,12 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const [trace, setTrace] = useState<'pace' | 'inputs'>('pace');
   const [playing, setPlaying] = useState(false);
   const [ghostClock, setGhostClock] = useState<number | null>(null);
-  const [question, setQuestion] = useState('');
-  const [pending, setPending] = useState(false);
-  const [conversation, setConversation] = useState<{ key: string; turns: Turn[] }>();
-  const [assistant, setAssistant] = useState<EngineerAi>();
   const [loaded, setLoaded] = useState<{ key: string; result: Analysis | { status: string } }>();
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const result = loaded?.key === key ? loaded.result : undefined;
   const data = result?.status === null ? result : undefined;
   const duration = data?.ideal?.estimate;
+  useEffect(() => { onAnalysis?.(data, scope); }, [data, scope, onAnalysis]);
   const timed = useMemo(() => (data?.current ?? []).flatMap((sample, i) => sample ? [{ index: i, time: sample[4] }] : []), [data]);
   useEffect(() => {
     if (!timed.length) return;
@@ -111,38 +109,14 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     handle = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(handle);
   }, [playing, duration, tab]);
-  const differences = useMemo(() => (data?.splits ?? []).filter(row => row.delta != null && Math.abs(row.delta) > .04)
-    .sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!)).slice(0, 5), [data]);
-  useEffect(() => {
-    if (tab !== 'Race engineer') return;
-    let active = true;
-    void call<EngineerAi>('engineerAi').then(value => { if (active) setAssistant(value); }).catch(() => {});
-    return () => { active = false; };
-  }, [tab]);
-  const turns = conversation?.key === key ? conversation.turns : [];
-  async function ask(text: string) {
-    text = text.trim();
-    if (!text || pending) return;
-    // Earlier answers give the model context for follow-ups like "and the next corner?"
-    const history = turns.flatMap(turn => turn.result ? [{ role: 'user', text: turn.question }, { role: 'assistant', text: turn.result.text }] : []);
-    const asked = [...turns, { question: text }];
-    setConversation({ key, turns: asked });
-    setQuestion('');
-    setPending(true);
-    let answered: Turn;
-    try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history) }; }
-    catch (error) { answered = { question: text, error: String((error as Error)?.message ?? error) }; }
-    setConversation({ key, turns: [...turns, answered] });
-    setPending(false);
-  }
-  if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Race engineer</h2>
+  if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Detailed analysis</h2>
     <p>{result?.status ?? 'Mapping saved telemetry…'}</p></section>;
 
   const corner = tab === 'Corner explorer' ? data.track.corners.find(item => item.number === turn) ?? data.track.corners[0] : undefined;
   const split = corner && data.splits.find(row => row.corner === corner.number);
   const ideal = data.ideal;
   const isIdeal = tab === 'Theoretical best';
-  const hasMap = tab !== 'Race engineer' && tab !== 'Driver profile';
+  const hasMap = tab !== 'Driver profile';
   const selected = Math.max(corner?.start ?? 0, Math.min(corner?.end ?? data.current.length - 1, cursor));
   const selectedPoint = data.current[selected];
   const replay = (t: number) => seek(t, true);
@@ -159,7 +133,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
       point(row.start);
     }}><span>{title(row)}</span><span>{row.current?.valid ? seconds(row.current.seconds) : 'Incomplete data'}</span>{gap(row.delta)}<ChevronRight size={14} /></button>);
   return <section className="engineer" aria-label="Race Engineer workspace">
-    <header className="eng-head"><div><h2>Race engineer</h2><p className="eng-car">{run.car_name ?? (run.car == null ? 'Unknown car' : `Car ${run.car}`)}
+    <header className="eng-head"><div><h2>Detailed analysis</h2><p className="eng-car">{run.car_name ?? (run.car == null ? 'Unknown car' : `Car ${run.car}`)}
       {data.config && <span className="eng-class-pi">{setup(data.config)}</span>}</p></div>
       <span><Radio size={14} /> {number(data.coverage * 100)}% route coverage</span></header>
     <nav className="eng-nav" aria-label="Analysis views">{tabs.map(item => <button key={item} aria-pressed={tab === item}
@@ -168,8 +142,6 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
       Different vehicle or performance index. {setup(data.config)} / {setup(data.reference_config)}</p>}
     {data.comparison && data.finish == null && <p className="eng-notice">A reliable full-route alignment is needed to compare finishes.</p>}
     {data.residual != null && Math.abs(data.residual) > .05 && <p className="eng-notice">{seconds(Math.abs(data.residual))} of the finish gap falls in splits with incomplete telemetry.</p>}
-    {tab === 'Overview' && <div className="eng-summary"><div><span>Race time</span><strong>{time(data.elapsed)}</strong></div>
-      <div><span>Gap to reference</span>{gap(data.finish)}</div><div><span>Compatible sector best</span><strong>{time(ideal?.estimate ?? null)}</strong></div></div>}
     {hasMap && <div className="eng-grid"><div>
       {tab === 'Corner explorer' && <label className="eng-select">Corner<select value={corner?.number ?? ''} onChange={e => {
         const next = data.track.corners.find(item => item.number === +e.target.value);
@@ -184,13 +156,10 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
           select={point} marker={marker} ghostClock={ghostClock} />
         <div className="eng-toolbar eng-map-foot"><span>{isIdeal ? 'Gold · synthetic ghost' : data.comparison ? 'Blue · reference line' : 'Red to green · speed'}</span>
           <button className="eng-action" disabled={!selectedPoint} onClick={() => selectedPoint && replay(selectedPoint[4])}>Open in replay <ArrowUpRight size={14} /></button></div></div>
-      {tab !== 'Overview' && <><div className="eng-toolbar eng-trace-head"><span>Telemetry traces</span><div className="eng-toggle">
+      {<><div className="eng-toolbar eng-trace-head"><span>Telemetry traces</span><div className="eng-toggle">
         <button aria-pressed={trace === 'pace'} onClick={() => setTrace('pace')}>Pace</button><button aria-pressed={trace === 'inputs'} onClick={() => setTrace('inputs')}>Inputs</button></div></div>
         <Traces data={data} cursor={selected} corner={corner} mode={trace} ideal={isIdeal} select={point} /></>}
     </div><div className="eng-side">
-      {tab === 'Overview' && <><h3>Debrief</h3><Evidence report={data.debrief} seek={replay} /><h3>Largest split differences</h3>
-        {differences.length ? rows(differences) : <p className="eng-muted">A comparable reference reveals where you gained or lost time.</p>}
-        <VehicleDetails data={data} reference={reference} /></>}
       {tab === 'Comparison' && <><h3>Sector timing</h3>{rows(data.splits)}<VehicleDetails data={data} reference={reference} /></>}
       {tab === 'Corner explorer' && <><h3>{corner ? `Turn ${corner.number} · ${corner.kind}` : 'Corner measurements'}</h3>
         {split?.current ? <><p>{gap(split.delta)}</p><table className="eng-table"><thead><tr><th>Measurement</th><th>Attempt</th><th>Reference</th></tr></thead>
@@ -207,26 +176,6 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
               <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
           })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</>}
     </div></div>}
-    {tab === 'Race engineer' && <div className="eng-question">
-      <div className="eng-ai-status" role="status"><span className={assistant?.active ? 'on' : ''} />
-        {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
-          : `Built-in answers · ${assistant.message ?? 'No AI model available.'}` : 'Checking for an AI model…'}</div>
-      <div className="eng-thread" aria-live="polite">
-        {!turns.length && <div className="eng-turn"><Evidence report={data.debrief} seek={replay} /></div>}
-        {turns.map((turn, i) => <div className="eng-turn" key={i}><p className="eng-asked">{turn.question}</p>
-          {turn.result ? <><Evidence report={turn.result} seek={replay} /><small className="eng-muted">{turn.result.provider}
-            {turn.result.tools?.length ? ` · checked ${turn.result.tools.map(name => name.replaceAll('_', ' ')).join(', ')}` : ''}</small></>
-            : turn.error ? <p role="alert" className="loss">{turn.error}</p> : <p className="eng-muted eng-thinking">Reading your telemetry…</p>}</div>)}
-      </div>
-      {!turns.length && <div className="eng-suggestions">
-        {['Where did I lose time?', 'What should I fix first?', 'How have I improved?', 'What is my theoretical best?'].map(text =>
-          <button key={text} disabled={pending} onClick={() => void ask(text)}>{text}</button>)}</div>}
-      <form onSubmit={event => { event.preventDefault(); void ask(question); }}><input value={question} maxLength={500}
-        placeholder={turns.length ? 'Ask a follow-up' : 'Ask about a turn, your braking, or how to go faster'} aria-label="Question for the race engineer"
-        onChange={event => setQuestion(event.target.value)} />
-        <button disabled={pending || !question.trim()} className="eng-action">{pending ? 'Thinking…' : 'Ask'}</button>
-        {turns.length > 0 && <button type="button" disabled={pending} className="eng-action" onClick={() => setConversation(undefined)}>New chat</button>}</form>
-    </div>}
     {tab === 'Driver profile' && <Profile data={data} seek={replay} />}
   </section>;
 }
