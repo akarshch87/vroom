@@ -19,5 +19,6 @@ export function Linked({ text, to }: { text: string; to: LinkTargets }) {
     last = match.index! + whole.length;
   }
   parts.push(text.slice(last));
-  return <>{parts}</>;
+  // One inline wrapper, so a list item laid out as flex or grid still reads as a single sentence.
+  return <span className="linked-text">{parts}</span>;
 }
