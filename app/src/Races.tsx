@@ -3,7 +3,7 @@ import { ArrowUpRight, Download } from 'lucide-react';
 import { EngineerChat } from './EngineerChat';
 import { HistoricalResults } from './HistoricalResults';
 import { RaceEngineer, type Analysis } from './RaceEngineer';
-import { channelNames, type Channel } from './EngineerPlots';
+import { readChannels, type Channel } from './EngineerPlots';
 import { Replay } from './Replay';
 import { RouteMap } from './RouteMap';
 import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints,
@@ -18,9 +18,23 @@ type CompareMode = 'best' | 'previous' | 'manual';
 type ViewMode = 'auto' | 'stacked' | 'split';
 type View = { mode: ViewMode; map: boolean; corner: boolean; traces: boolean; engineer: boolean; more: boolean; channels: Channel[] };
 const viewKey = 'vroom.race-view';
-const defaultView: View = { mode: 'auto', map: true, corner: true, traces: true, engineer: true, more: true, channels: ['speed', 'inputs', 'gap'] };
+const defaultView: View = { mode: 'auto', map: true, corner: true, traces: true, engineer: true, more: true, channels: readChannels(undefined) };
 function readView(): View {
-  try { return { ...defaultView, ...JSON.parse(localStorage.getItem(viewKey) ?? '{}') }; } catch { return defaultView; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(viewKey) ?? '{}');
+    return { ...defaultView, ...saved, channels: readChannels(saved.channels) };
+  } catch { return defaultView; }
+}
+function useWide() {
+  const query = '(min-width: 1400px)';
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const change = () => setWide(media.matches);
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  return wide;
 }
 const panelNames = { map: 'Track map', corner: 'Corner details', traces: 'Traces', engineer: 'Race engineer', more: 'Sectors, best and profile' } as const;
 
@@ -36,12 +50,6 @@ function ViewMenu({ view, set, video }: { view: View; set: (next: View) => void;
         {(Object.keys(panelNames) as (keyof typeof panelNames)[]).map(panel => <label key={panel}>
           <input type="checkbox" checked={view[panel]} onChange={() => set({ ...view, [panel]: !view[panel] })} />{panelNames[panel]}</label>)}
       </fieldset>
-      {view.traces && <fieldset><legend>Trace channels</legend>
-        {(Object.keys(channelNames) as Channel[]).map(channel => <label key={channel}>
-          <input type="checkbox" checked={view.channels.includes(channel)} onChange={() => set({ ...view,
-            channels: view.channels.includes(channel) ? view.channels.filter(item => item !== channel)
-              : (Object.keys(channelNames) as Channel[]).filter(item => item === channel || view.channels.includes(item)) })} />{channelNames[channel]}</label>)}
-      </fieldset>}
     </div>
   </details>;
 }
@@ -117,6 +125,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const [result, setResult] = useState<{ key: string; data?: Comparison }>();
   const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string; failed?: string }>({ scope: 'car' });
   const [view, setViewState] = useState(readView);
+  const wide = useWide();
   const top = useRef<HTMLDivElement>(null);
   const setView = (next: View) => {
     setViewState(next);
@@ -172,6 +181,9 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const personalBest = run.comparable && best?.key === run.key && (references?.length ?? 0) > 0;
   const ordered = [...group.runs].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
   const hasVideo = Boolean(run.video && drive?.clip);
+  // Side by side, the engineer sits under the video; stacked, it follows the analysis.
+  const side = hasVideo && (view.mode === 'split' || view.mode === 'auto' && wide);
+  const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />;
   // Without the engineer's course model there is nothing to draw corners on, so fall back to the recorded route map.
   const fallback = Boolean(analysis.failed);
   const status = !run.comparable ? run.status === 'restarted' ? 'Restarted, so there is no finish to compare.' : 'No finish was detected for this attempt.'
@@ -210,7 +222,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
     {(status || exportState) && <p className="race-status" role="status">{status}{exportState && ' ' + (exportState.state === 'running' ? 'Exporting ghost replay…'
       : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message)}</p>}
 
-    <div ref={top} className={'race-workspace mode-' + (hasVideo ? view.mode : 'stacked') + (hasVideo ? ' has-video' : '')}>
+    <div ref={top} className={'race-workspace mode-' + (hasVideo ? view.mode : 'stacked') + (hasVideo ? ' has-video' : '') + (side ? ' side' : '')}>
       <div className="race-video">{replayDrive ? <Replay compact stageOnly={!fallback} drive={replayDrive} custom={custom} range={range} moments={moments}
         seekRequest={requested} onPositionChange={reportPosition} onSample={setNow}
         route={fallback ? (time, seekTo) => <section className="stage-card">
@@ -218,11 +230,13 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
             differences={comparison ? gaps : undefined} custom={custom} resampled={!!comparison || !recordedRoute.length}
             ghostMode={ghostMode} setGhostMode={setGhostMode}
             time={time - range.start} otherTime={ghostClock(time - range.start)} seek={offset => seekTo(range.start + offset)} />
-        </section> : undefined} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}</div>
+        </section> : undefined} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}
+        {view.engineer && side && chat}</div>
       <div className="race-analysis">
         <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
-          now={now} panels={view} onAnalysis={onAnalysis} seek={seek} />
-        {view.engineer && <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />}
+          now={now} panels={view} onAnalysis={onAnalysis} seek={seek} telemetry={drive?.telemetry}
+          setChannels={channels => setView({ ...view, channels })} />
+        {view.engineer && !side && chat}
       </div>
     </div>
   </div>;

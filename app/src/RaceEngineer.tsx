@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MapPin, Play, Pause } from 'lucide-react';
 import { call, classPI, clock, delta, number, raceDate, type Run, type Sample } from './model';
-import { CourseMap, LapTraces, Traces, type Channel } from './EngineerPlots';
+import { CourseMap, LapTraces, Traces, channelNames, channelOrder, traceSpans, type Channel } from './EngineerPlots';
 import './engineer.css';
 
 export type Setup = [number, number, number];
@@ -86,17 +86,26 @@ function cornerRows(current: Metrics | null | undefined, reference: Metrics | nu
   ];
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis }: {
+export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
   openDrive: (session: string, time: number) => void; revision: number; replayTime: number; now?: Sample;
   panels: AnalysisPanels & { channels: Channel[] };
   onAnalysis?: (analysis: Analysis | undefined, scope: string, status?: string) => void;
+  /** Your drive's recorded telemetry, for the RPM, gear, power and slip traces. */
+  telemetry?: Sample[];
+  setChannels?: (channels: Channel[]) => void;
 }) {
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
   const [turn, setTurn] = useState(1);
   const [mapMode, setMapMode] = useState<'speed' | 'delta'>('speed');
   const [zoom, setZoom] = useState(false);
+  const [span, setSpanState] = useState(() => {
+    const saved = Number(localStorage.getItem('vroom.trace-span'));
+    return traceSpans.includes(saved) ? saved : 400;
+  });
+  const setSpan = (next: number) => { setSpanState(next); setZoom(false); localStorage.setItem('vroom.trace-span', String(next)); };
+  const spanIndex = traceSpans.indexOf(span);
   const [section, setSection] = useState<string>();
   const [playing, setPlaying] = useState(false);
   const [ghostClock, setGhostClock] = useState<number | null>(null);
@@ -203,12 +212,27 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
               <td>{measurement(split.reference?.[key], unit)}</td></tr>)}</tbody></table></details>}
       </aside>}
     </div>}
-    {panels.traces && panels.channels.length > 0 && <section className="analysis-traces" aria-label="Traces by distance">
+    {panels.traces && <section className="analysis-traces" aria-label="Traces by distance">
       <header><h2 className="rail-title">Traces · you vs ghost, by distance</h2>
-        <div className="eng-toggle"><button aria-pressed={!zoom} onClick={() => setZoom(false)}>Whole lap</button>
-          <button aria-pressed={zoom} disabled={!corner} onClick={() => setZoom(true)}>Turn {corner?.number ?? ''} only</button></div></header>
-      <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} select={point} selectCorner={marker} />
-      <p className="eng-muted">Solid is you, dashed is the ghost. Shaded bands are corners. Click anywhere to move the replay there.</p>
+        <div className="trace-zoom">
+          <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
+            onClick={() => setSpan(traceSpans[Math.min(traceSpans.length - 1, spanIndex + 1)])}>−</button>
+          <output>{zoom ? `Turn ${corner?.number}` : span ? `${number(span)} m` : 'Whole lap'}</output>
+          <button type="button" className="quiet" aria-label="Zoom in" disabled={!zoom && spanIndex === 0}
+            onClick={() => setSpan(zoom ? span || traceSpans[2] : traceSpans[Math.max(0, spanIndex - 1)])}>+</button>
+          <div className="eng-toggle">
+            <button aria-pressed={!zoom && span > 0} onClick={() => setSpan(span || traceSpans[2])}>Follow</button>
+            <button aria-pressed={!zoom && span === 0} onClick={() => setSpan(0)}>Whole lap</button>
+            <button aria-pressed={zoom} disabled={!corner} onClick={() => setZoom(true)}>Turn {corner?.number ?? ''}</button>
+          </div>
+        </div></header>
+      <div className="trace-channels" role="group" aria-label="Trace channels">{channelOrder.map(channel => <label key={channel}>
+        <input type="checkbox" checked={panels.channels.includes(channel)} disabled={!setChannels || (channel === 'gap' && !data.comparison)}
+          onChange={() => setChannels?.(panels.channels.includes(channel) ? panels.channels.filter(item => item !== channel)
+            : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
+      {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
+        telemetry={telemetry} select={point} selectCorner={marker} />}
+      <p className="eng-muted">Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. Click a trace to move the replay there.</p>
     </section>}
     {panels.more && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>

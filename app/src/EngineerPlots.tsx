@@ -1,5 +1,6 @@
 import { useMemo, type MouseEvent } from 'react';
-import { delta, number } from './model';
+import { delta, number, type Sample } from './model';
+import { wheels } from './Telemetry';
 import type { Analysis, Bend, Meter } from './RaceEngineer';
 
 function steps(first: number, last: number, limit = 900) {
@@ -191,73 +192,164 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
   ])}</div><input type="range" className="eng-range" min={first} max={last} value={cursor} aria-label="Seek by course distance" onChange={e => select(+e.target.value)} /></>;
 }
 
-export type Channel = 'speed' | 'inputs' | 'steering' | 'gap';
-export const channelNames: Record<Channel, string> = { speed: 'Speed', inputs: 'Throttle / brake', steering: 'Steering', gap: 'Time gap' };
+export type Channel = 'speed' | 'throttle' | 'brake' | 'steering' | 'rpm' | 'gear' | 'power' | 'slip' | 'gap';
+export const channelNames: Record<Channel, string> = { speed: 'Speed', throttle: 'Throttle', brake: 'Brake', steering: 'Steering',
+  rpm: 'RPM', gear: 'Gear', power: 'Power', slip: 'Tire slip', gap: 'Time gap' };
+export const channelOrder = Object.keys(channelNames) as Channel[];
+/** Channels recorded for your attempt only: the ghost's full telemetry isn't loaded. */
+const ownOnly: Channel[] = ['rpm', 'gear', 'power', 'slip'];
+/** Older saved views used one combined inputs lane. */
+export function readChannels(saved: unknown): Channel[] {
+  if (!Array.isArray(saved)) return ['speed', 'throttle', 'brake', 'gap'];
+  const names = saved.flatMap(item => item === 'inputs' ? ['throttle', 'brake'] : [item]);
+  return channelOrder.filter(channel => names.includes(channel));
+}
 
-/** Stacked lanes plotted by course distance, you against the ghost, with every corner shaded. */
-export function LapTraces({ data, cursor, corner, channels, select, selectCorner }: { data: Analysis; cursor: number; corner?: Bend;
-  channels: Channel[]; select: (index: number) => void; selectCorner: (bend: Bend) => void }) {
+/** Zoom levels in metres of track shown around the cursor; 0 is the whole lap. */
+export const traceSpans = [100, 200, 400, 800, 1600, 0];
+
+function sampleAt(rows: Sample[], time: number) {
+  let low = 0, high = rows.length - 1;
+  if (high < 0 || time < rows[0].elapsed_seconds - 1 || time > rows[high].elapsed_seconds + 1) return undefined;
+  while (high - low > 1) {
+    const middle = (low + high) >>> 1;
+    if (rows[middle].elapsed_seconds <= time) low = middle; else high = middle;
+  }
+  return Math.abs(rows[low].elapsed_seconds - time) <= Math.abs(rows[high].elapsed_seconds - time) ? rows[low] : rows[high];
+}
+const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const slipOf = (row?: Sample) => {
+  if (!row) return null;
+  const values = wheels.map(([wheel]) => finite(row['tire_combined_slip_' + wheel])).filter((value): value is number => value != null);
+  return values.length ? Math.max(...values.map(Math.abs)) : null;
+};
+
+/**
+ * Stacked lanes plotted by course distance, you against the ghost, with every corner shaded.
+ * With a span the view follows the replay: the cursor stays in the middle and the lap scrolls under it.
+ */
+export function LapTraces({ data, cursor, corner, channels, span, telemetry, select, selectCorner }: { data: Analysis; cursor: number; corner?: Bend;
+  channels: Channel[]; span: number; telemetry?: Sample[]; select: (index: number) => void; selectCorner: (bend: Bend) => void }) {
   const distance = data.track.distance;
-  const first = corner ? Math.max(0, corner.start - 8) : 0;
-  const last = corner ? Math.min(distance.length - 1, corner.end + 8) : distance.length - 1;
-  const indices = steps(first, last, 800);
+  const total = distance.length - 1;
   const width = 1000;
-  const span = Math.max(1, distance[last] - distance[first]);
-  const x = (i: number) => (distance[i] - distance[first]) / span * width;
-  const path = (read: (i: number) => number | null, low: number, high: number, height: number) => {
+  // Your own telemetry, looked up once per course point by the drive clock.
+  const own = useMemo(() => telemetry?.length ? data.current.map(meter => meter ? sampleAt(telemetry, meter[4]) : undefined) : [],
+    [data, telemetry]);
+  const read: Record<Channel, (meters: (Meter | null)[], i: number) => number | null> = {
+    speed: (rows, i) => rows[i]?.[3] ?? null,
+    throttle: (rows, i) => rows[i]?.[6] ?? null,
+    brake: (rows, i) => rows[i]?.[5] ?? null,
+    steering: (rows, i) => rows[i]?.[7] ?? null,
+    rpm: (rows, i) => rows === data.current ? finite(own[i]?.rpm) : null,
+    gear: (rows, i) => rows === data.current ? finite(own[i]?.gear) : null,
+    power: (rows, i) => rows === data.current ? (finite(own[i]?.power_w) == null ? null : own[i]!.power_w / 745.7) : null,
+    slip: (rows, i) => rows === data.current ? slipOf(own[i]) : null,
+    gap: (_rows, i) => data.comparison ? data.curve[i] ?? null : null,
+  };
+  // Scales come from the whole lap so lines don't jump as the view scrolls.
+  const ranges = useMemo(() => {
+    const extent = (channel: Channel, rows: (Meter | null)[][]) => {
+      let low = Infinity, high = -Infinity;
+      for (const meters of rows) for (let i = 0; i <= total; i++) {
+        const value = read[channel](meters, i);
+        if (value != null) { low = Math.min(low, value); high = Math.max(high, value); }
+      }
+      return Number.isFinite(low) ? [low, high] : null;
+    };
+    const both = [data.current, data.reference];
+    const speed = extent('speed', both), rpm = extent('rpm', [data.current]), gear = extent('gear', [data.current]);
+    const power = extent('power', [data.current]), slip = extent('slip', [data.current]), gap = extent('gap', [data.current]);
+    const gapSize = Math.max(.1, Math.abs(gap?.[0] ?? 0), Math.abs(gap?.[1] ?? 0));
+    return {
+      speed: [0, Math.max(1, speed?.[1] ?? 1)], throttle: [0, 1], brake: [0, 1], steering: [-1, 1],
+      rpm: rpm ? [0, Math.max(1, rpm[1])] : null, gear: gear ? [0, Math.max(1, gear[1]) + .5] : null,
+      power: power ? [Math.min(0, power[0]), Math.max(1, power[1])] : null, slip: slip ? [0, Math.max(1, Math.min(3, slip[1]))] : null,
+      gap: gap ? [-gapSize, gapSize] : null,
+    } as Record<Channel, number[] | null>;
+  }, [data, own]);
+
+  // The window: a corner, the whole lap, or a stretch of track centred on the cursor.
+  const follow = !corner && span > 0;
+  const centre = distance[cursor] ?? 0;
+  const from = corner ? distance[Math.max(0, corner.start - 8)] : follow ? centre - span / 2 : distance[0];
+  const to = corner ? distance[Math.min(total, corner.end + 8)] : follow ? centre + span / 2 : distance[total];
+  const indexAtDistance = (target: number) => {
+    let low = 0, high = total;
+    while (high - low > 1) { const middle = (low + high) >>> 1; if (distance[middle] <= target) low = middle; else high = middle; }
+    return low;
+  };
+  const first = Math.max(0, indexAtDistance(from) - 1), last = Math.min(total, indexAtDistance(to) + 1);
+  const indices = steps(first, last, 900);
+  const x = (i: number) => (distance[i] - from) / Math.max(1, to - from) * width;
+  const path = (channel: Channel, meters: (Meter | null)[], height: number) => {
+    const [low, high] = ranges[channel]!;
     let connected = false;
     return indices.map(i => {
-      const value = read(i);
-      const segment = value == null ? '' : coordinate(x(i), 4 + (high - value) / (high - low || 1) * (height - 8), connected);
+      const value = read[channel](meters, i);
+      const segment = value == null ? '' : coordinate(x(i), 4 + (high - Math.max(low, Math.min(high, value))) / (high - low || 1) * (height - 8), connected);
       connected = value != null;
       return segment;
     }).join('');
   };
   const pick = (event: MouseEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const px = (event.clientX - box.left) / box.width * width;
-    let a = first, b = last;
-    while (b - a > 1) { const mid = (a + b) >>> 1; if (x(mid) <= px) a = mid; else b = mid; }
-    select(Math.abs(px - x(a)) < Math.abs(px - x(b)) ? a : b);
+    const target = from + (event.clientX - box.left) / box.width * (to - from);
+    const a = indexAtDistance(target), b = Math.min(total, a + 1);
+    select(Math.abs(distance[a] - target) <= Math.abs(distance[b] - target) ? a : b);
   };
-  const bends = data.track.corners.filter(bend => bend.end >= first && bend.start <= last);
-  const bands = (height: number) => bends.map(bend => <rect key={bend.number} x={x(Math.max(first, bend.start))} y="0"
-    width={Math.max(1, x(Math.min(last, bend.end)) - x(Math.max(first, bend.start)))} height={height}
-    className={'eng-band' + (corner?.number === bend.number ? ' selected' : '')} />);
-  const max = Math.max(1, ...indices.map(i => Math.max(data.current[i]?.[3] ?? 0, data.reference[i]?.[3] ?? 0)));
-  const extent = Math.max(.1, ...indices.map(i => Math.abs(data.curve[i] ?? 0)));
+  const bends = data.track.corners.filter(bend => distance[bend.end] >= from && distance[bend.start] <= to);
+  const bands = (height: number) => bends.map(bend => <rect key={bend.number} x={x(bend.start)} y="0"
+    width={Math.max(1, x(bend.end) - x(bend.start))} height={height} className={'eng-band' + (corner?.number === bend.number ? ' selected' : '')} />);
+  // Drop corner labels that would sit on top of the previous one.
+  let lastLabel = -Infinity;
+  const labels = bends.filter(bend => {
+    const at = x(bend.apex);
+    if (at < 0 || at > width || at - lastLabel < 34) return false;
+    lastLabel = at;
+    return true;
+  });
   const here = data.current[cursor], there = data.reference[cursor];
   const pct = (value?: number | null) => value == null ? '—' : number(value * 100) + '%';
-  const lanes: Record<Channel, { height: number; value: string; paths: [string, string][] } | null> = {
-    speed: { height: 74, value: here ? `${number(here[3] * 2.236936)} mph${there ? ' · ghost ' + number(there[3] * 2.236936) : ''}` : '—', paths: [
-      ['eng-ref dashed', path(i => data.reference[i]?.[3] ?? null, 0, max, 74)], ['eng-own', path(i => data.current[i]?.[3] ?? null, 0, max, 74)]] },
-    inputs: { height: 58, value: here ? `throttle ${pct(here[6])} · brake ${pct(here[5])}` : '—', paths: [
-      ['eng-throttle dashed', path(i => data.reference[i]?.[6] ?? null, 0, 1, 58)], ['eng-brake dashed', path(i => data.reference[i]?.[5] ?? null, 0, 1, 58)],
-      ['eng-throttle', path(i => data.current[i]?.[6] ?? null, 0, 1, 58)], ['eng-brake', path(i => data.current[i]?.[5] ?? null, 0, 1, 58)]] },
-    steering: { height: 52, value: here ? pct(here[7]) : '—', paths: [
-      ['eng-ref dashed', path(i => data.reference[i]?.[7] ?? null, -1, 1, 52)], ['eng-steer', path(i => data.current[i]?.[7] ?? null, -1, 1, 52)]] },
-    gap: data.comparison ? { height: 58, value: data.curve[cursor] == null ? '—' : delta(data.curve[cursor]!), paths: [
-      ['eng-loss', path(i => data.curve[i] == null ? null : Math.max(0, data.curve[i]!), -extent, extent, 58)],
-      ['eng-gain', path(i => data.curve[i] == null ? null : Math.min(0, data.curve[i]!), -extent, extent, 58)]] } : null,
+  const versus = (mine: string, ghost: string | null) => ghost == null ? mine : `${mine} · ghost ${ghost}`;
+  const value: Record<Channel, string> = {
+    speed: here ? versus(`${number(here[3] * 2.236936)} mph`, there ? number(there[3] * 2.236936) : null) : '—',
+    throttle: here ? versus(pct(here[6]), there ? pct(there[6]) : null) : '—',
+    brake: here ? versus(pct(here[5]), there ? pct(there[5]) : null) : '—',
+    steering: here ? versus(pct(here[7]), there ? pct(there[7]) : null) : '—',
+    rpm: read.rpm(data.current, cursor) == null ? '—' : number(read.rpm(data.current, cursor)!) + ' rpm',
+    gear: read.gear(data.current, cursor) == null ? '—' : String(read.gear(data.current, cursor)),
+    power: read.power(data.current, cursor) == null ? '—' : number(read.power(data.current, cursor)!) + ' hp',
+    slip: read.slip(data.current, cursor) == null ? '—' : number(read.slip(data.current, cursor)!, 2) + ' peak wheel',
+    gap: data.curve[cursor] == null ? '—' : delta(data.curve[cursor]!),
   };
+  const heights: Record<Channel, number> = { speed: 78, throttle: 40, brake: 40, steering: 52, rpm: 52, gear: 40, power: 52, slip: 48, gap: 56 };
+  const style: Record<Channel, string> = { speed: 'eng-own', throttle: 'eng-throttle', brake: 'eng-brake', steering: 'eng-steer',
+    rpm: 'eng-rpm', gear: 'eng-gear', power: 'eng-power', slip: 'eng-slip', gap: '' };
+  const cursorX = x(cursor);
   return <div className="eng-lanes">
     <div className="eng-lane-labels" aria-hidden="true"><span />
-      <div>{bends.map(bend => <button type="button" tabIndex={-1} key={bend.number} style={{ left: (x(bend.apex) / width * 100) + '%' }}
+      <div>{labels.map(bend => <button type="button" tabIndex={-1} key={bend.number} style={{ left: (x(bend.apex) / width * 100) + '%' }}
         className={corner?.number === bend.number ? 'selected' : ''} onClick={() => selectCorner(bend)}>T{bend.number}</button>)}</div></div>
-    {channels.map(channel => {
-      const lane = lanes[channel];
-      if (!lane) return null;
+    {channels.filter(channel => ranges[channel]).map(channel => {
+      const height = heights[channel];
       return <div className="eng-lane" key={channel}>
-        <div className="eng-lane-name"><span>{channelNames[channel]}</span><strong>{lane.value}</strong></div>
-        <svg viewBox={`0 0 ${width} ${lane.height}`} preserveAspectRatio="none" style={{ height: lane.height }} onClick={pick} aria-hidden="true">
-          {bands(lane.height)}
-          {channel === 'gap' && <line x1="0" x2={width} y1={lane.height / 2} y2={lane.height / 2} className="eng-zero" />}
-          {lane.paths.map(([style, d]) => <path key={style} className={style} d={d} />)}
-          {cursor >= first && cursor <= last && <line x1={x(cursor)} x2={x(cursor)} y1="0" y2={lane.height} className="eng-cursor" />}
+        <div className="eng-lane-name"><span>{channelNames[channel]}{ownOnly.includes(channel) && <small> · you</small>}</span><strong>{value[channel]}</strong></div>
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ height }} onClick={pick} aria-hidden="true">
+          {bands(height)}
+          {(channel === 'gap' || channel === 'steering') && <line x1="0" x2={width} y1={height / 2} y2={height / 2} className="eng-zero" />}
+          {channel === 'gap' ? <>
+            <path className="eng-loss" d={path('gap', data.current, height).replace(/,(-?[\d.]+)/g, (_, y) => ',' + Math.min(+y, height / 2).toFixed(2))} />
+            <path className="eng-gain" d={path('gap', data.current, height).replace(/,(-?[\d.]+)/g, (_, y) => ',' + Math.max(+y, height / 2).toFixed(2))} />
+          </> : <>
+            {!ownOnly.includes(channel) && <path className={style[channel] + ' dashed' + (channel === 'speed' ? ' eng-ref' : '')} d={path(channel, data.reference, height)} />}
+            <path className={style[channel]} d={path(channel, data.current, height)} />
+          </>}
+          {cursorX >= 0 && cursorX <= width && <line x1={cursorX} x2={cursorX} y1="0" y2={height} className="eng-cursor" />}
         </svg>
       </div>;
     })}
-    <input type="range" className="eng-range" min={first} max={last} value={Math.max(first, Math.min(last, cursor))}
-      aria-label="Seek by course distance" onChange={event => select(+event.target.value)} />
+    <div className="eng-lane-axis"><span />
+      <div><span>{number(Math.max(0, from))} m</span><span>{number(Math.min(distance[total], to))} m</span></div></div>
   </div>;
 }
