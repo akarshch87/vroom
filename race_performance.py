@@ -1,0 +1,191 @@
+"""Evidence, sector timing and compatible ghosts over a shared reference route."""
+from collections import Counter
+from itertools import pairwise
+from statistics import mean, median
+
+
+WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
+PACKET_FIELDS = ('elapsed_seconds', 'current_race_time_s', 'race_position', 'position_x_m', 'position_y_m',
+                 'position_z_m', 'speed_mps', 'yaw_rad', 'brake', 'throttle', 'steering', 'gear', 'rpm',
+                 'acceleration_x_mps2', 'acceleration_y_mps2', 'acceleration_z_mps2', 'collision_speed_delta_mps',
+                 'collision_mass', 'car_class', 'car_performance_index') + tuple(
+    f'{field}_{wheel}' for field in ('tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m') for wheel in WHEELS)
+
+
+def observations(run, packets):
+    samples = []
+    config = None
+    initial_clock = None
+    for packet in packets:
+        if not packet['race_position'] and packet['current_race_time_s'] == 0 and samples:
+            continue
+        sample = {key: value for key, value in packet.items() if key not in (
+            'current_race_time_s', 'race_position', 'car_class', 'car_performance_index')}
+        if config is None:
+            config = [run.car, packet['car_class'], packet['car_performance_index']]
+            initial_clock = 0 if run.start_seen else packet['current_race_time_s']
+        sample['clock'] = max(samples[-1]['clock'] if samples else 0., packet['current_race_time_s'] - initial_clock)
+        sample['brake'] /= 255
+        sample['throttle'] /= 255
+        sample['steering'] /= 127
+        samples.append(sample)
+    if samples and run.start_seen and samples[0]['elapsed_seconds'] > run.start_seconds:
+        samples.insert(0, dict(samples[0], elapsed_seconds=run.start_seconds, clock=0.))
+    return samples, config
+
+
+def split_measurements(track, aligned, start, end, apex=None, raw=()):
+    segment = aligned['points'][start:end + 1]
+    if not segment or any(row is None for row in segment):
+        return None
+    distance = track['distance']
+    a, b = distance[start], distance[end]
+    points = segment
+    speed = [point['speed_mps'] for point in points]
+    times = [point['clock'] for point in points]
+    valid = b > a and all(not (left < b and right > a) for left, right in aligned['gaps'])
+    # Boundary metrics use spatial crossings. Peaks and durations use recorded packets.
+    raw = raw or points
+    ratio = max(abs(point[f'tire_slip_ratio_{wheel}']) for point in raw for wheel in WHEELS)
+    angle = max(abs(point[f'tire_slip_angle_{wheel}']) for point in raw for wheel in WHEELS)
+    suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
+                     min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
+    brake_at, throttle_at = None, None
+    apex = end if apex is None else apex
+    for i, (left, right) in enumerate(pairwise(points), start + 1):
+        for field, threshold in (('brake', .08), ('throttle', .75)):
+            if left[field] < threshold <= right[field]:
+                position = distance[i - 1] + (distance[i] - distance[i - 1]) * (
+                    threshold - left[field]) / (right[field] - left[field])
+                if field == 'brake' and i <= apex and brake_at is None:
+                    brake_at = position - a
+                if field == 'throttle' and i >= apex and throttle_at is None:
+                    throttle_at = position - a
+    braking = sum(max(0., right['clock'] - left['clock']) for left, right in pairwise(raw)
+                  if (left['brake'] + right['brake']) / 2 >= .08)
+    corrections = sum(1 for a, b, c in zip(points, points[1:], points[2:])
+                      if (b['steering'] - a['steering']) * (c['steering'] - b['steering']) < 0
+                      and min(abs(b['steering'] - a['steering']), abs(c['steering'] - b['steering'])) >= .10)
+    first, last = points[0], points[-1]
+    return dict(valid=valid, start=first['elapsed_seconds'], end=last['elapsed_seconds'], seconds=times[-1] - times[0],
+                entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1],
+                start_rpm=first['rpm'], end_rpm=last['rpm'], gear=Counter(point['gear'] for point in raw).most_common(1)[0][0],
+                brake_at=brake_at, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
+                throttle_at=throttle_at, throttle_peak=max(point['throttle'] for point in raw),
+                steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
+                slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),
+                longitudinal=max(abs(point['acceleration_z_mps2']) for point in raw),
+                vertical=max(abs(point['acceleration_y_mps2']) for point in raw), suspension=suspension,
+                line_error=mean(point['line_error'] for point in points),
+                collision=any(point['collision_mass'] > 0 and abs(point['collision_speed_delta_mps']) >= 1 for point in raw),
+                coords=[first['position_x_m'], first['position_z_m']])
+
+
+def clues(current, reference):
+    if not current or not reference or not current['valid'] or not reference['valid']:
+        return []
+    notes = []
+    def compare(key, threshold, label, unit, sign=1, criterion=True, confidence='moderate'):
+        a, b = current[key], reference[key]
+        if criterion and a is not None and b is not None and (a - b) * sign >= threshold:
+            notes.append(dict(label=label, metric=key, change=abs(a - b), unit=unit, confidence=confidence))
+    compare('brake_at', 5, 'Earlier braking onset', 'm', -1, current['min_speed'] < reference['min_speed'] - .8)
+    compare('min_speed', 2, 'Lower minimum speed', 'm/s', -1)
+    compare('throttle_at', 5, 'Later throttle pickup', 'm', criterion=current['exit_speed'] < reference['exit_speed'] - .8)
+    compare('slip_ratio', .35, 'Higher peak tire slip', '', confidence='low')
+    compare('line_error', 2, 'Farther from the reference route', 'm', confidence='low')
+    compare('corrections', 3, 'More steering reversals', '', confidence='low')
+    if current['collision'] and not reference['collision']:
+        notes.append(dict(label='Collision signal recorded', metric='collision', change=None, unit='', confidence='moderate'))
+    return notes
+
+
+def timing_rows(track, current, reference=None):
+    for i, (sector, attempt) in enumerate(zip(track['sectors'], current['splits'])):
+        other = reference['splits'][i] if reference else None
+        delta = (attempt['seconds'] - other['seconds'] if attempt and other and attempt['valid'] and other['valid'] else None)
+        yield dict(sector, number=i + 1, current=attempt, reference=other, delta=delta,
+                   evidence=clues(attempt, other) if sector['corner'] and delta is not None and delta > .08 else [])
+
+
+def compatible(left, right):
+    """Join only like builds with plausible speed and control continuity."""
+    a, a_metrics = left
+    b, b_metrics = right
+    if a['key'] == b['key']:
+        return True
+    return (None not in a['config'] and a['config'] == b['config']
+            and abs(a_metrics['exit_speed'] - b_metrics['entry_speed']) <= 2.5
+            and abs(a_metrics['end_rpm'] - b_metrics['start_rpm']) <= 1600)
+
+
+def theoretical(attempts, scope, current):
+    def eligible(attempt):
+        if not attempt['valid'] or attempt['config'] is None:
+            return False
+        if scope == 'car':
+            return attempt['config'][0] == current[0]
+        if scope == 'class':
+            return attempt['config'][1] == current[1]
+        return scope == 'all'
+    if current is None:
+        return None
+    options = [attempt for attempt in attempts if eligible(attempt)]
+    if not options:
+        return None
+    columns = [[(attempt, attempt['splits'][i]) for attempt in options
+                if attempt['splits'][i] and attempt['splits'][i]['valid'] and not attempt['splits'][i]['collision']]
+               for i in range(len(options[0]['splits']))]
+    if not columns or any(not column for column in columns):
+        return None
+    raw = [min(column, key=lambda row: row[1]['seconds']) for column in columns]
+    # One state per source attempt and boundary. Matching a segment with itself remains possible.
+    states = [(row[1]['seconds'], (row, None)) for row in columns[0]]
+    for column in columns[1:]:
+        following = []
+        for row in column:
+            alternatives = [state for state in states if compatible(state[1][0], row)]
+            if alternatives:
+                time, path = min(alternatives, key=lambda item: item[0])
+                following.append((time + row[1]['seconds'], (row, path)))
+        states = following
+    estimate, path = min(states, key=lambda item: item[0]) if states else (None, None)
+    chosen = []
+    while path:
+        row, path = path
+        chosen.append(row)
+    chosen.reverse()
+    sources = lambda rows: [dict(key=attempt['key'], seconds=metrics['seconds'], session=attempt['session'],
+                                 start=metrics['start'], config=attempt['config']) for attempt, metrics in rows]
+    ghost = []
+    offset = 0.
+    for i, (attempt, metrics) in enumerate(chosen):
+        start, end = attempt['bounds'][i]
+        origin = attempt['route'][start][0]
+        for point in attempt['route'][start + bool(i):end + 1]:
+            ghost.append([offset + point[0] - origin, point[1], point[2], point[3]])
+        offset += metrics['seconds']
+    return dict(raw=sum(metrics['seconds'] for _, metrics in raw), estimate=estimate,
+                best=min(attempt['elapsed'] for attempt in options), raw_sectors=sources(raw),
+                sectors=sources(chosen), ghost=ghost, eligible=len(options))
+
+
+def driver_history(attempts):
+    valid = sorted((a for a in attempts if a['valid']), key=lambda a: a['date'])
+    cohorts = {}
+    for attempt in valid:
+        cohorts.setdefault(tuple(attempt['config']), []).append(attempt)
+    trends = [dict(config=list(config), count=len(runs), best=min(a['elapsed'] for a in runs),
+                   first=runs[0]['elapsed'], latest=runs[-1]['elapsed']) for config, runs in cohorts.items()]
+    repeated = Counter()
+    for runs in cohorts.values():
+        if len(runs) < 3:
+            continue
+        for splits in zip(*(run['splits'] for run in runs)):
+            if any(s is None or not s['valid'] for s in splits):
+                continue
+            best = min(splits, key=lambda split: split['seconds'])
+            for key, count in Counter(note['label'] for split in splits for note in clues(split, best)).items():
+                repeated[key] += count
+    return dict(count=len(valid), trends=trends, patterns=[dict(label=key, occurrences=value)
+                for key, value in repeated.most_common() if value >= 2])

@@ -12,7 +12,7 @@ from statistics import mean
 
 RACE_FIELDS = ('elapsed_seconds', 'position_x_m', 'position_z_m', 'speed_mps', 'race_position',
                'current_race_time_s', 'current_lap_s', 'last_lap_s', 'lap', 'distance_m',
-               'throttle', 'brake', 'car_ordinal', 'rpm', 'steering',
+               'throttle', 'brake', 'car_ordinal', 'rpm', 'steering', 'car_class', 'car_performance_index',
                'tire_slip_ratio_front_left', 'tire_slip_ratio_front_right',
                'tire_slip_ratio_rear_left', 'tire_slip_ratio_rear_right')
 POINTS = 121
@@ -52,6 +52,8 @@ class Run:
     first_timed_sample: float | None = None
     start_seen: bool = False
     finish_transition: bool = False
+    car_class: int | None = None
+    performance_index: int | None = None
 
     @property
     def key(self):
@@ -202,7 +204,8 @@ def extract_runs(session, packets):
         yield replace(run, start_seconds=start, end_seconds=end, started_at=drive_time(session, start),
                       ended_at=drive_time(session, end), date=drive_time(session, start),
                       status='restarted' if restarted else 'incomplete', start_seen=start_seen,
-                      finish_transition=finish_transition, first_timed_sample=opening['elapsed_seconds'])
+                      finish_transition=finish_transition, first_timed_sample=opening['elapsed_seconds'],
+                      car_class=opening.get('car_class'), performance_index=opening.get('car_performance_index'))
 
 
 @lru_cache(maxsize=1)
@@ -442,12 +445,14 @@ class RaceHistory:
             chain_start = index
         return attempts
 
-    def named_groups(self, sessions):
+    def named_groups(self, sessions, *, unknown=None):
         names, groups = self._names(), {}
         for session in sessions:
             for attempt in self.candidates(session, names):
                 if attempt.race_id:
                     groups.setdefault(attempt.race_id, []).append(attempt)
+                elif unknown is not None:
+                    unknown.append(attempt)
         return {key: sorted(runs, key=lambda run: run.started_at, reverse=True) for key, runs in groups.items()}
 
     def groups(self, sessions):

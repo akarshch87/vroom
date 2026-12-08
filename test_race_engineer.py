@@ -1,0 +1,168 @@
+from contextlib import closing
+import math
+from pathlib import Path
+import random
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from race_engineer import Engineer, answer, unknown_groups
+from race_geometry import geometry, TrackMatcher
+from race_history import build_run, packet_spot
+from race_models import chronology, train
+from race_performance import PACKET_FIELDS, split_measurements, theoretical, timing_rows
+
+
+def line(x, z, stop_x, stop_z, count=50):
+    return [(x + (stop_x - x) * i / count, z + (stop_z - z) * i / count) for i in range(count)]
+
+
+def arc(x, z, radius, start, end, count=60):
+    return [(x + radius * math.cos(math.radians(start + (end - start) * i / count)),
+             z + radius * math.sin(math.radians(start + (end - start) * i / count))) for i in range(count)]
+
+
+def packets(route, duration=20, offset=0):
+    rows = []
+    for i, (x, z) in enumerate(route):
+        seconds = duration * i / (len(route) - 1)
+        row = dict.fromkeys(PACKET_FIELDS, 0.)
+        row.update(clock=seconds, elapsed_seconds=seconds + offset, current_race_time_s=seconds, race_position=1,
+                   speed_mps=25 + i % 5, rpm=5500, gear=4, car_class=3, car_performance_index=750,
+                   position_x_m=x, position_z_m=z, throttle=.6, brake=.2)
+        rows.append(row)
+    return rows
+
+
+def as_run(samples, key='a' * 32, valid=True):
+    from dataclasses import replace
+    session = {'id': key, 'started_at': '2026-12-07T12:00:00+00:00', 'car_ordinal': 1}
+    run = build_run(session, [packet_spot(row, row['clock']) for row in samples], 'test')
+    return replace(run, started_at=session['started_at'], comparable=valid, start_seen=True,
+                   finish_transition=valid, elapsed=samples[-1]['clock'])
+
+
+class GeometryTests(unittest.TestCase):
+    def test_straight_and_classifications(self):
+        self.assertEqual(geometry(packets(line(0, 0, 300, 0)))['corners'], [])
+        hairpin = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
+        corners = geometry(packets(hairpin))['corners']
+        self.assertEqual([corner['kind'] for corner in corners], ['Hairpin'])
+        sweep = line(-80, -100, 0, -100) + arc(0, 0, 100, -90, -50)
+        self.assertEqual(geometry(packets(sweep))['corners'][0]['kind'], 'Sweeper')
+        chicane = arc(0, 0, 30, -90, -45) + arc(42.43, -42.43, 30, 135, 90) + line(42.43, -12.43, 120, -12.43)
+        self.assertEqual([c['kind'] for c in geometry(packets(chicane))['corners']], ['Chicane', 'Chicane'])
+
+    def test_direction_and_repeated_crossings(self):
+        figure_eight = [(math.sin(i * math.pi / 180) * 112, math.sin(i * math.pi / 90) * 72)
+                        for i in range(721)]
+        fast = packets(figure_eight, 48, 42)
+        track = geometry(packets(figure_eight, 65))
+        matcher = TrackMatcher(track)
+        aligned = matcher.align(fast, 48, True)
+        self.assertTrue(aligned['valid'], aligned['coverage'])
+        self.assertGreater(aligned['coverage'], .98)
+        middle = next(point['clock'] for i, point in enumerate(aligned['points'])
+                      if i >= len(track['route']) // 2 and point)
+        self.assertAlmostEqual(middle, 24, delta=.5)
+        self.assertFalse(matcher.align(packets(list(reversed(figure_eight)), 48), 48, True)['valid'])
+
+    def test_noise_gaps_and_partial_race(self):
+        route = line(0, 0, 440, 0, 500)
+        track = geometry(packets(route))
+        randomizer = random.Random(7)
+        rows = packets([(x, z + randomizer.uniform(-.9, .9)) for x, z in route])
+        match = TrackMatcher(track)
+        self.assertTrue(match.align(rows, 20, True)['valid'])
+        self.assertFalse(match.align(rows[:250], 10, False)['valid'])
+        gaps = match.align(rows[:160] + rows[280:], 20, True)
+        self.assertTrue(gaps['gaps'])
+        self.assertFalse(gaps['valid'])
+
+    def test_sector_deltas_reconcile(self):
+        route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
+        slow, fast = packets(route, 26), packets(route, 23, 50)
+        track = geometry(slow)
+        matcher = TrackMatcher(track)
+        splits = []
+        for rows in (slow, fast):
+            aligned = matcher.align(rows, rows[-1]['clock'], True)
+            self.assertTrue(aligned['valid'])
+            splits.append({'splits': [split_measurements(track, aligned, s['start'], s['end']) for s in track['sectors']]})
+        totals = list(timing_rows(track, *splits))
+        self.assertAlmostEqual(sum(item['delta'] for item in totals), 3.)
+        self.assertEqual(len([item for item in totals if item['corner']]), 1)
+        self.assertTrue(all(item['current']['valid'] for item in totals))
+
+    def test_unknown_course_needs_independent_completion_evidence(self):
+        route = packets(line(0, 0, 400, 0, 100))
+        first, second = as_run(route), as_run(route, 'b' * 32)
+        single = unknown_groups([first])
+        paired = unknown_groups([second, first])
+        self.assertEqual(list(single), list(paired))
+        self.assertFalse(next(iter(single.values()))[0].comparable)
+        self.assertTrue(all(run.comparable for run in next(iter(paired.values()))))
+
+
+class TheoryTests(unittest.TestCase):
+    @staticmethod
+    def attempt(key, speeds, times, config):
+        first, second = times
+        return dict(key=key, config=config, valid=True, session=key, elapsed=first + second,
+                    bounds=[[0, 1], [1, 2]], route=[[0, 0, 0, speeds[0]], [first, 4, 0, speeds[1]],
+                    [first + second, 8, 0, speeds[-1]]], splits=[
+                        dict(valid=True, collision=False, entry_speed=a, exit_speed=b, start=2,
+                             start_rpm=4000, end_rpm=4000, seconds=t)
+                        for a, b, t in zip(speeds, speeds[1:], times)])
+
+    def test_incompatible_and_compatible_ghosts(self):
+        a = self.attempt('a', [30, 30, 30], [2, 5], [1, 2, 750])
+        b = self.attempt('b', [20, 20, 20], [4, 2], [1, 2, 750])
+        c = self.attempt('c', [29, 29, 29], [4, 3], [1, 2, 750])
+        damaged = self.attempt('d', [30, 30, 30], [1, 1], [1, 2, 750])
+        damaged['valid'] = False
+        result = theoretical([a, b, c, damaged], 'car', a['config'])
+        self.assertEqual((result['raw'], result['estimate'], result['best']), (4, 5, 6))
+        self.assertEqual([s['key'] for s in result['sectors']], ['a', 'c'])
+        self.assertEqual([p[0] for p in result['ghost']], [0, 2, 5])
+
+
+class PersistenceTests(unittest.TestCase):
+    def test_cache_and_grounded_report(self):
+        route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
+        a, b = packets(route, 26), packets(route, 23)
+        one, two = as_run(a), as_run(b, 'b' * 32)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            historic = path / 'drivebook.sqlite3'
+            with closing(sqlite3.connect(historic)) as db, db:
+                db.execute('CREATE TABLE old_sessions (id TEXT)')
+                db.execute("INSERT INTO old_sessions VALUES ('keep')")
+            original = historic.read_bytes()
+            engine = Engineer(path)
+            with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
+                result = engine.review(one, [two], two.key, 'car')
+                replay = engine.review(one, [two], two.key, 'car')
+            self.assertEqual(result['track']['id'], replay['track']['id'])
+            self.assertEqual(historic.read_bytes(), original)
+            self.assertAlmostEqual(result['finish'], 3.)
+            self.assertAlmostEqual(result['residual'], 0.)
+            for item in result['debrief']['evidence']:
+                self.assertIn(item['time'], [row['current']['start'] for row in result['splits']])
+            with patch('race_engineer.ollama_topic', return_value=('corner', 1)):
+                report = answer(result, 'Explain this corner', 'mock')
+            row = next(row for row in result['splits'] if row['corner'] == 1)
+            self.assertIn(f"{row['delta']:+.2f} s", report['text'])
+            self.assertEqual(result['models']['status'], 'insufficient data')
+
+    def test_model_split_has_no_session_leakage(self):
+        rows = [dict(session=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]
+        a, b = chronology(rows)
+        self.assertFalse({r['session'] for r in a} & {r['session'] for r in b})
+        self.assertLess(max(r['date'] for r in a), min(r['date'] for r in b))
+        self.assertIsNone(train(rows)['model'])
+
+
+if __name__ == '__main__':
+    unittest.main()

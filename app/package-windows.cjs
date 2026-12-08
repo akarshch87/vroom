@@ -25,7 +25,7 @@ for (const file of ['main.cjs', 'preload.cjs']) copyFileSync(join(appDir, file),
 cpSync(join(appDir, 'dist'), join(shell, 'dist'), { recursive: true });
 for (const file of [
   'analysis_tools.py', 'car_catalog.json', 'clip_capture.py', 'desktop_service.py', 'fh6_tracks.json', 'garage.py', 'instance.py',
-  'memories.py', 'music.py', 'phone_view.py', 'phone_dashboard.html', 'race_export.py', 'race_history.py', 'recorder.py',
+  'memories.py', 'music.py', 'phone_view.py', 'phone_dashboard.html', 'race_export.py', 'race_history.py', 'race_geometry.py', 'race_performance.py', 'race_engineer.py', 'race_models.py', 'recorder.py',
   'recording_storage.py', 'replay_map.py', 'spotify_link.py', 'startup.py', 'telemetry.py', 'video_library.py', 'vroom_icon.png'
 ]) copyFileSync(join(root, file), join(backend, file));
 for (const file of ['README.md', 'THIRD_PARTY_NOTICES.md']) copyFileSync(join(root, file), join(release, file));

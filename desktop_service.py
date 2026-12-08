@@ -1,6 +1,7 @@
 """Local telemetry and media service used by the Electron window over stdio."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 import json
 import math
@@ -18,6 +19,7 @@ from instance import InstanceLock
 from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
+from race_engineer import Engineer, answer, configured_model, unknown_groups
 from race_export import export_ghost
 from race_history import RaceHistory, compatible_references, corner_comparison, input_share, sector_comparison
 from recorder import Recorder, listen
@@ -30,6 +32,8 @@ from video_library import VideoLibrary, find_ffmpeg
 
 DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
 OVERVIEW_SAMPLES = 60000
+ENGINEER_METHODS = frozenset(('raceEngineer', 'raceEngineerAsk'))
+OUTPUT_LOCK = threading.Lock()
 MAX_REPLAY_WINDOW = 100
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
 DETAIL_FIELDS = (
@@ -54,6 +58,8 @@ class DesktopService:
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder)
+        self.engineer = Engineer(directory)
+        self.last_review = None
         self.maps = ReplayMap(self.recorder)
         self.cancel = threading.Event()
         self.port = port
@@ -252,9 +258,14 @@ class DesktopService:
         return dict(key=run.key, race_id=run.race_id, start_seconds=run.start_seconds, end_seconds=run.end_seconds,
                     started_at=run.started_at, ended_at=run.ended_at, status=run.status)
 
+    def race_groups(self, sessions):
+        unknown = []
+        groups = self.history.named_groups(sessions, unknown=unknown)
+        return dict(groups, **unknown_groups(unknown))
+
     def races(self):
         sessions = self.completed()
-        groups = self.history.named_groups(sessions)
+        groups = self.race_groups(sessions)
         tracked = {run.session for runs in groups.values() for run in runs}
         clips = {session['id']: self.race_clip_span(session) for session in sessions if session['id'] in tracked}
         car_names = self.garage.names()
@@ -265,12 +276,14 @@ class DesktopService:
                 span[1] is None or run.start_seconds <= span[0] + span[1])
             return dict(self.race_candidate(run), session=run.session, date=run.date, car=run.car,
                         car_name=car_names.get(str(run.car)), number=number, video=video, telemetry=True,
+                        performance_index=run.performance_index, car_class=run.car_class,
                         elapsed=run.elapsed, length=run.length, verdict=run.verdict, peak=run.peak,
                         comparable=run.comparable, inputs=input_share(run), path=[asdict(point) for point in run.path])
 
-        return [dict(route, runs=[serialize(run, len(groups[route['id']]) - index)
-                                  for index, run in enumerate(groups[route['id']])])
-                for route in self.history.routes() if route['id'] in groups]
+        names = {route['id']: route['name'] for route in self.history.routes()}
+        return [dict(id=key, name=names.get(key, f'Recorded course · {runs[-1].started_at[:10]} · {runs[-1].length / 1000:.1f} km'),
+                     runs=[serialize(run, len(runs) - i) for i, run in enumerate(runs)])
+                for key, runs in groups.items()]
 
     def _race_candidates(self, key):
         key = drive_id(key)
@@ -298,11 +311,27 @@ class DesktopService:
         return dict(key=key, race_id=route_id)
 
     def race_references(self, attempt):
-        for group in self.history.named_groups(self.completed()).values():
+        for group in self.race_groups(self.completed()).values():
             run = next((item for item in group if item.key == attempt), None)
             if run:
                 return run, compatible_references(run, group)
         return None, []
+
+    def race_engineer(self, attempt, reference=None, scope='car'):
+        if scope not in ('car', 'class', 'all'):
+            raise ValueError('Choose car, class, or all vehicles.')
+        run, alternatives = self.race_references(attempt)
+        if run is None:
+            raise ValueError('Choose a recorded race.')
+        if reference is not None and all(item.key != reference for item in alternatives):
+            raise ValueError('Choose a compatible recorded attempt.')
+        key = (run, tuple(alternatives), reference, scope)
+        if self.last_review is None or self.last_review[0] != key:
+            self.last_review = key, self.engineer.review(run, alternatives, reference, scope)
+        return self.last_review[1]
+
+    def race_engineer_ask(self, attempt, reference, scope, question):
+        return answer(self.race_engineer(attempt, reference, scope), question, configured_model())
 
     def comparison_pair(self, attempt, reference):
         run, alternatives = self.race_references(attempt)
@@ -471,6 +500,7 @@ class DesktopService:
         routes = {
             'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive, 'driveWindow': self.replay_window,
             'record': self.record, 'video': self.toggle_video, 'races': self.races, 'compare': self.compare,
+            'raceEngineer': self.race_engineer, 'raceEngineerAsk': self.race_engineer_ask,
             'telemetry': lambda key, seconds: self.recorder.telemetry_at(drive_id(key), float(seconds)),
             'memory': lambda key, changes: self.memories.save(drive_id(key), **changes),
             'sync': lambda key, seconds: self.recorder.set_video_offset(drive_id(key), float(seconds)),
@@ -512,7 +542,17 @@ class DesktopService:
 
 
 def send(message):
-    print(json.dumps(message, ensure_ascii=True, allow_nan=False, separators=(',', ':')), flush=True)
+    wire = json.dumps(message, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+    with OUTPUT_LOCK:
+        print(wire, flush=True)
+
+
+def reply(service, request):
+    try:
+        result = service.dispatch(request['method'], request.get('params', []))
+        send({'id': request['id'], 'result': result})
+    except Exception as error:
+        send({'id': request.get('id'), 'error': str(error) or error.__class__.__name__})
 
 
 def main():
@@ -528,6 +568,7 @@ def main():
         send({'fatal': 'This drive library is open in another vroom window. Quit that window, then reopen vroom.'})
         return
     service = None
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='race-engineer')
     try:
         service = DesktopService(args.data_dir, args.port)
         send({'ready': True})
@@ -537,13 +578,16 @@ def main():
                 request = json.loads(line)
                 if request['method'] == 'quit':
                     break
-                result = service.dispatch(request['method'], request.get('params', []))
-                send({'id': request['id'], 'result': result})
+                if request['method'] in ENGINEER_METHODS:
+                    worker.submit(reply, service, request)
+                else:
+                    reply(service, request)
             except Exception as error:
                 send({'id': request.get('id') if isinstance(request, dict) else None,
                       'error': str(error) or error.__class__.__name__})
     finally:
         try:
+            worker.shutdown(wait=True, cancel_futures=True)
             if service:
                 service.close()
         finally:
