@@ -221,7 +221,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     return () => cancelAnimationFrame(handle);
   }, [playing, duration, section]);
   // Follow the replay: when the car enters a corner, that corner becomes the selected one.
-  const inside = data?.track.corners.find(bend => cursor >= bend.start && cursor <= bend.end)?.number;
+  // Back-to-back corners share their boundary point, so the later one wins: picking T14 at its start must not jump to T13.
+  const inside = data?.track.corners.filter(bend => cursor >= bend.start && cursor <= bend.end).pop()?.number;
   useEffect(() => { if (inside != null) setTurn(inside); }, [inside]);
   useEffect(() => { onTurn?.(turn); }, [turn, onTurn]);
   // A restart has no finish, but every corner it fully drove can still be timed against the ghost.
