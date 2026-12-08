@@ -30,9 +30,13 @@ class Fake:
         self.replies, self.tags, self.capabilities, self.down = list(replies), tags, capabilities, down
         self.requests = []
 
-    def get(self, url, timeout):
+    def get(self, url, timeout, headers=None):
         if self.down:
             raise engineer_ai.ProviderError('connection refused')
+        if url.endswith('/openai/models'):
+            if headers != {'Authorization': 'Bearer g-key'}:
+                raise engineer_ai.ProviderError('401: API key not valid')
+            return dict(data=[dict(id='models/gemini-3.5-flash'), dict(id='models/gemini-3.5-flash-lite')])
         return dict(models=[dict(name=name) for name in self.tags])
 
     def post(self, url, payload, headers, timeout):
@@ -163,6 +167,37 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(payload['model'], 'claude-haiku-5-5')
         self.assertEqual(payload['messages'][-1]['content'][0]['tool_use_id'], 't1')
         self.assertEqual(result['text'], 'Clean run.')
+
+    def test_gemini_free_key(self):
+        self.ai.save(dict(provider='gemini'))
+        with patch.object(engineer_ai, '_get', Fake([]).get):
+            self.assertIn('aistudio.google.com', self.ai.status(True)['message'])
+            self.ai.save(dict(provider='gemini', api_key='wrong'))
+            self.assertIn('rejected', self.ai.status(True)['message'])
+            status = self.ai.save(dict(provider='gemini', api_key='g-key'))
+        self.assertTrue(status['active'])
+        self.assertEqual(status['model'], 'gemini-3.5-flash-lite')
+        self.assertIn('gemini-3.5-flash', status['installed'])
+        delta = round(self.row['delta'], 2)
+        signature = dict(google=dict(thought_signature='sig'))
+        fake = Fake([dict(choices=[dict(message=dict(role='assistant', content=None, tool_calls=[dict(
+            id='g1', type='function', extra_content=signature, function=dict(name='time_by_split', arguments='{}'))]))]),
+                     dict(choices=[dict(message=dict(role='assistant', content=f'Turn 1 cost {delta} s.'))])])
+        result = self.run_with(fake)
+        self.assertEqual(result['provider'], 'Gemini · gemini-3.5-flash-lite')
+        url, payload, headers = fake.requests[1]
+        self.assertEqual(url, engineer_ai.GEMINI_URL + '/chat/completions')
+        self.assertEqual(headers['Authorization'], 'Bearer g-key')
+        self.assertEqual(payload['reasoning_effort'], 'low')
+        self.assertEqual(payload['messages'][-2]['tool_calls'][0]['extra_content'], signature)
+        limited = Fake([])
+        limited.replies = []
+        def quota(*args):
+            raise engineer_ai.ProviderError('429: RESOURCE_EXHAUSTED')
+        limited.post = quota
+        result = self.run_with(limited)
+        self.assertIn('midnight Pacific', result['provider'])
+        self.assertTrue(result['text'])
 
     def test_settings_keep_keys_private(self):
         status = self.ai.save(dict(provider='anthropic', api_key='secret'))
