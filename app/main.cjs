@@ -1,6 +1,7 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, shell, Tray } = require('electron');
 const { isIPv4 } = require('node:net');
 const { spawn } = require('node:child_process');
+const { readFileSync, writeFileSync } = require('node:fs');
 const { open, realpath } = require('node:fs/promises');
 const { basename, dirname, join, resolve } = require('node:path');
 const { createInterface } = require('node:readline');
@@ -26,6 +27,15 @@ let child, ready, window, tray;
 let serial = 0;
 let quitting = false;
 let retryAfter = 0;
+
+// Closing the window quits vroom unless the person opted to keep it recording in the tray.
+const prefsFile = () => join(app.getPath('userData'), 'window.json');
+function keepInTray(enabled) {
+  let prefs = {};
+  try { prefs = JSON.parse(readFileSync(prefsFile(), 'utf8')) || {}; } catch {}
+  if (typeof enabled === 'boolean') { prefs.background = enabled; writeFileSync(prefsFile(), JSON.stringify(prefs)); }
+  return prefs.background === true;
+}
 
 function startWorker() {
   return new Promise((resolveReady, rejectReady) => {
@@ -155,7 +165,7 @@ function openWindow() {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.once('ready-to-show', () => window.show());
   window.on('close', event => {
-    if (quitting || !tray) return;
+    if (quitting || !tray || !(keepInTray() || process.argv.includes('--background'))) return;
     event.preventDefault();
     window.hide();
   });
@@ -167,7 +177,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => openWindow());
   app.on('activate', () => openWindow());
-  app.on('window-all-closed', () => { if (!tray) app.quit(); });
+  app.on('window-all-closed', () => { if (!tray || !(keepInTray() || process.argv.includes('--background'))) app.quit(); });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     ready = startWorker();
@@ -179,6 +189,7 @@ else {
       return call(method, params);
     });
     ipcMain.handle('vroom:login', (event, enabled) => { verifySender(event); return login(enabled); });
+    ipcMain.handle('vroom:keepInTray', (event, enabled) => { verifySender(event); return keepInTray(enabled); });
     ipcMain.handle('vroom:phoneLink', async (event, action) => {
       verifySender(event);
       if (action !== 'open' && action !== 'copy') throw new Error('Choose Open or Copy.');

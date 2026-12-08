@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { delta, number, type Sample } from './model';
 import { wheels } from './Telemetry';
 import type { Analysis, Bend, Meter } from './RaceEngineer';
@@ -83,20 +83,35 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       dot = view.project(a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w);
     }
   }
-  const center = view.project(...route.reduce<[number, number]>((sum, p) => [sum[0] + p[0] / route.length, sum[1] + p[1] / route.length], [0, 0]));
-  // Multi-lap races pass the same corner more than once, so push overlapping labels further out.
-  const badges: [number, number][] = [];
-  for (const bend of deltas ? corners : []) {
-    const [x, y] = view.project(...route[bend.apex]);
-    const dx = x - center[0], dy = y - center[1], length = Math.hypot(dx, dy) || 1;
-    let reach = 30, bx = x, by = y;
-    do {
-      bx = Math.max(34, Math.min(width - 34, x + dx / length * reach));
-      by = Math.max(16, Math.min(height - 16, y + dy / length * reach));
-      reach += 27;
-    } while (reach < 300 && badges.some(([ox, oy]) => Math.abs(ox - bx) < 64 && Math.abs(oy - by) < 27));
-    badges.push([bx, by]);
-  }
+  const badges = useMemo(() => {
+    if (!deltas) return [];
+    // Each label sits right beside its own corner, on whichever side is free of the track and of other labels,
+    // with a short leader line back to the apex.
+    const track = view.indices.map(i => view.project(...route[i]));
+    const placed: [number, number][] = [];
+    const halfW = 31, halfH = 13;
+    const clear = (bx: number, by: number) => bx - halfW >= 4 && bx + halfW <= width - 4 && by - halfH >= 30 && by + halfH <= height - 4
+      && !placed.some(([ox, oy]) => Math.abs(ox - bx) < 2 * halfW + 4 && Math.abs(oy - by) < 2 * halfH + 3);
+    const overTrack = (bx: number, by: number) => track.reduce((count, [tx, ty]) =>
+      count + (Math.abs(tx - bx) < halfW + 5 && Math.abs(ty - by) < halfH + 5 ? 1 : 0), 0);
+    return corners.map(bend => {
+      const [x, y] = view.project(...route[bend.apex]);
+      let best: [number, number] | null = null, bestScore = Infinity;
+      for (const reach of [34, 46, 60, 76, 94, 116, 140]) {
+        for (let k = 0; k < 16; k++) {
+          const angle = k / 16 * Math.PI * 2;
+          const bx = x + Math.cos(angle) * reach * 1.5, by = y + Math.sin(angle) * reach * .8;
+          if (!clear(bx, by)) continue;
+          const score = reach + overTrack(bx, by) * 40;
+          if (score < bestScore) { bestScore = score; best = [bx, by]; }
+        }
+        if (best && bestScore <= reach + 1) break;
+      }
+      const spot = best ?? [Math.max(halfW + 4, Math.min(width - halfW - 4, x)), Math.max(30 + halfH, Math.min(height - halfH - 4, y - 30))] as [number, number];
+      placed.push(spot);
+      return spot;
+    });
+  }, [view, route, corners, deltas, width, height]);
   return <svg viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '')} aria-label="Interactive course map" onClick={event => {
     const matrix = event.currentTarget.getScreenCTM();
     if (!matrix) return;
@@ -115,6 +130,13 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
       stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' && shade === 15 ? '#b7aebf' : `hsl(${shade * 4} 78% 64%)`} />)}
+    {deltas && corners.map((bend, index) => {
+      const [x, y] = view.project(...route[bend.apex]);
+      const [bx, by] = badges[index];
+      // Leader line from the apex to the nearest edge of its label.
+      const ex = Math.max(bx - 31, Math.min(bx + 31, x)), ey = Math.max(by - 12, Math.min(by + 12, y));
+      return <g key={'lead' + bend.number} className="eng-badge-lead"><line x1={x} y1={y} x2={ex} y2={ey} /><circle cx={x} cy={y} r="3" /></g>;
+    })}
     {deltas && corners.map((bend, index) => {
       const [x, y] = view.project(...route[bend.apex]);
       const [bx, by] = badges[index];
@@ -228,8 +250,12 @@ const slipOf = (row?: Sample) => {
  * Stacked lanes plotted by course distance, you against the ghost, with every corner shaded.
  * With a span the view follows the replay: the cursor stays in the middle and the lap scrolls under it.
  */
-export function LapTraces({ data, cursor, corner, channels, span, telemetry, select, selectCorner }: { data: Analysis; cursor: number; corner?: Bend;
-  channels: Channel[]; span: number; telemetry?: Sample[]; select: (index: number) => void; selectCorner: (bend: Bend) => void }) {
+export function LapTraces({ data, cursor, corner, channels, span, telemetry, select, selectCorner, setSpan }: { data: Analysis; cursor: number; corner?: Bend;
+  channels: Channel[]; span: number; telemetry?: Sample[]; select: (index: number) => void; selectCorner: (bend: Bend) => void;
+  /** Called with a new window width in metres (0 for the whole lap) when you pinch or ctrl-scroll. */
+  setSpan?: (span: number) => void }) {
+  const root = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; distance: number; moved: boolean; follow: boolean; from: number; to: number; width: number } | null>(null);
   const distance = data.track.distance;
   const total = distance.length - 1;
   const width = 1000;
@@ -292,12 +318,70 @@ export function LapTraces({ data, cursor, corner, channels, span, telemetry, sel
       return segment;
     }).join('');
   };
-  const pick = (event: MouseEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const target = from + (event.clientX - box.left) / box.width * (to - from);
+  const nearest = (target: number) => {
     const a = indexAtDistance(target), b = Math.min(total, a + 1);
-    select(Math.abs(distance[a] - target) <= Math.abs(distance[b] - target) ? a : b);
+    return Math.abs(distance[a] - target) <= Math.abs(distance[b] - target) ? a : b;
   };
+  const moveTo = (target: number) => {
+    const index = nearest(Math.max(distance[0], Math.min(distance[total], target)));
+    if (index !== cursor) select(index);
+  };
+  // Video-editor style: drag scrubs. When the view follows the cursor, dragging slides the track under it instead.
+  const down = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { id: event.pointerId, x: event.clientX, distance: distance[cursor] ?? 0, moved: false, follow, from, to, width: box.width };
+    if (!follow) moveTo(from + (event.clientX - box.left) / box.width * (to - from));
+  };
+  const move = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const active = drag.current;
+    if (!active || active.id !== event.pointerId) return;
+    if (Math.abs(event.clientX - active.x) > 3) active.moved = true;
+    if (!active.moved) return;
+    if (active.follow) moveTo(active.distance - (event.clientX - active.x) / active.width * (active.to - active.from));
+    else {
+      const box = event.currentTarget.getBoundingClientRect();
+      moveTo(active.from + (event.clientX - box.left) / box.width * (active.to - active.from));
+    }
+  };
+  const up = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const active = drag.current;
+    if (!active || active.id !== event.pointerId) return;
+    drag.current = null;
+    // A click without dragging jumps the replay to that spot.
+    if (!active.moved && active.follow) {
+      const box = event.currentTarget.getBoundingClientRect();
+      moveTo(active.from + (event.clientX - box.left) / box.width * (active.to - active.from));
+    }
+  };
+  // Two-finger swipe pans along the lap; pinch (or ctrl + scroll) zooms. Plain vertical scrolling still scrolls the page.
+  const latest = useRef({ moveTo, span, setSpan, follow, from, to, cursorDistance: distance[cursor] ?? 0, lap: distance[total] - distance[0] });
+  latest.current = { moveTo, span, setSpan, follow, from, to, cursorDistance: distance[cursor] ?? 0, lap: distance[total] - distance[0] };
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      const state = latest.current;
+      const lanes = element.querySelector('.eng-lane svg')?.getBoundingClientRect();
+      if (!lanes) return;
+      const scale = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? lanes.width : 1;
+      if (event.ctrlKey || event.metaKey) {
+        if (!state.setSpan) return;
+        event.preventDefault();
+        const current = state.span || state.lap;
+        const next = Math.max(50, Math.min(state.lap, current * Math.exp(event.deltaY * scale / 160)));
+        state.setSpan(next >= state.lap * .97 ? 0 : Math.round(next));
+        return;
+      }
+      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.shiftKey ? event.deltaY : 0;
+      if (!sideways) return;
+      event.preventDefault();
+      state.moveTo(state.cursorDistance + sideways * scale / lanes.width * (state.to - state.from));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
   const bends = data.track.corners.filter(bend => distance[bend.end] >= from && distance[bend.start] <= to);
   const bands = (height: number) => bends.map(bend => <rect key={bend.number} x={x(bend.start)} y="0"
     width={Math.max(1, x(bend.end) - x(bend.start))} height={height} className={'eng-band' + (corner?.number === bend.number ? ' selected' : '')} />);
@@ -327,7 +411,7 @@ export function LapTraces({ data, cursor, corner, channels, span, telemetry, sel
   const style: Record<Channel, string> = { speed: 'eng-own', throttle: 'eng-throttle', brake: 'eng-brake', steering: 'eng-steer',
     rpm: 'eng-rpm', gear: 'eng-gear', power: 'eng-power', slip: 'eng-slip', gap: '' };
   const cursorX = x(cursor);
-  return <div className="eng-lanes">
+  return <div className="eng-lanes" ref={root}>
     <div className="eng-lane-labels" aria-hidden="true"><span />
       <div>{labels.map(bend => <button type="button" tabIndex={-1} key={bend.number} style={{ left: (x(bend.apex) / width * 100) + '%' }}
         className={corner?.number === bend.number ? 'selected' : ''} onClick={() => selectCorner(bend)}>T{bend.number}</button>)}</div></div>
@@ -335,7 +419,8 @@ export function LapTraces({ data, cursor, corner, channels, span, telemetry, sel
       const height = heights[channel];
       return <div className="eng-lane" key={channel}>
         <div className="eng-lane-name"><span>{channelNames[channel]}{ownOnly.includes(channel) && <small> · you</small>}</span><strong>{value[channel]}</strong></div>
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ height }} onClick={pick} aria-hidden="true">
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ height }} aria-hidden="true"
+          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
           {bands(height)}
           {(channel === 'gap' || channel === 'steering') && <line x1="0" x2={width} y1={height / 2} y2={height / 2} className="eng-zero" />}
           {channel === 'gap' ? <>

@@ -56,6 +56,7 @@ declare global {
     vroom: {
       call: <T>(method: string, ...args: unknown[]) => Promise<T>;
       login: (enabled?: boolean) => Promise<boolean>;
+    keepInTray: (enabled?: boolean) => Promise<boolean>;
       phoneLink: (action: 'open' | 'copy') => Promise<void>;
       recordingFolder: (useLocal?: boolean) => Promise<RecordingStorage | null>;
       importMap: (bounds: number[]) => Promise<MapImage | null>;
