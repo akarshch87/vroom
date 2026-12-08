@@ -210,7 +210,7 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
           const locks = field.label === 'Lockup';
           return <tr key={field.label}><th scope="row">{field.label}</th>{cell(chosen.best)}
             {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : cell(medianRow(chosen.split.rows, row => field.read(row) ?? Infinity))}
-            {cell(chosen.worst)}<td><Strip values={values} best={field.read(chosen.best)} worst={field.read(chosen.worst)} /></td></tr>;
+            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} best={field.read(chosen.best)} worst={field.read(chosen.worst)} />}</td></tr>;
         })}</tbody>
       </table>}
     <div className="deep-chips">{stats.map(item => item && item.split.corner != null && <button type="button" key={item.split.number}
