@@ -109,6 +109,9 @@
 .analysis-legend i.ghost { border: 2px solid #9cdcf6; }
 .analysis .eng-course-wide { max-height: max(340px, 62vh); min-height: 0; background: none; padding-top: 30px; }
 .eng-course .eng-course-line { stroke-width: 5; }
+.analysis .eng-course-reference:not(.synthetic) { stroke: #9cdcf6; stroke-width: 1.6; stroke-dasharray: 2 5; opacity: .85; }
+.analysis .eng-ghost-dot { fill: none; stroke: #9cdcf6; stroke-width: 3; }
+.eng-ghost-tag { font: 600 11px var(--display); fill: #9cdcf6; paint-order: stroke; stroke: #0c0d11; stroke-width: 3px; pointer-events: none; }
 .corner-story { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 7px; }
 .corner-story li { position: relative; padding-left: 16px; font-size: 13.5px; line-height: 1.4; color: #dfe2e8; }
 .corner-story li::before { content: ''; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: #6d7382; }
@@ -117,10 +120,10 @@
 .run-debrief { background: #101217; border-radius: 10px; padding: 16px 18px; }
 .run-debrief header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .run-debrief header h2 { margin: 0; }
-.run-debrief header p { margin: 0; font-size: 14px; color: #eceef3; font-weight: 600; }
+.run-debrief header p { margin: 0; font: 700 18px var(--display); color: #eceef3; }
 .run-debrief-cols { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @container (max-width: 760px) { .run-debrief-cols { grid-template-columns: 1fr; } }
-.run-debrief h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #9097a6; }
+.run-debrief h3 { margin: 0 0 8px; font: 700 15px var(--display); color: #eceef3; }
 .run-debrief ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .run-debrief li { display: grid; gap: 3px; font-size: 13px; line-height: 1.4; color: #c9cdd6; }
 .run-debrief li button { justify-self: start; justify-content: flex-start; width: auto; min-height: 0; display: flex; gap: 10px; align-items: baseline; padding: 0; background: none; border: 0; color: #eceef3; font: inherit; cursor: pointer; text-align: left; }
@@ -228,12 +231,21 @@
 .race-head .car-name small { color: var(--accent); font-size: inherit; }
 .car-naming { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .car-naming input { width: min(340px, 60vw); }
-.map-key { position: absolute; left: 12px; bottom: 12px; width: 250px; display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px;
+.map-key { position: absolute; left: 12px; top: 56px; width: 250px; z-index: 2; display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px;
   background: #0c0d11e6; pointer-events: none; }
 .map-key-bar { height: 6px; border-radius: 3px; }
 .map-key-bar.speed { background: linear-gradient(90deg, hsl(0 78% 64%), hsl(60 78% 64%), hsl(120 78% 64%)); }
-.map-key-bar.gap { background: linear-gradient(90deg, hsl(120 78% 64%), hsl(60 78% 64%) 42%, #b7aebf 50%, hsl(60 78% 64%) 58%, hsl(0 78% 64%)); }
+.map-key-bar.gap { background: linear-gradient(90deg, hsl(140 85% 62%), hsl(0 0% 70%) 50%, hsl(0 85% 62%)); }
+.map-key-toggle { margin-left: auto; padding: 5px 10px; min-height: 0; font-size: 12px; border-radius: 7px; background: #1a1c23; border: 1px solid #2a2d37; color: #cfd3dc; }
+.map-key-toggle:hover { color: #fff; border-color: #6d7382; }
 .map-key-ends { display: flex; justify-content: space-between; }
 .map-key-ends small { font-size: 11px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 .map-key p { margin: 0; font-size: 11.5px; line-height: 1.35; color: #c3c7d1; }
 .eng-lane svg { touch-action: pan-y; cursor: ew-resize; }
+
+/* vroomie, the AI chat */
+.eng-chat-head h2.vroomie-name { display: flex; align-items: baseline; gap: 8px; font: 800 22px/1 var(--display); letter-spacing: .01em; text-transform: none; color: #fff; }
+.eng-chat-head h2.vroomie-name small { font: 500 12px 'Segoe UI', sans-serif; color: var(--quiet); }
+.eng-ai-status span.on { animation: vroomie-pulse 1.8s ease-in-out infinite; }
+@keyframes vroomie-pulse { 0%, 100% { box-shadow: 0 0 0 0 #fd8bc266; } 50% { box-shadow: 0 0 0 6px #fd8bc200; transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .eng-ai-status span.on { animation: none; } }
