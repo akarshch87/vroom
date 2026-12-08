@@ -12,7 +12,8 @@ const fixed = (value: number, places = 0) => Math.abs(value).toFixed(places);
 export type Observation = { text: string; weight: number; tone: 'good' | 'bad' | 'neutral' };
 
 /** What stood out in one corner, most significant first. */
-export function cornerObservations(you: Metrics | null | undefined, ghost: Metrics | null | undefined): Observation[] {
+/** who names what you're compared with, e.g. "your best run" instead of the ghost. */
+export function cornerObservations(you: Metrics | null | undefined, ghost: Metrics | null | undefined, who = 'the ghost'): Observation[] {
   if (!you?.valid) return [];
   const out: Observation[] = [];
   const add = (text: string, weight: number, tone: Observation['tone']) => out.push({ text, weight, tone });
@@ -75,23 +76,29 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
     if (slip != null && slip >= 1) add(`Tyre slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
   }
   if (you.collision === true) add('Contact was detected in this corner.', 3, 'bad');
-  return out.sort((a, b) => b.weight - a.weight);
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  return out.map(item => ({ ...item, text: item.text.replace(/\(ghost (\d+)\)/g, `(${who} $1)`).replace(/The ghost/g, Who).replace(/the ghost/g, who) }))
+    .sort((a, b) => b.weight - a.weight);
 }
 
 export type RunDebrief = { headline: string; best: { corner: number; delta: number; why?: string }[];
   improve: { corner: number; delta: number; why?: string }[]; highlights: string[] };
 
 /** A short debrief for the whole run: the corners that went best, the ones to work on, and a few highlights. */
-export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal }: {
+export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal, who = 'the ghost' }: {
   splits: Split[]; deltas: Map<number, number | null>; finish: number | null; ghostFinish: number | null;
-  topSpeed: number | null; ideal: number | null }): RunDebrief | null {
+  topSpeed: number | null; ideal: number | null; who?: string }): RunDebrief | null {
   const timed = splits.flatMap(row => {
     const value = row.corner == null ? null : deltas.get(row.corner);
     return value == null ? [] : [{ row, corner: row.corner!, delta: value }];
   });
   const highlights: string[] = [];
-  const why = (row: Split, tone: 'good' | 'bad') => cornerObservations(row.current, row.reference).find(item => item.tone === tone)?.text;
-  const best = timed.filter(item => item.delta <= -.03).sort((a, b) => a.delta - b.delta).slice(0, 3)
+  const why = (row: Split, tone: 'good' | 'bad') => cornerObservations(row.current, row.reference, who).find(item => item.tone === tone)?.text;
+  // Against your best ever, nothing can beat it, so the good corners are the ones where this run matched it.
+  const bestEver = who !== 'the ghost';
+  const best = bestEver ? timed.filter(item => item.delta <= .02).sort((a, b) => a.delta - b.delta).slice(0, 3)
+    .map(item => ({ corner: item.corner, delta: item.delta, why: item.delta <= .005 ? 'This run is your best ever here.' : 'Within a whisker of your best ever.' }))
+    : timed.filter(item => item.delta <= -.03).sort((a, b) => a.delta - b.delta).slice(0, 3)
     .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'good') }));
   const improve = timed.filter(item => item.delta >= .03).sort((a, b) => b.delta - a.delta).slice(0, 3)
     .map(item => ({ corner: item.corner, delta: item.delta, why: why(item.row, 'bad') }));
@@ -104,12 +111,13 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
       : gap < 0 ? `yippee! ${fixed(gap, 2)} s faster than the ghost.` : `damn you suck. ${fixed(gap, 2)} s slower than the ghost.`;
   } else if (timed.length) {
     const sum = timed.reduce((total, item) => total + item.delta, 0);
-    headline = sum < 0 ? `yippee! ${fixed(sum, 2)} s gained over the ${timed.length} corners you finished.`
-      : `damn you suck. ${fixed(sum, 2)} s lost over the ${timed.length} corners you finished.`;
+    headline = sum < 0 ? `yippee! ${fixed(sum, 2)} s gained on the ghost over the ${timed.length} corners you finished.`
+      : `damn you suck. ${fixed(sum, 2)} s lost to the ghost over the ${timed.length} corners you finished.`;
   }
   if (timed.length) {
     const won = timed.filter(item => item.delta < 0).length;
-    highlights.push(`Faster than the ghost in ${won} of ${timed.length} corners.`);
+    if (bestEver) highlights.push(`Your best ever in ${timed.filter(item => item.delta <= .005).length} of ${timed.length} corners.`);
+    else highlights.push(`Faster than the ghost in ${won} of ${timed.length} corners.`);
     const gained = timed.filter(item => item.delta < 0).reduce((total, item) => total + item.delta, 0);
     const lost = timed.filter(item => item.delta > 0).reduce((total, item) => total + item.delta, 0);
     if (gained < -.05 && lost > .05) highlights.push(`Gained ${fixed(gained, 2)} s in some corners and gave back ${fixed(lost, 2)} s in others.`);
@@ -121,5 +129,6 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
   if (topSpeed != null) highlights.push(`Top speed ${fixed(topSpeed * MPH)} mph.`);
   if (ideal != null && finish != null && finish - ideal > .05)
     highlights.push(`Your best sectors from every attempt add up to ${fixed(finish - ideal, 2)} s quicker than this run.`);
-  return { headline, best, improve, highlights };
+  const say = (text: string) => text.replace(/the ghost/g, who);
+  return { headline: say(headline), best, improve, highlights: highlights.map(say) };
 }

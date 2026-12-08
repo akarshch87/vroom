@@ -23,7 +23,8 @@ function readLocation() {
   const page = (Object.keys(pagePaths) as Page[]).find(name => pagePaths[name] === path) ?? 'Drives';
   const params = new URLSearchParams(query);
   const time = Number(params.get('at'));
-  return { page, race: { raceId: params.get('race') || undefined, attempt: params.get('attempt') || undefined },
+  return { page, race: { raceId: params.get('race') || undefined, attempt: params.get('attempt') || undefined,
+      view: (params.get('raceView') || undefined) as RaceSelection['view'] },
     replay: { id: params.get('drive') || '', time: params.has('at') && Number.isFinite(time) ? Math.max(0, time) : undefined } };
 }
 
@@ -354,7 +355,7 @@ function App() {
   const selectRace = (value: RaceSelection) => {
     setRace(value);
     setPage('Races');
-    writeLocation('Races', { race: value.raceId, attempt: value.attempt });
+    writeLocation('Races', { race: value.raceId, attempt: value.attempt, raceView: value.view });
   };
   const openLinkedRace = () => {
     const time = replayPosition.current ?? replay.time;

@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, split_measurements, theoretical, timing_rows, vehicle_stats
+from race_performance import PACKET_FIELDS, locked, split_measurements, theoretical, timing_rows, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -181,6 +181,29 @@ class PersistenceTests(unittest.TestCase):
             row = next(row for row in result['splits'] if row['corner'] == 1)
             self.assertIn(f"{row['delta']:+.2f} s", report['text'])
             self.assertEqual(result['models']['status'], 'insufficient data')
+
+    def test_overview_lists_every_attempt_per_corner(self):
+        route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
+        a, b = packets(route, 26), packets(route, 23)
+        one, two = as_run(a), as_run(b, 'b' * 32)
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Engineer(Path(directory))
+            with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
+                result = engine.overview([one, two])
+        self.assertIsNone(result['status'])
+        self.assertEqual(len(result['runs']), 2)
+        corner = next(row for row in result['splits'] if row['corner'] == 1)
+        self.assertEqual(sorted(row['run'] for row in corner['rows']), [0, 1])
+        self.assertTrue(all('lockup' in row and 'seconds' in row for row in corner['rows']))
+        self.assertEqual(result['best'], min((one, two), key=lambda run: run.elapsed).key)
+
+    def test_lockup_needs_a_sustained_locked_wheel_under_braking(self):
+        wheels = ('front_left', 'front_right', 'rear_left', 'rear_right')
+        def point(clock, brake, slip):
+            return dict(clock=clock, brake=brake, **{f'tire_slip_ratio_{w}': slip if w == 'front_left' else 0. for w in wheels})
+        self.assertTrue(locked([point(t / 20, .8, -3.) for t in range(10)]))
+        self.assertFalse(locked([point(t / 20, .8, -3. if t % 2 else 0.) for t in range(10)]))  # Flickers, not held.
+        self.assertFalse(locked([point(t / 20, .0, -3.) for t in range(10)]))  # No brake.
 
     def test_model_split_has_no_session_leakage(self):
         rows = [dict(session=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]

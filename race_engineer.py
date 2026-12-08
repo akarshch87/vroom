@@ -15,7 +15,7 @@ from race_performance import (PACKET_FIELDS, driver_history, observations, split
 from telemetry import parse_packet
 
 
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 5
 
 
 def signature(*parts):
@@ -173,6 +173,47 @@ class Engineer:
                         ideal=ideal, profile=profile, models=models)
         overview['debrief'] = answer(overview, '')
         return overview
+
+
+    def overview(self, attempts):
+        """Every attempt on one course, measured corner by corner on the same geometry.
+
+        Restarts count up to the last corner they drove all the way through. The response is per-split
+        lists of measurements (one row per attempt), so the screens can show spread, typical and best.
+        """
+        attempts = sorted(attempts, key=lambda item: (item.started_at, item.key))
+        if not attempts:
+            return dict(status='No recorded attempts on this course yet.')
+        with closing(self.connection()) as db, db:
+            track = self.course(db, attempts[0], attempts[1:])
+            if not track:
+                return dict(status='A reference route needs an observed start and finish with enough telemetry.')
+            matcher = TrackMatcher(track)
+            analyses = [self.analyze(db, track, matcher, attempt) for attempt in attempts]
+        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'brake_at', 'throttle_at', 'slip_ratio',
+                'slip_angle', 'corrections', 'collision', 'lockup', 'start')
+        runs = [dict(key=run.key, number=i + 1, date=run.started_at, session=run.session, status=run.status,
+                     elapsed=run.elapsed if run.comparable else None, start=run.start_seconds, config=analysis['config'])
+                for i, (run, analysis) in enumerate(zip(attempts, analyses))]
+        splits = []
+        for i, sector in enumerate(track['sectors']):
+            rows = []
+            for run_index, analysis in enumerate(analyses):
+                metrics = analysis['splits'][i] if i < len(analysis['splits']) else None
+                if metrics and metrics['valid']:
+                    rows.append(dict({key: metrics.get(key) for key in keep}, run=run_index))
+            splits.append(dict(number=i + 1, corner=sector['corner'], start=sector['start'], end=sector['end'], rows=rows))
+        # The map draws the fastest finish's own line, so speed colours are real.
+        finished = [(run, analysis) for run, analysis in zip(attempts, analyses) if run.comparable and analysis['valid']]
+        best = min(finished, key=lambda item: item[0].elapsed) if finished else None
+        last_split = {}
+        for run, analysis in zip(attempts, analyses):
+            if run.status == 'restarted':
+                done = [i for i, metrics in enumerate(analysis['splits']) if metrics and metrics['valid']]
+                if done:
+                    last_split[run.key] = done[-1] + 1
+        return dict(status=None, track=track, runs=runs, splits=splits, restarted_after=last_split,
+                    best=best[0].key if best else None, route=best[1]['route'] if best else None)
 
 
 def unknown_groups(attempts):

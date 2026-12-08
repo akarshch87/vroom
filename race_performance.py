@@ -46,6 +46,19 @@ def vehicle_stats(samples):
                 peak_boost=recorded_max('boost_psi'), top_speed=recorded_max('speed_mps'))
 
 
+def locked(raw, threshold=-2., hold=.2):
+    """A wheel spinning far slower than the car while braking, for at least hold seconds: a lockup."""
+    since = None
+    for point in raw:
+        if point['brake'] >= .3 and min(point[f'tire_slip_ratio_{wheel}'] for wheel in WHEELS) <= threshold:
+            since = point['clock'] if since is None else since
+            if point['clock'] - since >= hold:
+                return True
+        else:
+            since = None
+    return False
+
+
 def split_measurements(track, aligned, start, end, apex=None, raw=()):
     segment = aligned['points'][start:end + 1]
     if not segment or any(row is None for row in segment):
@@ -90,6 +103,7 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
                 vertical=max(abs(point['acceleration_y_mps2']) for point in raw), suspension=suspension,
                 line_error=mean(point['line_error'] for point in points),
                 collision=any(point['collision_mass'] > 0 and abs(point['collision_speed_delta_mps']) >= 1 for point in raw),
+                lockup=locked(raw),
                 coords=[first['position_x_m'], first['position_z_m']])
 
 

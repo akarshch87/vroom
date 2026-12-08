@@ -20,12 +20,14 @@ export function gapColor(shade: number) {
   return `hsl(${t > 0 ? 140 : 0} ${Math.round(25 + Math.abs(t) * 60)}% ${Math.round(70 - Math.abs(t) * 8)}%)`;
 }
 
-export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected }: { data: Analysis; cursor: number;
+export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected, labelOf }: { data: Analysis; cursor: number;
   corner?: Bend; mode: 'speed' | 'delta' | 'ideal'; select: (index: number) => void; marker: (bend: Bend) => void; ghostClock: number | null;
   /** Viewbox size; the course is fitted inside it. */
   size?: [number, number];
   /** When given, every corner is drawn as a label with its time gained or lost. */
-  deltas?: Map<number, number | null>; selected?: number }) {
+  deltas?: Map<number, number | null>; selected?: number;
+  /** How a corner's value is written on its label, and whether it reads as good or bad. Defaults to a signed time gap. */
+  labelOf?: (value: number) => { text: string; tone: 'gain' | 'loss' | '' } }) {
   const { route, corners } = data.track;
   const [width, height] = size;
   const view = useMemo(() => {
@@ -158,8 +160,9 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       const [x, y] = view.project(...route[bend.apex]);
       const [bx, by] = badges[index];
       const value = deltas.get(bend.number);
-      const label = value == null ? '' : (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2);
-      return <g key={bend.number} className={'eng-badge' + (selected === bend.number ? ' selected' : '') + (value == null ? '' : value < 0 ? ' gain' : ' loss')}
+      const shown = value == null ? null : labelOf ? labelOf(value) : { text: (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2), tone: value < 0 ? 'gain' : 'loss' };
+      const label = shown?.text ?? '';
+      return <g key={bend.number} className={'eng-badge' + (selected === bend.number ? ' selected' : '') + (shown?.tone ? ' ' + shown.tone : '')}
         role="button" tabIndex={0} aria-label={`Turn ${bend.number}${label ? ', ' + label + ' seconds' : ''}`} aria-pressed={selected === bend.number}
         onClick={event => { event.stopPropagation(); marker(bend); }}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); marker(bend); } }}>
