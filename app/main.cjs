@@ -17,7 +17,7 @@ const idPattern = /^[0-9a-f]{32}$/;
 const allowed = new Set([
   'state', 'sessions', 'drive', 'drivePacked', 'driveWindow', 'record', 'video', 'races', 'compare', 'memory', 'sync',
   'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
-  'historicalTimes', 'saveHistoricalTime', 'raceEngineer', 'raceEngineerAsk',
+  'historicalTimes', 'saveHistoricalTime', 'raceEngineer', 'raceEngineerAsk', 'engineerAi', 'engineerAiSet',
   'spotify', 'spotifyControl', 'recordingStorage', 'configureRecordingStorage', 'archiveRecordings'
 ]);
 const pending = new Map();

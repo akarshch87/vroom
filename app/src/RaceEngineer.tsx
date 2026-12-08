@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MapPin, Play, Pause, Radio } from 'lucide-react';
-import { call, classPI, clock, delta, number, raceDate, type Run } from './model';
+import { call, classPI, clock, delta, number, raceDate, type EngineerAi, type Run } from './model';
 import { CourseMap, Traces } from './EngineerPlots';
 import './engineer.css';
 
@@ -10,7 +10,9 @@ type Vehicle = { drivetrain: number | null; cylinders: number | null; category: 
 export type Meter = [number, number, number, number, number, number, number, number, number];
 export type Bend = { number: number; start: number; end: number; apex: number; kind: string; angle: number };
 type Note = { label: string; change: number | null; unit: string; confidence: string };
-type Report = { text: string; provider: string; evidence: { label: string; time: number; detail: string; notes: Note[] }[] };
+type Report = { text: string; provider: string; grounded?: boolean; tools?: string[];
+  evidence: { label: string; time: number; detail: string; notes: Note[] }[] };
+type Turn = { question: string; result?: Report; error?: string };
 type Metrics = Record<string, number | boolean | null> & { valid: boolean; start: number; seconds: number };
 type Split = { start: number; end: number; number: number; corner: number | null; current: Metrics | null; reference: Metrics | null;
   delta: number | null; evidence: Note[] };
@@ -71,7 +73,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const [ghostClock, setGhostClock] = useState<number | null>(null);
   const [question, setQuestion] = useState('');
   const [pending, setPending] = useState(false);
-  const [report, setReport] = useState<{ key: string; result?: Report; error?: string }>();
+  const [conversation, setConversation] = useState<{ key: string; turns: Turn[] }>();
+  const [assistant, setAssistant] = useState<EngineerAi>();
   const [loaded, setLoaded] = useState<{ key: string; result: Analysis | { status: string } }>();
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const result = loaded?.key === key ? loaded.result : undefined;
@@ -110,14 +113,27 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   }, [playing, duration, tab]);
   const differences = useMemo(() => (data?.splits ?? []).filter(row => row.delta != null && Math.abs(row.delta) > .04)
     .sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!)).slice(0, 5), [data]);
+  useEffect(() => {
+    if (tab !== 'Race engineer') return;
+    let active = true;
+    void call<EngineerAi>('engineerAi').then(value => { if (active) setAssistant(value); }).catch(() => {});
+    return () => { active = false; };
+  }, [tab]);
+  const turns = conversation?.key === key ? conversation.turns : [];
   async function ask(text: string) {
-    if (!text.trim() || pending) return;
-    setQuestion(text);
+    text = text.trim();
+    if (!text || pending) return;
+    // Earlier answers give the model context for follow-ups like "and the next corner?"
+    const history = turns.flatMap(turn => turn.result ? [{ role: 'user', text: turn.question }, { role: 'assistant', text: turn.result.text }] : []);
+    const asked = [...turns, { question: text }];
+    setConversation({ key, turns: asked });
+    setQuestion('');
     setPending(true);
-    setReport(undefined);
-    try { setReport({ key, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text) }); }
-    catch (error) { setReport({ key, error: String(error) }); }
-    finally { setPending(false); }
+    let answered: Turn;
+    try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history) }; }
+    catch (error) { answered = { question: text, error: String((error as Error)?.message ?? error) }; }
+    setConversation({ key, turns: [...turns, answered] });
+    setPending(false);
   }
   if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Race engineer</h2>
     <p>{result?.status ?? 'Mapping saved telemetry…'}</p></section>;
@@ -129,7 +145,6 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const hasMap = tab !== 'Race engineer' && tab !== 'Driver profile';
   const selected = Math.max(corner?.start ?? 0, Math.min(corner?.end ?? data.current.length - 1, cursor));
   const selectedPoint = data.current[selected];
-  const activeReport = report?.key === key ? report : undefined;
   const replay = (t: number) => seek(t, true);
   const point = (i: number) => {
     setCursor(i);
@@ -192,14 +207,25 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
               <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
           })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</>}
     </div></div>}
-    {tab === 'Race engineer' && <div className="eng-question"><h3>Ask about this race</h3><div className="eng-suggestions">
-      {['Where did I lose time?', 'How have I improved?', 'What is my theoretical best?'].map(text =>
-        <button key={text} disabled={pending} onClick={() => void ask(text)}>{text}</button>)}</div>
+    {tab === 'Race engineer' && <div className="eng-question">
+      <div className="eng-ai-status" role="status"><span className={assistant?.active ? 'on' : ''} />
+        {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
+          : `Built-in answers · ${assistant.message ?? 'No AI model available.'}` : 'Checking for an AI model…'}</div>
+      <div className="eng-thread" aria-live="polite">
+        {!turns.length && <div className="eng-turn"><Evidence report={data.debrief} seek={replay} /></div>}
+        {turns.map((turn, i) => <div className="eng-turn" key={i}><p className="eng-asked">{turn.question}</p>
+          {turn.result ? <><Evidence report={turn.result} seek={replay} /><small className="eng-muted">{turn.result.provider}
+            {turn.result.tools?.length ? ` · checked ${turn.result.tools.map(name => name.replaceAll('_', ' ')).join(', ')}` : ''}</small></>
+            : turn.error ? <p role="alert" className="loss">{turn.error}</p> : <p className="eng-muted eng-thinking">Reading your telemetry…</p>}</div>)}
+      </div>
+      {!turns.length && <div className="eng-suggestions">
+        {['Where did I lose time?', 'What should I fix first?', 'How have I improved?', 'What is my theoretical best?'].map(text =>
+          <button key={text} disabled={pending} onClick={() => void ask(text)}>{text}</button>)}</div>}
       <form onSubmit={event => { event.preventDefault(); void ask(question); }}><input value={question} maxLength={500}
-        placeholder="Ask about turn 3, braking, or your race history" aria-label="Question for the race engineer" onChange={event => setQuestion(event.target.value)} />
-        <button disabled={pending || !question.trim()} className="eng-action">{pending ? 'Checking…' : 'Ask'}</button></form>
-      {activeReport?.error && <p role="alert">{activeReport.error}</p>}
-      <Evidence report={activeReport?.result ?? data.debrief} seek={replay} /><small className="eng-muted">{activeReport?.result?.provider ?? data.debrief.provider}</small>
+        placeholder={turns.length ? 'Ask a follow-up' : 'Ask about a turn, your braking, or how to go faster'} aria-label="Question for the race engineer"
+        onChange={event => setQuestion(event.target.value)} />
+        <button disabled={pending || !question.trim()} className="eng-action">{pending ? 'Thinking…' : 'Ask'}</button>
+        {turns.length > 0 && <button type="button" disabled={pending} className="eng-action" onClick={() => setConversation(undefined)}>New chat</button>}</form>
     </div>}
     {tab === 'Driver profile' && <Profile data={data} seek={replay} />}
   </section>;

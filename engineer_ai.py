@@ -1,0 +1,641 @@
+"""Conversational Race Engineer: a language model that reasons only over measured results.
+
+The model never sees raw telemetry and never does arithmetic that reaches the driver. It calls
+the read-only tools below, which return numbers already computed by the Python analysis
+(race_performance, race_geometry, race_models). Every number in its reply is then checked
+against those tool results. An answer that fails the check is retried once and otherwise
+replaced by the deterministic debrief, so a wrong number is never shown as fact.
+"""
+import json
+import math
+import os
+from pathlib import Path
+import re
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from race_engineer import answer
+
+
+SETTINGS_FILE = 'engineer-ai.json'
+PROVIDERS = ('auto', 'ollama', 'openai', 'anthropic', 'off')
+OLLAMA_URL = 'http://127.0.0.1:11434'
+OPENAI_URL = 'https://api.openai.com/v1'
+ANTHROPIC_URL = 'https://api.anthropic.com/v1'
+DEFAULT_MODELS = {'anthropic': 'claude-haiku-5-5'}
+SUGGESTED_OLLAMA = 'qwen3:8b'
+MAX_TOOL_ROUNDS = 6
+MAX_HISTORY = 8
+FORZA_CLASSES = ('D', 'C', 'B', 'A', 'S1', 'S2', 'R', 'X')
+MPH = 2.2369362921
+DRIVETRAINS = ('FWD', 'RWD', 'AWD')
+
+SYSTEM_PROMPT = """You are the race engineer inside vroom, a telemetry app for Forza Horizon 6.
+You talk to one driver about one recorded race attempt, optionally compared with a reference attempt.
+
+Rules:
+- Get facts by calling tools. Never guess or estimate telemetry.
+- Every number you write must be copied exactly from a tool result, including units. Do not add, subtract, average, convert or round numbers yourself. If you need a value no tool gives, say it is not measured.
+- Times are seconds. Positive delta_s means slower than the reference, negative means faster.
+- Clue confidence comes from the tools. Present low-confidence clues as things to check, not causes.
+- Forza only reports what is listed in the tools. Do not mention tire wear, fuel, weather, track names or opponents unless a tool reports them.
+- Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "Turn N" and straights as "Straight N".
+- If the data cannot answer the question, say what is missing (for example, choose a reference attempt)."""
+
+
+def _round(value, digits=2):
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return round(float(value), digits)
+
+
+def _clock(seconds):
+    if seconds is None:
+        return None
+    minutes, rest = divmod(float(seconds), 60)
+    return f'{int(minutes)}:{rest:05.2f}'
+
+
+def _setup(config):
+    if not config:
+        return None
+    _, car_class, pi = config
+    label = FORZA_CLASSES[car_class] if isinstance(car_class, int) and 0 <= car_class < len(FORZA_CLASSES) else None
+    return ' '.join(str(part) for part in (label, pi if isinstance(pi, int) and 100 <= pi <= 999 else None) if part) or None
+
+
+def _label(row):
+    return f"Turn {row['corner']}" if row['corner'] else f"Straight {row['number']}"
+
+
+METRICS = (
+    # key, label, unit, multiplier
+    ('entry_speed', 'entry speed', 'mph', MPH), ('min_speed', 'minimum speed', 'mph', MPH),
+    ('exit_speed', 'exit speed', 'mph', MPH), ('brake_at', 'brake onset after split start', 'm', 1),
+    ('brake_duration', 'time on brakes', 's', 1), ('brake_peak', 'peak brake', '%', 100),
+    ('throttle_at', 'throttle pickup (75%) after split start', 'm', 1), ('throttle_peak', 'peak throttle', '%', 100),
+    ('gear', 'most used gear', '', 1), ('start_rpm', 'entry rpm', 'rpm', 1), ('end_rpm', 'exit rpm', 'rpm', 1),
+    ('steering_peak', 'peak steering', '%', 100), ('corrections', 'steering reversals', '', 1),
+    ('slip_ratio', 'peak tire slip ratio', '', 1), ('slip_angle', 'peak tire slip angle', '', 1),
+    ('lateral', 'peak lateral acceleration', 'm/s2', 1), ('longitudinal', 'peak longitudinal acceleration', 'm/s2', 1),
+    ('suspension', 'suspension travel range', 'cm', 100), ('line_error', 'mean distance from reference course', 'm', 1),
+    ('collision', 'collision signal', '', 1),
+)
+CLUE_UNITS = {'min_speed': ('mph', MPH)}
+
+
+def _measure(metrics):
+    if not metrics or not metrics.get('valid'):
+        return None
+    result = {}
+    for key, label, unit, scale in METRICS:
+        value = metrics.get(key)
+        if isinstance(value, bool):
+            result[label] = 'yes' if value else 'no'
+        elif value is not None:
+            scaled = _round(value * scale)
+            if unit in ('', 'rpm') and float(scaled).is_integer():
+                scaled = int(scaled)
+            result[label] = f'{scaled} {unit}'.strip()
+    result['split time'] = f"{_round(metrics['seconds'], 3)} s"
+    return result
+
+
+def _clue(note):
+    unit, scale = CLUE_UNITS.get(note.get('metric'), (note['unit'], 1))
+    change = note.get('change')
+    return dict(finding=note['label'], change=f'{_round(change * scale)} {unit}'.strip() if change is not None else None,
+                confidence=note['confidence'])
+
+
+def _split(row, detail=False):
+    current = row['current'] if row['current'] and row['current']['valid'] else None
+    reference = row['reference'] if row['reference'] and row['reference']['valid'] else None
+    item = dict(split=_label(row), attempt_s=_round(current['seconds'], 3) if current else None,
+                reference_s=_round(reference['seconds'], 3) if reference else None, delta_s=_round(row['delta'], 3),
+                clues=[_clue(note) for note in row.get('evidence', [])])
+    if not current:
+        item['note'] = 'incomplete telemetry in this split'
+    if detail:
+        item['attempt'] = _measure(current)
+        item['reference'] = _measure(reference)
+    return item
+
+
+class Toolbox:
+    """Read-only views over a completed review. Each call returns JSON-ready dicts."""
+
+    def __init__(self, review):
+        self.review = review
+        self.splits = review['splits']
+        self.seen = []  # split labels returned to the model, for replay links
+
+    def _note(self, rows):
+        for row in rows:
+            if row['current'] and row['current'].get('valid') and _label(row) not in (label for label, _ in self.seen):
+                self.seen.append((_label(row), row))
+
+    SPECS = [
+        ('race_overview', 'Race time, gap to the reference, route coverage, car class/PI, number of turns, and data quality notes. Call this first.', {}),
+        ('time_by_split', 'Splits ranked by time lost (direction "loss") or gained ("gain") against the reference, with measured clues. '
+         'Use "all" for every split in route order.',
+         {'direction': {'type': 'string', 'enum': ['loss', 'gain', 'all']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 40}}),
+        ('corner_detail', 'Every measurement for one turn (speeds, braking, throttle, gear, rpm, steering, slip, g-forces, line) for the attempt and the reference.',
+         {'turn': {'type': 'integer', 'minimum': 1}}),
+        ('theoretical_best', 'Best recorded time, raw sum of best sectors, and the compatible synthetic ghost time with which attempts each sector came from.', {}),
+        ('driver_history', 'Progress on this route by car setup (first, latest, best times) and recurring telemetry patterns across attempts.', {}),
+        ('driving_models', 'Status and holdout validation of the local per-corner time model, model expectations for this attempt, and anomalous corners.', {}),
+    ]
+
+    def specs(self):
+        for name, description, properties in self.SPECS:
+            yield name, description, dict(type='object', properties=properties, additionalProperties=False,
+                                          **({'required': ['turn']} if name == 'corner_detail' else {}))
+
+    def call(self, name, arguments):
+        method = getattr(self, 'tool_' + name, None) if name in {spec[0] for spec in self.SPECS} else None
+        if method is None:
+            return dict(error=f'Unknown tool {name}.')
+        try:
+            return method(**(arguments or {}))
+        except (TypeError, ValueError) as error:
+            return dict(error=f'Invalid arguments: {error}')
+        except (KeyError, IndexError, AttributeError):
+            return dict(error='This measurement is not available for this attempt.')
+
+    def tool_race_overview(self):
+        r = self.review
+        vehicle = r.get('vehicle') or {}
+        notes = []
+        if not r.get('comparison'):
+            notes.append('No reference attempt selected, so time gained or lost cannot be measured.')
+        elif r.get('finish') is None:
+            notes.append('The reference could not be aligned over the full route; finish gap unavailable.')
+        if r.get('reference_config') and r.get('config') and r['config'] != r['reference_config']:
+            notes.append('The reference used a different car or performance index.')
+        if r.get('residual') is not None and abs(r['residual']) > .05:
+            notes.append(f"{_round(abs(r['residual']))} s of the finish gap falls in splits with incomplete telemetry.")
+        ideal = r.get('ideal')
+        return dict(race_time_s=_round(r['elapsed'], 3), race_time=_clock(r['elapsed']),
+                    gap_to_reference_s=_round(r.get('finish'), 3), reference_selected=bool(r.get('comparison')),
+                    route_coverage_pct=_round(r['coverage'] * 100, 1), car_setup=_setup(r.get('config')),
+                    reference_setup=_setup(r.get('reference_config')), turns=len(r['track']['corners']),
+                    splits=len(self.splits), drivetrain=DRIVETRAINS[int(vehicle['drivetrain'])] if vehicle.get('drivetrain') in (0, 1, 2) else None,
+                    top_speed_mph=_round(vehicle['top_speed'] * MPH, 1) if vehicle.get('top_speed') else None,
+                    compatible_sector_best_s=_round(ideal['estimate'], 3) if ideal else None, notes=notes)
+
+    def tool_time_by_split(self, direction='loss', limit=5):
+        if direction not in ('loss', 'gain', 'all'):
+            raise ValueError('direction must be loss, gain or all')
+        limit = max(1, min(int(limit), 40))
+        rows = list(self.splits)
+        if direction != 'all':
+            sign = 1 if direction == 'loss' else -1
+            rows = sorted((row for row in rows if row['delta'] is not None and row['delta'] * sign > .04),
+                          key=lambda row: -row['delta'] * sign)
+        rows = rows[:limit]
+        self._note(rows)
+        result = dict(direction=direction, splits=[_split(row) for row in rows])
+        if not any(row['delta'] is not None for row in self.splits):
+            result['note'] = 'No reference attempt is aligned, so split deltas are unavailable.'
+        elif not rows:
+            result['note'] = 'No split differed by more than 0.04 s in that direction.'
+        return result
+
+    def tool_corner_detail(self, turn):
+        turn = int(turn)
+        corners = self.review['track']['corners']
+        bend = next((item for item in corners if item['number'] == turn), None)
+        if bend is None:
+            return dict(error=f'Turn {turn} does not exist. This route has {len(corners)} detected turns.')
+        row = next((row for row in self.splits if row['corner'] == turn), None)
+        if row is None:
+            return dict(turn=turn, note='No split covers this turn.')
+        self._note([row])
+        return dict(turn=turn, kind=bend['kind'], angle_deg=_round(abs(bend['angle']), 0), **_split(row, True))
+
+    def tool_theoretical_best(self):
+        ideal = self.review.get('ideal')
+        if not ideal:
+            return dict(note='No complete set of clean, aligned sectors is available for this car yet.')
+        sources = ideal['sectors'] or ideal['raw_sectors']
+        return dict(best_recorded_s=_round(ideal['best'], 3), best_recorded=_clock(ideal['best']),
+                    raw_best_sector_sum_s=_round(ideal['raw'], 3), compatible_synthetic_s=_round(ideal['estimate'], 3),
+                    compatible_synthetic=_clock(ideal['estimate']), eligible_attempts=ideal['eligible'],
+                    explanation='The raw sum may join sectors with mismatched speed or rpm. The compatible synthetic time only joins sectors that hand over plausibly.',
+                    sectors=[dict(split=_label(self.splits[i]) if i < len(self.splits) else f'Split {i + 1}',
+                                  seconds=_round(source['seconds'], 3), from_this_attempt=source['key'] == self.review['attempt'])
+                             for i, source in enumerate(sources)])
+
+    def tool_driver_history(self):
+        profile = self.review['profile']
+        current = self.review.get('config')
+        return dict(finished_attempts=profile['count'], by_setup=[
+            dict(setup=_setup(item['config']), current_setup=item['config'] == current, attempts=item['count'],
+                 best_s=_round(item['best'], 3), first_s=_round(item['first'], 3), latest_s=_round(item['latest'], 3))
+            for item in profile['trends']], recurring_patterns=[
+            dict(pattern=item['label'], split_comparisons=item['occurrences']) for item in profile['patterns']])
+
+    def tool_driving_models(self):
+        models = self.review['models']
+        validation = models.get('validation')
+        return dict(status=models['status'], prior_observations=models['rows'], prior_sessions=models['sessions'],
+                    holdout=dict(corners=validation['count'], model_mae_s=_round(validation['model']['mae'], 3),
+                                 median_baseline_mae_s=_round(validation['baseline']['mae'], 3)) if validation else None,
+                    expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3),
+                                       largest_factor=item['largest_effect'].replace('_', ' ')) for item in models['predictions']],
+                    anomalies=[dict(turn=item['corner'], metric=item['metric'].replace('_', ' '), value=_round(item['value']),
+                                    usual=_round(item['median'])) for item in models['anomalies']])
+
+
+# Numbers: 1:23.45, -0.42, +1.3, 85%, 1,200. Clock values are read as seconds too.
+CLOCK = re.compile(r'(?<![\d.])(\d{1,2}):([0-5]\d(?:\.\d+)?)')
+NUMBER = re.compile(r'(?<![\w.])[-+−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])[-+−]?\d+(?:\.\d+)?')
+ORDINAL = re.compile(r'^(st|nd|rd|th)\b')
+
+
+def numbers_in(text):
+    """Yield (token, value, decimals) for each number a reader would take as a figure."""
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        yield str(text), float(text), None
+        return
+    text = str(text)
+    covered = []
+    for match in CLOCK.finditer(text):
+        covered.append(match.span())
+        seconds = int(match[1]) * 60 + float(match[2])
+        yield match[0], seconds, len(match[2].split('.')[1]) if '.' in match[2] else 0
+    for match in NUMBER.finditer(text):
+        if any(a <= match.start() < b for a, b in covered):
+            continue
+        token = match[0]
+        if ORDINAL.match(text[match.end():match.end() + 3]):
+            continue
+        cleaned = token.replace(',', '').replace('−', '-')
+        decimals = len(cleaned.split('.')[1]) if '.' in cleaned else 0
+        yield token, float(cleaned), decimals
+
+
+def _collect(value, into):
+    if isinstance(value, dict):
+        for item in value.values():
+            _collect(item, into)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect(item, into)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        into.add(float(value))
+    elif isinstance(value, str):
+        into.update(number for _, number, _ in numbers_in(value))
+
+
+def ungrounded(text, sources):
+    """Numbers in text that no source states (allowing the reader's rounding and a dropped sign)."""
+    known = set()
+    for source in sources:
+        _collect(source, known)
+    known.update(range(0, 6))  # counting words like "two corners" written as digits
+    missing = []
+    for token, value, decimals in numbers_in(text):
+        candidates = (value, abs(value), -value)
+        tolerance = .5 * 10 ** -decimals + 1e-9 if decimals is not None else 1e-9
+        if not any(abs(abs(known_value) - abs(candidate)) <= tolerance for candidate in candidates for known_value in known):
+            missing.append(token)
+    return missing
+
+
+class ProviderError(Exception):
+    pass
+
+
+def _post(url, payload, headers, timeout):
+    request = Request(url, json.dumps(payload).encode(), {'Content-Type': 'application/json', **headers}, method='POST')
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read(4_000_000))
+    except HTTPError as error:
+        detail = error.read(2000).decode('utf-8', 'replace')
+        raise ProviderError(f'{error.code}: {detail[:300]}') from error
+    except (URLError, OSError, ValueError) as error:
+        raise ProviderError(str(getattr(error, 'reason', error))) from error
+
+
+def _get(url, timeout):
+    try:
+        with urlopen(Request(url), timeout=timeout) as response:
+            return json.loads(response.read(1_000_000))
+    except (URLError, OSError, ValueError) as error:
+        raise ProviderError(str(getattr(error, 'reason', error))) from error
+
+
+class OllamaChat:
+    label = 'Ollama'
+
+    def __init__(self, model, base_url, tools):
+        self.model, self.url = model, base_url.rstrip('/')
+        self.tools = [dict(type='function', function=dict(name=n, description=d, parameters=p)) for n, d, p in tools]
+        self.messages = []
+
+    def start(self, system, turns):
+        self.messages = [dict(role='system', content=system)] + [dict(role=role, content=text) for role, text in turns]
+
+    def step(self):
+        # keep_alive frees GPU memory soon after the conversation, since Forza needs the GPU too.
+        data = _post(self.url + '/api/chat', dict(model=self.model, messages=self.messages, tools=self.tools, stream=False,
+                                                  think=False, keep_alive='3m', options=dict(temperature=.2, num_ctx=8192)),
+                     {}, 180)
+        message = data.get('message') or {}
+        self.messages.append(dict(role='assistant', content=message.get('content') or '',
+                                  **({'tool_calls': message['tool_calls']} if message.get('tool_calls') else {})))
+        calls = []
+        for i, call in enumerate(message.get('tool_calls') or []):
+            arguments = call['function'].get('arguments') or {}
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except ValueError:
+                    arguments = None
+            calls.append((i, call['function']['name'], arguments))
+        return message.get('content') or '', calls
+
+    def results(self, results):
+        for (_, name, _), output in results:
+            self.messages.append(dict(role='tool', tool_name=name, content=json.dumps(output)))
+
+    def user(self, text):
+        self.messages.append(dict(role='user', content=text))
+
+
+class OpenAIChat(OllamaChat):
+    """OpenAI's chat completions format, also served by OpenRouter, Groq, LM Studio and others."""
+    label = 'OpenAI-compatible'
+
+    def __init__(self, model, base_url, tools, key):
+        super().__init__(model, base_url, tools)
+        self.headers = {'Authorization': f'Bearer {key}'} if key else {}
+
+    def step(self):
+        data = _post(self.url + '/chat/completions', dict(model=self.model, messages=self.messages, tools=self.tools,
+                                                          temperature=.2), self.headers, 90)
+        try:
+            message = data['choices'][0]['message']
+        except (KeyError, IndexError, TypeError) as error:
+            raise ProviderError('Unexpected response from the model provider.') from error
+        self.messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls')})
+        calls = []
+        for call in message.get('tool_calls') or []:
+            try:
+                arguments = json.loads(call['function'].get('arguments') or '{}')
+            except ValueError:
+                arguments = None
+            calls.append((call['id'], call['function']['name'], arguments))
+        return message.get('content') or '', calls
+
+    def results(self, results):
+        for (identifier, _, _), output in results:
+            self.messages.append(dict(role='tool', tool_call_id=identifier, content=json.dumps(output)))
+
+
+class AnthropicChat:
+    label = 'Anthropic'
+
+    def __init__(self, model, base_url, tools, key):
+        self.model, self.url, self.key = model, base_url.rstrip('/'), key
+        self.tools = [dict(name=n, description=d, input_schema=p) for n, d, p in tools]
+        self.system, self.messages = '', []
+
+    def start(self, system, turns):
+        self.system = system
+        self.messages = [dict(role=role, content=text) for role, text in turns]
+
+    def step(self):
+        data = _post(self.url + '/messages', dict(model=self.model, max_tokens=1024, system=self.system, tools=self.tools,
+                                                  messages=self.messages, temperature=.2),
+                     {'x-api-key': self.key, 'anthropic-version': '2023-06-01'}, 90)
+        blocks = data.get('content') or []
+        self.messages.append(dict(role='assistant', content=blocks))
+        text = ''.join(block.get('text', '') for block in blocks if block.get('type') == 'text')
+        return text, [(b['id'], b['name'], b.get('input') or {}) for b in blocks if b.get('type') == 'tool_use']
+
+    def results(self, results):
+        self.messages.append(dict(role='user', content=[dict(type='tool_result', tool_use_id=identifier, content=json.dumps(output))
+                                                         for (identifier, _, _), output in results]))
+
+    def user(self, text):
+        self.messages.append(dict(role='user', content=text))
+
+
+def _local(url):
+    return urlsplit(url).hostname in ('127.0.0.1', 'localhost', '::1')
+
+
+def clean_settings(value, previous):
+    if not isinstance(value, dict):
+        raise ValueError('Choose AI settings.')
+    provider = value.get('provider', previous.get('provider', 'auto'))
+    if provider not in PROVIDERS:
+        raise ValueError('Choose an AI provider.')
+    model = str(value.get('model') or '').strip()[:120]
+    base_url = str(value.get('base_url') or '').strip()[:300]
+    if base_url:
+        parts = urlsplit(base_url)
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise ValueError('Enter a web address that starts with http:// or https://.')
+        if parts.scheme == 'http' and not _local(base_url) and provider != 'ollama':
+            raise ValueError('API keys are only sent over https, or to this PC.')
+    key = value.get('api_key')
+    if key is None:
+        key = previous.get('api_key', '') if provider == previous.get('provider') else ''
+    key = str(key).strip()[:400]
+    return dict(provider=provider, model=model, base_url=base_url, api_key=key)
+
+
+class EngineerAI:
+    """Settings, model discovery and the tool-calling loop. Runs on its own worker thread."""
+
+    def __init__(self, directory):
+        self.path = Path(directory) / SETTINGS_FILE
+        self.lock = threading.Lock()
+        self.probe_cache = None
+
+    def settings(self):
+        try:
+            data = json.loads(self.path.read_text(encoding='utf-8'))
+            return clean_settings(data, data)
+        except (OSError, ValueError):
+            return dict(provider='auto', model='', base_url='', api_key='')
+
+    def public_settings(self):
+        settings = self.settings()
+        key = settings.pop('api_key')
+        return dict(settings, has_key=bool(key))
+
+    def save(self, value):
+        with self.lock:
+            settings = clean_settings(value, self.settings())
+            temporary = self.path.with_suffix('.tmp')
+            temporary.write_text(json.dumps(settings, indent=2), encoding='utf-8')
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+            os.replace(temporary, self.path)
+            self.probe_cache = None
+        return self.status()
+
+    def ollama_models(self, base_url):
+        tags = _get(base_url.rstrip('/') + '/api/tags', 2)
+        names = [item['name'] for item in tags.get('models', []) if isinstance(item, dict) and item.get('name')]
+        capable = []
+        for name in names[:20]:
+            try:
+                info = _post(base_url.rstrip('/') + '/api/show', dict(model=name), {}, 4)
+            except ProviderError:
+                continue
+            capabilities = info.get('capabilities')
+            # Older Ollama builds do not report capabilities; their tool support is checked when used.
+            if capabilities is None or 'tools' in capabilities:
+                capable.append(name)
+        return names, capable
+
+    def resolve(self, refresh=False, settings=None):
+        """Pick the provider and model to use now, or explain why none is available."""
+        settings = settings or self.settings()
+        provider = settings['provider']
+        configured = settings['model'] or os.environ.get('VROOM_OLLAMA_MODEL', '').strip()
+        if provider == 'off':
+            return dict(provider=None, message='AI answers are off. Built-in answers only.')
+        if provider in ('openai', 'anthropic'):
+            key = settings['api_key'] or os.environ.get('VROOM_AI_API_KEY', '').strip()
+            base = settings['base_url'] or (OPENAI_URL if provider == 'openai' else ANTHROPIC_URL)
+            if not key and not _local(base):
+                return dict(provider=None, message='Add an API key to use this provider.')
+            model = settings['model'] or DEFAULT_MODELS.get(provider)
+            if not model:
+                return dict(provider=None, message='Enter the model name your provider uses.')
+            return dict(provider=provider, model=model, base_url=base, api_key=key)
+        base = settings['base_url'] or OLLAMA_URL
+        cached = self.probe_cache
+        if not refresh and cached and cached[0] == (base, configured) and time.monotonic() - cached[1] < 60:
+            return cached[2]
+        try:
+            installed, capable = self.ollama_models(base)
+        except ProviderError:
+            result = dict(provider=None, installed=[], message='Ollama is not running. Install it from ollama.com, then run '
+                          f'"ollama pull {SUGGESTED_OLLAMA}".')
+        else:
+            if configured and configured in installed:
+                model = configured
+            elif configured and configured + ':latest' in installed:
+                model = configured + ':latest'
+            else:
+                model = next((name for name in capable if name.split(':')[0].startswith(('qwen3', 'qwen2.5', 'llama3.1', 'llama3.2', 'mistral'))),
+                             capable[0] if capable else None)
+            result = (dict(provider='ollama', model=model, base_url=base, installed=installed) if model else
+                      dict(provider=None, installed=installed, message='Ollama is running but has no model that supports tools. '
+                           f'Run "ollama pull {SUGGESTED_OLLAMA}".'))
+        self.probe_cache = (base, configured), time.monotonic(), result
+        return result
+
+    def status(self, refresh=False):
+        settings = self.settings()
+        choice = self.resolve(refresh, settings)
+        public = {key: value for key, value in settings.items() if key != 'api_key'}
+        return dict(settings=dict(public, has_key=bool(settings['api_key'])), active=bool(choice['provider']),
+                    provider=choice['provider'], model=choice.get('model'), installed=choice.get('installed', []),
+                    message=choice.get('message'), suggested=SUGGESTED_OLLAMA)
+
+    def client(self, choice, tools):
+        if choice['provider'] == 'ollama':
+            return OllamaChat(choice['model'], choice['base_url'], tools)
+        if choice['provider'] == 'openai':
+            return OpenAIChat(choice['model'], choice['base_url'], tools, choice['api_key'])
+        return AnthropicChat(choice['model'], choice['base_url'], tools, choice['api_key'])
+
+    def ask(self, review, question, history=()):
+        if not isinstance(question, str) or not question.strip() or len(question) > 500:
+            raise ValueError('Enter a question up to 500 characters.')
+        turns = clean_history(history)
+        if review.get('status'):
+            return answer(review, question)
+        choice = self.resolve()
+        if not choice['provider']:
+            return fallback(review, question, choice.get('message'))
+        toolbox = Toolbox(review)
+        chat = self.client(choice, list(toolbox.specs()))
+        chat.start(SYSTEM_PROMPT, turns + [('user', question)])
+        sources = [question] + [text for _, text in turns]
+        label = f"{chat.label} · {choice['model']}"
+        used = []
+        try:
+            nudged = corrected = False
+            for _ in range(MAX_TOOL_ROUNDS + 2):
+                text, calls = chat.step()
+                if calls:
+                    results = []
+                    for call in calls[:6]:
+                        _, name, arguments = call
+                        output = toolbox.call(name, arguments if isinstance(arguments, dict) else None)
+                        used.append(name)
+                        sources.append(output)
+                        results.append((call, output))
+                    chat.results(results)
+                    if len(used) >= MAX_TOOL_ROUNDS * 3:
+                        break
+                    continue
+                text = strip_thinking(text)
+                if not used and not nudged:
+                    nudged = True
+                    chat.user('Call the tools to get measured values before answering.')
+                    continue
+                missing = ungrounded(text, sources)
+                if not missing and text:
+                    return dict(text=text, evidence=evidence(toolbox, text), provider=label, tools=sorted(set(used)), grounded=True)
+                if corrected:
+                    break
+                corrected = True
+                chat.user('These numbers are not in any tool result: ' + ', '.join(missing[:12]) +
+                          '. Rewrite the answer using only values copied exactly from tool results, or call another tool.')
+        except ProviderError as error:
+            self.probe_cache = None
+            return fallback(review, question, f'{chat.label} did not respond ({error}).')
+        return fallback(review, question, 'The AI answer included numbers that were not measured, so it was not shown.')
+
+def strip_thinking(text):
+    return re.sub(r'<think>.*?</think>', '', text or '', flags=re.S).strip()
+
+
+def clean_history(history):
+    turns = []
+    for item in (history or [])[-MAX_HISTORY:]:
+        if not isinstance(item, dict) or item.get('role') not in ('user', 'assistant') or not isinstance(item.get('text'), str):
+            continue
+        turns.append((item['role'], item['text'][:2000]))
+    return turns
+
+
+def evidence(toolbox, text):
+    """Replay links for the splits the answer mentions, in the order mentioned."""
+    found = []
+    for label, row in toolbox.seen:
+        match = re.search(r'\b' + re.escape(label) + r'\b', text, re.I)
+        if match:
+            found.append((match.start(), label, row))
+    items = []
+    for _, label, row in sorted(found)[:4]:
+        gap = (f"{row['delta']:+.2f} s relative to the selected attempt." if row['delta'] is not None
+               else f"{row['current']['seconds']:.2f} s recorded.")
+        items.append(dict(label=label, time=row['current']['start'], detail=gap, notes=row.get('evidence', [])))
+    return items
+
+
+def fallback(review, question, reason):
+    result = answer(review, question)
+    result['provider'] = 'Built-in answers' + (f' · {reason}' if reason else '')
+    result['grounded'] = True
+    return result

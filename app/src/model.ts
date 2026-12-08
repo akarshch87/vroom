@@ -21,6 +21,10 @@ export type State = { receiving: boolean; recording: boolean; session_id: string
 export type MapImage = { src: string; bounds: number[] };
 export type RecordingStorage = { folder: string | null; reachable: boolean; installed: boolean; mount: string | null;
   remote: string | null; automatic: boolean; verifier: boolean };
+export type EngineerProvider = 'auto' | 'ollama' | 'openai' | 'anthropic' | 'off';
+export type EngineerAi = { settings: { provider: EngineerProvider; model: string; base_url: string; has_key: boolean };
+  active: boolean; provider: Exclude<EngineerProvider, 'auto' | 'off'> | null; model: string | null; installed: string[];
+  message: string | null; suggested: string };
 export type Car = { car_ordinal: number; name: string; drives: number; distance_miles: number;
   duration_seconds: number; driving_seconds?: number; max_speed_mph: number };
 export type RacePoint = { x: number; z: number; t: number; race_time?: number | null; mph: number; throttle: number; brake: number; rpm: number; steering: number; slip: number };
