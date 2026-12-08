@@ -37,7 +37,7 @@ OVERVIEW_SAMPLES = 60000
 ENGINEER_METHODS = frozenset(('raceEngineer', 'raceOverview'))
 # Language model calls can take many seconds. They get their own thread so reviews stay responsive,
 # and neither thread touches UDP ingestion, which runs on the recorder's receiver thread.
-AI_METHODS = frozenset(('raceEngineerAsk', 'engineerAi'))
+AI_METHODS = frozenset(('raceEngineerAsk', 'engineerAi', 'engineerAiSet'))
 OUTPUT_LOCK = threading.Lock()
 MAX_REPLAY_WINDOW = 100
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')

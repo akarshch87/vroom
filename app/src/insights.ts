@@ -111,7 +111,8 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
       : gap < 0 ? `yippee! ${fixed(gap, 2)} s faster than the ghost.` : `damn you suck. ${fixed(gap, 2)} s slower than the ghost.`;
   } else if (timed.length) {
     const sum = timed.reduce((total, item) => total + item.delta, 0);
-    headline = sum < 0 ? `yippee! ${fixed(sum, 2)} s gained on the ghost over the ${timed.length} corners you finished.`
+    headline = Math.abs(sum) < .005 ? 'oh'
+      : sum < 0 ? `yippee! ${fixed(sum, 2)} s gained on the ghost over the ${timed.length} corners you finished.`
       : `damn you suck. ${fixed(sum, 2)} s lost to the ghost over the ${timed.length} corners you finished.`;
   }
   if (timed.length) {

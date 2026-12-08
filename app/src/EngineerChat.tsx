@@ -14,7 +14,9 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek, t
 }) {
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const [question, setQuestion] = useState('');
-  const [pending, setPending] = useState(false);
+  // Which conversation is waiting on an answer, so switching attempts never leaves the new one stuck.
+  const [waiting, setWaiting] = useState<string>();
+  const pending = waiting === key;
   const [conversation, setConversation] = useState<{ key: string; turns: Turn[] }>();
   const [assistant, setAssistant] = useState<EngineerAi>();
   useEffect(() => {
@@ -30,12 +32,13 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek, t
     const history = turns.flatMap(turn => turn.result ? [{ role: 'user', text: turn.question }, { role: 'assistant', text: turn.result.text }] : []);
     setConversation({ key, turns: [...turns, { question: text }] });
     setQuestion('');
-    setPending(true);
+    const asked = key;
+    setWaiting(asked);
     let answered: Turn;
     try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history) }; }
     catch (error) { answered = { question: text, error: String((error as Error)?.message ?? error) }; }
-    setConversation({ key, turns: [...turns, answered] });
-    setPending(false);
+    setConversation(current => current && current.key !== asked ? current : { key: asked, turns: [...turns, answered] });
+    setWaiting(current => current === asked ? undefined : current);
   }
   return <section className="engineer eng-chat" aria-label="vroomie">
     <header className="eng-chat-head"><h2 className="vroomie-name">vroomie<small>the vroom AI</small></h2>

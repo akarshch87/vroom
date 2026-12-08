@@ -258,8 +258,7 @@ class Toolbox:
         return dict(status=models['status'], prior_observations=models['rows'], prior_sessions=models['sessions'],
                     holdout=dict(corners=validation['count'], model_mae_s=_round(validation['model']['mae'], 3),
                                  median_baseline_mae_s=_round(validation['baseline']['mae'], 3)) if validation else None,
-                    expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3),
-                                       largest_factor=item['largest_effect'].replace('_', ' ')) for item in models['predictions']],
+                    expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3)) for item in models['predictions']],
                     anomalies=[dict(turn=item['corner'], metric=item['metric'].replace('_', ' '), value=_round(item['value']),
                                     usual=_round(item['median'])) for item in models['anomalies']])
 

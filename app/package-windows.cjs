@@ -1,4 +1,4 @@
-const { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 
 if (process.platform !== 'win32' || process.arch !== 'x64') {
@@ -22,6 +22,8 @@ if (!existsSync(join(release, 'vroom.exe')) || !existsSync(packagedVersion) ||
 }
 writeFileSync(join(shell, 'package.json'), JSON.stringify({ name: 'vroom', version: '0.2.0', main: 'main.cjs' }));
 for (const file of ['main.cjs', 'preload.cjs']) copyFileSync(join(appDir, file), join(shell, file));
+// Replace the screen files outright so old builds don't pile up.
+rmSync(join(shell, 'dist'), { recursive: true, force: true });
 cpSync(join(appDir, 'dist'), join(shell, 'dist'), { recursive: true });
 for (const file of [
   'analysis_tools.py', 'car_catalog.json', 'clip_capture.py', 'desktop_service.py', 'fh6_tracks.json', 'garage.py', 'instance.py', 'library.py',

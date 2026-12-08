@@ -55,6 +55,7 @@ jobs:
             details_window.py
             memories.py
             recorder.py
+            recording_storage.py
             replay_map.py
             replay_video.py
             forza_tiles.py

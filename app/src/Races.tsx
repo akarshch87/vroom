@@ -7,7 +7,7 @@ import { readChannels, type Channel } from './EngineerPlots';
 import { Replay } from './Replay';
 import { RaceOverview, type Overview } from './RaceOverview';
 import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints,
-  type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type Sample, type State } from './model';
+  type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type Sample, type State } from './model';
 import './races.css';
 
 const carName = (run: Run) => run.car_name || (run.car == null ? 'Unknown car' : 'Car ' + run.car);
@@ -170,7 +170,6 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const [requested, setRequested] = useState<{ time: number } | undefined>(() => initialSeek != null ? { time: initialSeek } : undefined);
   const [replayTime, setReplayTime] = useState(initialSeek ?? run.start_seconds);
   const [now, setNow] = useState<Sample>();
-  const [result, setResult] = useState<{ key: string; data?: Comparison }>();
   const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string; failed?: string }>({ scope: 'car' });
   const [view, setViewState] = useState(readView);
   const wide = useWide();
@@ -183,24 +182,12 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
     setReplayTime(previous => Math.abs(time - previous) >= .08 ? time : previous);
   }, []);
   const onAnalysis = useCallback((data: Analysis | undefined, scope: string, failed?: string) => setAnalysis({ data, scope, failed }), []);
-  const comparisonKey = reference ? run.key + '|' + reference.key : '';
-  const comparison = result?.key === comparisonKey ? result.data : undefined;
   const range = useMemo(() => ({ start: run.start_seconds, end: run.end_seconds }), [run.start_seconds, run.end_seconds]);
   const replayDrive = useMemo(() => drive && !run.video && drive.clip ? { ...drive, clip: null } : drive, [drive, run.video]);
   const moments = useMemo(() => [
     { time: run.start_seconds, label: 'Race start' },
     { time: run.end_seconds, label: { finished: 'Finish', restarted: 'Restart', incomplete: 'Attempt ended' }[run.status] }
   ], [run.start_seconds, run.end_seconds, run.status]);
-
-  // The legacy comparison only feeds the ghost export now.
-  useEffect(() => {
-    if (!reference) return;
-    let active = true;
-    void call<Comparison>('compare', run.key, reference.key).then(data => {
-      if (active) setResult({ key: comparisonKey, data });
-    }).catch(() => { if (active) setResult({ key: comparisonKey }); });
-    return () => { active = false; };
-  }, [run.key, reference?.key, comparisonKey]);
 
   const seek = (time: number, scroll = false) => {
     setRequested({ time });
@@ -257,7 +244,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
         <option value="corners">Your best ever at every corner</option>
         {(references ?? []).map(item => <option key={item.key} value={'run:' + item.key}>{attemptLabel(item)}</option>)}
       </select></label>}
-      {reference && <button type="button" className="quiet" disabled={!comparison || !state?.ffmpeg || exportState?.state === 'running'}
+      {reference && <button type="button" className="quiet" disabled={!state?.ffmpeg || exportState?.state === 'running'}
         onClick={() => { void window.vroom.exportRace(group.name, run.key, reference.key).catch(fail); }}><Download size={15} /> Export</button>}
       <ViewMenu view={view} set={setView} video={hasVideo} />
     </div>
