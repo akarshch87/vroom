@@ -160,8 +160,9 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       const [x, y] = view.project(...route[bend.apex]);
       const [bx, by] = badges[index];
       const value = deltas.get(bend.number);
-      const label = value == null ? '' : (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2);
-      return <g key={bend.number} className={'eng-badge' + (selected === bend.number ? ' selected' : '') + (value == null ? '' : value < 0 ? ' gain' : ' loss')}
+      const shown = value == null ? null : labelOf ? labelOf(value) : { text: (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2), tone: value < 0 ? 'gain' : 'loss' };
+      const label = shown?.text ?? '';
+      return <g key={bend.number} className={'eng-badge' + (selected === bend.number ? ' selected' : '') + (shown?.tone ? ' ' + shown.tone : '')}
         role="button" tabIndex={0} aria-label={`Turn ${bend.number}${label ? ', ' + label + ' seconds' : ''}`} aria-pressed={selected === bend.number}
         onClick={event => { event.stopPropagation(); marker(bend); }}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); marker(bend); } }}>

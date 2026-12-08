@@ -12,7 +12,8 @@ const fixed = (value: number, places = 0) => Math.abs(value).toFixed(places);
 export type Observation = { text: string; weight: number; tone: 'good' | 'bad' | 'neutral' };
 
 /** What stood out in one corner, most significant first. */
-export function cornerObservations(you: Metrics | null | undefined, ghost: Metrics | null | undefined): Observation[] {
+/** who names what you're compared with, e.g. "your best run" instead of the ghost. */
+export function cornerObservations(you: Metrics | null | undefined, ghost: Metrics | null | undefined, who = 'the ghost'): Observation[] {
   if (!you?.valid) return [];
   const out: Observation[] = [];
   const add = (text: string, weight: number, tone: Observation['tone']) => out.push({ text, weight, tone });
@@ -75,7 +76,9 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
     if (slip != null && slip >= 1) add(`Tyre slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
   }
   if (you.collision === true) add('Contact was detected in this corner.', 3, 'bad');
-  return out.sort((a, b) => b.weight - a.weight);
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  return out.map(item => ({ ...item, text: item.text.replace(/\(ghost (\d+)\)/g, `(${who} $1)`).replace(/The ghost/g, Who).replace(/the ghost/g, who) }))
+    .sort((a, b) => b.weight - a.weight);
 }
 
 export type RunDebrief = { headline: string; best: { corner: number; delta: number; why?: string }[];
