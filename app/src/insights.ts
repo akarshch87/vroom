@@ -1,6 +1,7 @@
 // Plain-English readings of the corner measurements. No AI: fixed rules over the numbers the engineer already measured.
 // Everything is phrased as what was observed against the ghost, not as a proven cause of the time gained or lost.
 import type { Metrics, Split } from './RaceEngineer';
+import { oops, praise, word } from './words';
 
 const MPH = 2.236936;
 const num = (m: Metrics | null | undefined, key: string) => {
@@ -85,9 +86,9 @@ export type RunDebrief = { headline: string; best: { corner: number; delta: numb
   improve: { corner: number; delta: number; why?: string }[]; highlights: string[] };
 
 /** A short debrief for the whole run: the corners that went best, the ones to work on, and a few highlights. */
-export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal, who = 'the ghost' }: {
+export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, ideal, who = 'the ghost', seed = '' }: {
   splits: Split[]; deltas: Map<number, number | null>; finish: number | null; ghostFinish: number | null;
-  topSpeed: number | null; ideal: number | null; who?: string }): RunDebrief | null {
+  topSpeed: number | null; ideal: number | null; who?: string; seed?: string }): RunDebrief | null {
   const timed = splits.flatMap(row => {
     const value = row.corner == null ? null : deltas.get(row.corner);
     return value == null ? [] : [{ row, corner: row.corner!, delta: value }];
@@ -105,15 +106,16 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
   if (!timed.length && finish == null) return null;
 
   let headline = '';
+  const yay = word(praise, seed).toLowerCase(), boo = word(oops, seed).toLowerCase();
   if (finish != null && ghostFinish != null) {
     const gap = finish - ghostFinish;
     headline = Math.abs(gap) < .005 ? 'dead even with the ghost. spooky.'
-      : gap < 0 ? `yippee! ${fixed(gap, 2)} s faster than the ghost.` : `damn you suck. ${fixed(gap, 2)} s slower than the ghost.`;
+      : gap < 0 ? `${yay} ${fixed(gap, 2)} s faster than the ghost.` : `${boo} ${fixed(gap, 2)} s slower than the ghost.`;
   } else if (timed.length) {
     const sum = timed.reduce((total, item) => total + item.delta, 0);
     headline = Math.abs(sum) < .005 ? 'oh'
-      : sum < 0 ? `yippee! ${fixed(sum, 2)} s gained on the ghost over the ${timed.length} corners you finished.`
-      : `damn you suck. ${fixed(sum, 2)} s lost to the ghost over the ${timed.length} corners you finished.`;
+      : sum < 0 ? `${yay} ${fixed(sum, 2)} s gained on the ghost over the ${timed.length} corners you finished.`
+      : `${boo} ${fixed(sum, 2)} s lost to the ghost over the ${timed.length} corners you finished.`;
   }
   if (timed.length) {
     const won = timed.filter(item => item.delta < 0).length;

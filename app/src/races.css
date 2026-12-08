@@ -266,6 +266,7 @@
 .overview-empty { margin-top: 18px; }
 .overview-top { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr); gap: 16px; }
 @container (max-width: 760px) { .overview-top { grid-template-columns: 1fr; } }
+.overview-top.single { grid-template-columns: 1fr; }
 .overview-theory, .overview-notes { background: #101217; border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; }
 .overview-theory > strong { font: 700 40px var(--display); color: #eceef3; line-height: 1; }
 .overview-theory p { margin: 0; color: var(--secondary); font-size: 14px; line-height: 1.45; }
@@ -310,3 +311,10 @@
 .deep-chips button.thin { color: var(--faint); }
 .corner-best { margin: 0 0 8px; font-size: 13px; color: var(--secondary); }
 .corner-best b { color: #eceef3; }
+/* One race page: "All runs" and "One run" share the header; the switch changes only what's below. */
+.scope-switch { display: flex; gap: 2px; padding: 3px; margin-left: auto; align-self: center; border-radius: 10px; background: var(--control); border: 1px solid var(--selection-border); }
+.scope-switch button { min-height: 0; padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet); font-weight: 600; font-size: 13px; }
+.scope-switch button:hover { color: #fff; background: var(--control-hover); }
+.scope-switch button[aria-pressed=true] { background: var(--accent); color: #14060d; }
+.race-all .race-video .video-shell { height: auto; aspect-ratio: 16 / 9; max-height: 72vh; }
+.race-all .overview { margin-top: 4px; }

@@ -1,9 +1,10 @@
 // The race overview: all your attempts on one course. Where you're consistent, where you bleed time,
 // your theoretical best and a per-corner deep dive. Rule-based, from the engineer's per-corner measurements.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { clock, number, raceDate } from './model';
 import { CourseMap } from './EngineerPlots';
 import { Linked } from './links';
+import { oops, praise, word } from './words';
 import type { Analysis, Bend, Meter, Setup } from './RaceEngineer';
 
 const MPH = 2.236936;
@@ -95,8 +96,14 @@ const modes: [MapMode, string, string][] = [
   ['speed', 'Speed', 'Your fastest finish, colored by speed: red slow, green fast. Labels: your typical slowest speed.'],
 ];
 
-export function RaceOverview({ data: everything, open, finishes, carName }: { data: Overview; open: (key: string, time: number) => void;
-  finishes: number; carName?: (key: string) => string | undefined }) {
+export function RaceOverview({ data: everything, open, finishes, carName, embedded, onTurn, seed = '', turn }: { data: Overview; open: (key: string, time: number) => void;
+  finishes: number; carName?: (key: string) => string | undefined;
+  /** On the race page, which already has the map: leave this one's map out. */
+  embedded?: boolean;
+  /** A turn was picked here: the page moves its map and video there too. */
+  onTurn?: (corner: number) => void; seed?: string;
+  /** The turn picked on the page's map, so the deep dive follows it. */
+  turn?: number }) {
   // Compare like with like: only runs in the car, class and PI of your latest attempt.
   const latest = everything.runs[everything.runs.length - 1];
   const data = useMemo(() => forSetup(everything, latest?.config), [everything, latest]);
@@ -105,7 +112,16 @@ export function RaceOverview({ data: everything, open, finishes, carName }: { da
   const [mode, setMode] = useState<MapMode>('room');
   const corners = stats.filter((item): item is SplitStats => !!item && item.split.corner != null);
   const worstCorner = [...corners].filter(item => item.n >= ENOUGH).sort((a, b) => b.room - a.room)[0];
-  const [picked, setPicked] = useState<number>();
+  const [picked, setPickedState] = useState<number>();
+  useEffect(() => {
+    const split = turn == null ? undefined : data.splits.find(item => item.corner === turn);
+    if (split) setPickedState(split.number);
+  }, [turn, data]);
+  const setPicked = (number: number) => {
+    setPickedState(number);
+    const corner = data.splits.find(item => item.number === number)?.corner;
+    if (corner != null) onTurn?.(corner);
+  };
   const chosen = stats.find(item => item?.split.number === (picked ?? worstCorner?.split.number)) ?? null;
   const notes = useMemo(() => noticed(data, stats), [data, stats]);
   const runName = (row: OverviewRow) => 'run ' + data.runs[row.run].number;
@@ -152,8 +168,8 @@ export function RaceOverview({ data: everything, open, finishes, carName }: { da
   return <div className="overview">
     {sameCar < everything.runs.length && <p className="eng-notice">Showing the {sameCar} attempts in your latest car{car ? ` (${car})` : ''}, same class and PI.
       The other {everything.runs.length - sameCar} were in a different car or setup.</p>}
-    <section className="overview-top">
-      <div className="overview-theory">
+    <section className={'overview-top' + (embedded ? ' single' : '')}>
+      {!embedded && <div className="overview-theory">
         <h2 className="rail-title">Theoretical best</h2>
         {theory != null ? <>
           <strong>{clock(theory, true)}</strong>
@@ -164,7 +180,7 @@ export function RaceOverview({ data: everything, open, finishes, carName }: { da
               title={`${splitName(item.split)}: ${item.best.seconds.toFixed(2)} s in run ${data.runs[item.best.run].number} (${raceDate(data.runs[item.best.run].date)})`}>
               <b>{splitName(item.split)}</b><span>{runName(item.best)}</span></button>)}</div></details>
         </> : <p className="eng-muted">Not enough data yet: some part of the track hasn't been driven cleanly in any run.</p>}
-      </div>
+      </div>}
       <div className="overview-notes">
         <h2 className="rail-title">Here's what I noticed</h2>
         {notes.length ? <ul>{notes.map(note => <li key={note}><Linked text={note} to={links} /></li>)}</ul>
@@ -175,18 +191,18 @@ export function RaceOverview({ data: everything, open, finishes, carName }: { da
 
     <section className="run-debrief overview-verdict">
       <div className="run-debrief-cols two">
-        <div><h3>You did great!</h3>{steady.length ? <ul>{steady.map(item => <li key={item.split.number}>
+        <div><h3>{word(praise, seed + '|steady')}</h3>{steady.length ? <ul>{steady.map(item => <li key={item.split.number}>
           <button type="button" onClick={() => setPicked(item.split.number)}><b>{splitName(item.split)}</b><strong className="gain">±{(item.spread / 2).toFixed(2)}</strong></button>
           <span>The same every time across {item.n} runs.</span></li>)}</ul>
           : <p className="eng-muted">Not enough runs yet to call anything consistent.</p>}</div>
-        <div><h3>No you didn't!</h3>{costly.length ? <ul>{costly.map(item => <li key={item.split.number}>
+        <div><h3>{word(oops, seed + '|costly')}</h3>{costly.length ? <ul>{costly.map(item => <li key={item.split.number}>
           <button type="button" onClick={() => setPicked(item.split.number)}><b>{splitName(item.split)}</b><strong className="loss">+{item.room.toFixed(2)}</strong></button>
           <span>Typically {item.room.toFixed(2)} s slower than your best (<button type="button" className="text-link" onClick={() => go(item.best)}>{runName(item.best)}</button>).</span></li>)}</ul>
           : <p className="eng-muted">Nothing expensive enough to roast. Yet.</p>}</div>
       </div>
     </section>
 
-    {analysis && <section className="analysis-map overview-map">
+    {analysis && !embedded && <section className="analysis-map overview-map">
       <div className="analysis-map-tools">
         <div className="eng-toggle">{modes.map(([value, label]) => <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{label}</button>)}</div>
       </div>

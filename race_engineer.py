@@ -11,10 +11,11 @@ from dataclasses import replace
 from race_geometry import VERSION, TrackMatcher, geometry
 from race_history import same_course
 from race_models import MIN_SESSIONS, MODEL_VERSION, extract_features, outliers, predict, train
-from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, theoretical, timing_rows, vehicle_stats)
+from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, stitched, theoretical, timing_rows, vehicle_stats)
 from telemetry import parse_packet
 
 
+IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
 ANALYSIS_VERSION = 6  # 6: throttle pickup measured from the lift, past the corner's end if needed.
 
@@ -159,12 +160,14 @@ class Engineer:
             matcher = TrackMatcher(track)
             analyses = [self.analyze(db, track, matcher, attempt) for attempt in (run, *alternatives)]
             current = analyses[0]
-            baseline = next((attempt for attempt in analyses[1:] if attempt['key'] == reference), None)
+            ideal = theoretical(analyses, scope, current['config'])
+            # 'ideal' races your best section of every part of the track, stitched into one lap.
+            baseline = (stitched(analyses, ideal, current) if reference == IDEAL
+                        else next((attempt for attempt in analyses[1:] if attempt['key'] == reference), None))
             splits = list(timing_rows(track, current, baseline))
             valid = current['valid'] and baseline and baseline['valid']
             finish = current['elapsed'] - baseline['elapsed'] if valid else None
             residual = finish - sum(s['delta'] for s in splits if s['delta'] is not None) if finish is not None else None
-            ideal = theoretical(analyses, scope, current['config'])
             profile = driver_history(analyses)
             models = self.models(db, track, analyses, current, allow_training)
         active = current['route']

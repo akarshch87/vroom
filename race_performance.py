@@ -219,6 +219,36 @@ def theoretical(attempts, scope, current):
                 sectors=sources(chosen), ghost=ghost, eligible=len(options))
 
 
+def stitched(analyses, ideal, current):
+    """Your best section of every part of the track, joined into one lap you can race against.
+
+    Each part comes from the attempt theoretical() chose for it, with its race clock shifted so
+    the parts follow on from each other. The result looks like any other analysed attempt.
+    """
+    if not ideal or ideal['estimate'] is None or len(ideal['sectors']) != len(current['bounds']):
+        return None
+    by_key = {attempt['key']: attempt for attempt in analyses}
+    route = [None] * len(current['route'])
+    splits = []
+    offset = 0.
+    for i, source in enumerate(ideal['sectors']):
+        attempt = by_key.get(source['key'])
+        if attempt is None or not attempt['splits'][i]:
+            return None
+        start, end = attempt['bounds'][i]
+        origin = attempt['route'][start]
+        if origin is None:
+            return None
+        for k in range(start, min(end, len(route) - 1) + 1):
+            point = attempt['route'][k]
+            if point is not None and (k > start or route[k] is None):
+                route[k] = [offset + point[0] - origin[0], *point[1:]]
+        splits.append(attempt['splits'][i])
+        offset += attempt['splits'][i]['seconds']
+    return dict(key='ideal', date=current['date'], session=None, config=current['config'], elapsed=ideal['estimate'],
+                route=route, splits=splits, bounds=current['bounds'], coverage=1., valid=True, vehicle=None)
+
+
 def driver_history(attempts):
     valid = sorted((a for a in attempts if a['valid']), key=lambda a: a['date'])
     cohorts = {}

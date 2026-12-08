@@ -5,6 +5,8 @@ import { CourseMap, LapTraces, Traces, channelNames, channelOrder, traceSpans, t
 import { cornerObservations, runDebrief, type RunDebrief } from './insights';
 import { forSetup, splitStats, type Overview, type OverviewRow } from './RaceOverview';
 import { Linked } from './links';
+import { oops, praise, word } from './words';
+import type { ReactNode } from 'react';
 import './engineer.css';
 
 export type Setup = [number, number, number];
@@ -137,7 +139,7 @@ function topSpeed(data: Analysis) {
   return speeds.length ? speeds[Math.floor((speeds.length - 1) * .998)] : null;
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttempt, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels, drive, range, bestCorners }: {
+export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttempt, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels, drive, range, bestCorners, overview: everything, between, focus, onTurn }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
   /** Open another attempt of this race at a moment, e.g. the run your best corner came from. */
   openAttempt?: (key: string, time: number) => void;
@@ -151,6 +153,14 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
   drive?: Pick<Drive, 'points' | 'telemetry'>; range?: { start: number; end: number };
   /** Compare every corner with your fastest ever run through it, instead of one ghost. */
   bestCorners?: Overview | 'loading' | 'failed';
+  /** Every attempt on this course, so a single run can show your best and typical time at each turn. */
+  overview?: Overview;
+  /** Shown right under the map, e.g. the video and the all-runs deep dive. */
+  between?: ReactNode;
+  /** A turn picked somewhere else on the page (e.g. "T9" in a sentence): select it and jump there. */
+  focus?: { corner: number; at: number };
+  /** Told whenever the selected turn changes. */
+  onTurn?: (corner: number) => void;
 }) {
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
@@ -213,6 +223,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
   // Follow the replay: when the car enters a corner, that corner becomes the selected one.
   const inside = data?.track.corners.find(bend => cursor >= bend.start && cursor <= bend.end)?.number;
   useEffect(() => { if (inside != null) setTurn(inside); }, [inside]);
+  useEffect(() => { onTurn?.(turn); }, [turn, onTurn]);
   // A restart has no finish, but every corner it fully drove can still be timed against the ghost.
   const partial = run.status === 'restarted';
   // "Your best ever at every corner": each corner is set against the fastest run you've ever had through it.
@@ -220,34 +231,53 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
   const overview = typeof bestCorners === 'object' ? bestCorners : undefined;
   const bestMode = !!overview && !!data && (data.track as { id?: string }).id === overview.track.id;
   // Only runs in this car, class and PI, and never one that hit something, so "your best" is a time you can match.
+  // Every attempt, from either source: also shown on a single run, next to that run's own time.
+  const history = overview ?? everything;
+  const sameTrack = !!history && !!data && (data.track as { id?: string }).id === history.track.id;
   const bestRuns = useMemo(() => {
-    const out = new Map<number, { row: OverviewRow; run: number; key: string }>();
-    if (!overview || !data?.config) return out;
-    for (const split of forSetup(overview, data.config).splits) {
+    const out = new Map<number, { row: OverviewRow; run: number; key: string; typical: number; n: number }>();
+    if (!history || !sameTrack || !data?.config) return out;
+    for (const split of forSetup(history, data.config).splits) {
       const stats = splitStats({ ...split, rows: split.rows.filter(row => !row.collision) });
-      if (stats) out.set(split.number, { row: stats.best, run: overview.runs[stats.best.run].number, key: overview.runs[stats.best.run].key });
+      if (stats) out.set(split.number, { row: stats.best, run: history.runs[stats.best.run].number, key: history.runs[stats.best.run].key,
+        typical: stats.typical.seconds, n: stats.n });
     }
     return out;
-  }, [overview, data?.config]);
+  }, [history, sameTrack, data?.config]);
   const splits = useMemo(() => !data ? [] : !bestMode ? data.splits : data.splits.map(row => {
     const best = bestRuns.get(row.number);
     return { ...row, reference: best ? { ...best.row, valid: true } as unknown as Metrics : null,
       delta: best && row.current?.valid ? row.current.seconds - best.row.seconds : null };
   }), [data, bestMode, bestRuns]);
-  const who = bestMode ? 'your best' : 'the ghost';
+  // reference 'ideal' is your best section of every part of the track, stitched into one lap.
+  const stitched = reference?.key === 'ideal';
+  const who = bestMode ? 'your best' : stitched ? 'your best lap' : 'the ghost';
+  const ghostName = bestMode ? 'Best' : stitched ? 'Best lap' : reference ? 'Ghost' : '';
   const cornerDelta = (row: Split) => (bestMode || data?.finish != null || partial) && row.current?.valid ? row.delta : null;
   const deltas = useMemo(() => new Map(splits.filter(row => row.corner != null)
     .map(row => [row.corner!, cornerDelta(row)])), [splits, partial, bestMode]);
   const debrief = useMemo(() => data ? runDebrief({ splits, deltas, finish: run.comparable ? run.elapsed : null,
-    ghostFinish: run.comparable && reference && !bestMode ? reference.elapsed : null, topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who })
-    : null, [data, splits, deltas, reference, run, bestMode, who]);
+    ghostFinish: run.comparable && reference && !bestMode ? stitched ? data.ideal?.estimate ?? null : reference.elapsed : null,
+    topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who, seed: run.key + '|' + (reference?.key ?? '') })
+    : null, [data, splits, deltas, reference, run, bestMode, who, stitched]);
+  // A turn clicked elsewhere on the page: select it here and move the replay there.
+  useEffect(() => {
+    if (!focus || !data) return;
+    const bend = data.track.corners.find(item => item.number === focus.corner);
+    if (!bend) return;
+    setTurn(bend.number);
+    setCursor(bend.start);
+    const packet = data.current[bend.start];
+    if (packet) seek(packet[4]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, data]);
   if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Analysis</h2>
     <p>{failure ?? 'Mapping saved telemetry…'}</p></section>;
 
   const corners = data.track.corners;
   const corner = corners.find(item => item.number === turn) ?? corners[0];
   const split = corner && splits.find(row => row.corner === corner.number);
-  const bestHere = bestMode && split ? bestRuns.get(split.number) : undefined;
+  const bestHere = split ? bestRuns.get(split.number) : undefined;
   const ideal = data.ideal;
   const point = (i: number) => {
     setCursor(i);
@@ -285,13 +315,13 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     {bestCorners === 'failed' && <p className="eng-notice">Not enough data to find your best at every corner yet, so this compares with the ghost.</p>}
     {overview && !bestMode && modelled && <p className="eng-notice">This attempt doesn't line up with your other runs corner for corner, so this compares with the ghost.</p>}
     {bestMode && <p className="eng-notice">Every corner is compared with your fastest clean run through it in this car, class and PI. The ghost on the map and traces is still your best finish.</p>}
-    {!solo && debrief && <Debrief report={debrief} pick={pickTurn} />}
+    {!solo && debrief && <Debrief report={debrief} pick={pickTurn} seed={run.key + '|' + (reference?.key ?? '')} who={who} />}
     {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner && corner ? '' : ' single')}>
       {panels.map && <div className="analysis-map">
         <div className="analysis-map-tools">
           <div className="eng-toggle"><button aria-pressed={mapMode === 'speed' || !data.comparison} onClick={() => setMapMode('speed')}>Speed</button>
             <button disabled={!data.comparison} aria-pressed={mapMode === 'delta' && !!data.comparison} onClick={() => setMapMode('delta')}>Time gap</button></div>
-          <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />Ghost</>}</span>
+          <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />{stitched ? 'Best lap' : 'Ghost'}</>}</span>
           <button type="button" className="map-key-toggle" aria-expanded={keyOpen} onClick={() => setKeyOpen(!keyOpen)}>{keyOpen ? 'Hide key' : 'What do the colors mean?'}</button>
         </div>
         {keyOpen && <MapKey mode={data.comparison ? mapMode : 'speed'} data={data} badges={deltas.size > 0 && [...deltas.values()].some(value => value != null)} />}
@@ -302,29 +332,31 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
         <div className="corner-head">
           <button type="button" aria-label="Previous corner" onClick={() => step(-1)}>‹</button>
           <div><h3>T{corner.number}</h3><small>{corner.kind.charAt(0).toUpperCase() + corner.kind.slice(1)} · {number(Math.abs(corner.angle))}° · {corners.indexOf(corner) + 1} of {corners.length}</small></div>
-          {cornerGap != null && <div className="corner-gap"><strong className={cornerGap < 0 ? 'gain' : 'loss'}>{delta(cornerGap).replace(' s', '')}</strong><small>{bestMode ? 'vs your best' : 'vs ghost'}</small></div>}
+          {cornerGap != null && <div className="corner-gap"><strong className={cornerGap < 0 ? 'gain' : 'loss'}>{delta(cornerGap).replace(' s', '')}</strong><small>{bestMode ? 'vs your best' : stitched ? 'vs best lap' : 'vs ghost'}</small></div>}
           <button type="button" aria-label="Next corner" onClick={() => step(1)}>›</button>
         </div>
-        {bestHere && <p className="corner-best">Your best here: <b>{bestHere.row.seconds.toFixed(2)} s</b> in {openAttempt
+        {bestHere && <p className="corner-best">{split?.current?.valid && !bestMode && <>This run <b>{split.current.seconds.toFixed(2)} s</b> · </>}
+          Your best <b>{bestHere.row.seconds.toFixed(2)} s</b> in {openAttempt && bestHere.key !== run.key
           ? <button type="button" className="text-link" onClick={() => openAttempt(bestHere.key, bestHere.row.start)}>run {bestHere.run}</button>
-          : `run ${bestHere.run}`}.</p>}
+          : bestHere.key === run.key ? 'this run' : `run ${bestHere.run}`}{bestHere.n >= 3 && <> · typical <b>{bestHere.typical.toFixed(2)} s</b></>}</p>}
         {story.length > 0 ? <ul className="corner-story" aria-label="What stood out in this corner">{story.map(item =>
           <li key={item.text} className={item.tone}><Linked text={item.text} to={links} /></li>)}</ul>
           : note && <p className="corner-note">{note.label}{note.change != null ? ` (${number(note.change, 2)} ${note.unit})` : ''}.</p>}
         {split?.current ? <table className="corner-table">
-          <thead><tr><th /><th className="now">Now</th><th>You</th><th>{bestMode ? 'Best' : reference ? 'Ghost' : ''}</th></tr></thead>
+          <thead><tr><th /><th className="now">Now</th><th>You</th><th>{ghostName}</th></tr></thead>
           <tbody>{cornerRows(split.current, split.reference, now).map(([label, current, you, ghost]) =>
             <tr key={label}><th scope="row">{label}</th><td className="now">{current}</td><td>{you}</td><td>{compared ? ghost : ''}</td></tr>)}</tbody>
         </table> : <p className="eng-muted">No reliable telemetry for this corner.</p>}
         {split?.current && <small className="corner-caption"><b>Speed = entry · slowest · exit, in mph</b></small>}
         {split?.current && <details className="corner-all"><summary>All measurements (for nerds)</summary>
-          <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>{bestMode ? 'Your best' : 'Ghost'}</th></tr></thead>
+          <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>{bestMode ? 'Your best' : stitched ? 'Best lap' : 'Ghost'}</th></tr></thead>
             <tbody>{groups.map(([key, label, unit]) => <tr key={key}><th scope="row">{label}</th><td>{measurement(split.current?.[key], unit)}</td>
               <td>{measurement(split.reference?.[key], unit)}</td></tr>)}</tbody></table></details>}
       </aside>}
     </div>}
+    {between}
     {panels.traces && <section className="analysis-traces" aria-label="Traces by distance">
-      <header><h2 className="rail-title">{data.comparison ? 'Traces · you vs ghost, by distance' : 'Traces · by distance'}</h2>
+      <header><h2 className="rail-title">{data.comparison ? `Traces · you vs ${stitched ? 'your best lap' : 'ghost'}, by distance` : 'Traces · by distance'}</h2>
         <div className="trace-zoom">
           <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
             onClick={() => setSpan(wider)}>−</button>
@@ -343,7 +375,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
             : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
       {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
         telemetry={telemetry} select={point} selectCorner={marker} setSpan={setSpan} />}
-      <p className="eng-muted">{data.comparison ? 'Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ' : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
+      <p className="eng-muted">{data.comparison ? `Solid is you, dashed is ${stitched ? 'your best section of every turn, stitched into one lap' : 'the ghost'}. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ` : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
     </section>}
     {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
@@ -370,7 +402,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
         <span>Driver profile</span><small>Are you getting faster, and what do you keep doing</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} />}</details>
       {data.vehicle && <details open={section === 'car'}><summary onClick={event => { event.preventDefault(); toggle('car')(); }}>
         <span>Car details</span><small>{setup(data.config)} · {number(data.coverage * 100)}% route coverage</small></summary>
-        {section === 'car' && <VehicleDetails data={data} reference={reference} />}</details>}
+        {section === 'car' && <VehicleDetails data={data} reference={stitched ? undefined : reference} />}</details>}
     </div>}
   </section>;
 }
@@ -462,16 +494,16 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
 }
 
 /** The run in a nutshell: corners that went best, ones to work on, and a few highlights. Rule-based, from the measurements. */
-function Debrief({ report, pick }: { report: RunDebrief; pick: (corner: number) => void }) {
+function Debrief({ report, pick, seed, who }: { report: RunDebrief; pick: (corner: number) => void; seed: string; who: string }) {
   const corner = (item: RunDebrief['best'][number], tone: 'gain' | 'loss') => <li key={item.corner}>
     <button type="button" onClick={() => pick(item.corner)}><b>T{item.corner}</b><strong className={tone}>{delta(item.delta).replace(' s', '')}</strong></button>
     {item.why && <span><Linked text={item.why} to={{ turn: pick }} /></span>}</li>;
   return <section className="run-debrief" aria-label="Run debrief">
     <header><h2 className="rail-title">Run debrief</h2>{report.headline && <p><Linked text={report.headline} to={{ turn: pick }} /></p>}</header>
     <div className="run-debrief-cols">
-      <div><h3>You did great!</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
-        : <p className="eng-muted">Nothing. The ghost was quicker everywhere.</p>}</div>
-      <div><h3>No you didn't!</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
+      <div><h3>{report.best.length ? word(praise, seed) : "Hmm."}</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
+        : <p className="eng-muted">Nothing. {who.charAt(0).toUpperCase() + who.slice(1)} was quicker everywhere.</p>}</div>
+      <div><h3>{word(oops, seed)}</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
         : <p className="eng-muted">Nothing to fix. Suspicious.</p>}</div>
       <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>
     </div>

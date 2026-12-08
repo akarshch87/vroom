@@ -21,7 +21,7 @@ from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
 from engineer_ai import EngineerAI
-from race_engineer import Engineer, unknown_groups
+from race_engineer import IDEAL, Engineer, unknown_groups
 from race_export import export_ghost
 from race_history import RaceHistory, compatible_references, corner_comparison, input_share, sector_comparison
 from recorder import Recorder, listen
@@ -342,7 +342,7 @@ class DesktopService:
         run, alternatives = self.race_references(attempt)
         if run is None:
             raise ValueError('Choose a recorded race.')
-        if reference is not None and all(item.key != reference for item in alternatives):
+        if reference is not None and reference != IDEAL and all(item.key != reference for item in alternatives):
             raise ValueError('Choose a compatible recorded attempt.')
         train = self.recorder.session_id is None
         key = (run, tuple(alternatives), reference, scope, train)

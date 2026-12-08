@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, locked, split_measurements, theoretical, timing_rows, vehicle_stats
+from race_performance import PACKET_FIELDS, locked, split_measurements, stitched, theoretical, timing_rows, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -152,6 +152,19 @@ class TheoryTests(unittest.TestCase):
         self.assertEqual([s['key'] for s in result['sectors']], ['a', 'c'])
         self.assertEqual([p[0] for p in result['ghost']], [0, 2, 5])
 
+    def test_stitched_lap_joins_the_chosen_parts(self):
+        a = self.attempt('a', [30, 30, 30], [2, 5], [1, 2, 750])
+        c = self.attempt('c', [29, 29, 29], [4, 3], [1, 2, 750])
+        for attempt in (a, c):
+            attempt['date'] = '2026-01-01'
+        ideal = theoretical([a, c], 'car', a['config'])
+        lap = stitched([a, c], ideal, a)
+        self.assertEqual(lap['elapsed'], 5)
+        self.assertEqual([point[0] for point in lap['route']], [0, 2, 5])
+        self.assertEqual([split['seconds'] for split in lap['splits']], [2, 3])
+        self.assertEqual(lap['route'][2][3], 29)  # the second part's own telemetry
+        self.assertIsNone(stitched([a, c], None, a))
+
 
 class PersistenceTests(unittest.TestCase):
     def test_cache_and_grounded_report(self):
@@ -181,6 +194,11 @@ class PersistenceTests(unittest.TestCase):
             row = next(row for row in result['splits'] if row['corner'] == 1)
             self.assertIn(f"{row['delta']:+.2f} s", report['text'])
             self.assertEqual(result['models']['status'], 'insufficient data')
+            with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
+                best = engine.review(one, [two], 'ideal', 'car')
+            self.assertEqual(best['comparison'], 'ideal')
+            self.assertAlmostEqual(best['finish'], one.elapsed - best['ideal']['estimate'])
+            self.assertTrue(any(point for point in best['reference']))
 
     def test_overview_lists_every_attempt_per_corner(self):
         route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
