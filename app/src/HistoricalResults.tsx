@@ -20,7 +20,7 @@ export function HistoricalResults({ catalog, raceId, rows, fail, saved }: { cata
   const elapsed = parseFinish(finish);
   const visible = rows.filter(row => row.race_id === raceId);
   return <details className="card race-history-panel" open={visible.length ? true : undefined}>
-    <summary><History size={16} /> Historical times{visible.length > 0 && <span>{visible.length}</span>}</summary>
+    <summary><History size={16} /> Times entered by hand{visible.length > 0 && <span>{visible.length}</span>}</summary>
     <p className="muted">Add a time from a Forza results screen or Rivals leaderboard.</p>
     {visible.length > 0 && <div className="history-rows">
       {visible.map(row => <div key={JSON.stringify(row)}>

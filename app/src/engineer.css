@@ -14,3 +14,21 @@
 .eng-car{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.eng-class-pi{display:inline-flex;align-items:center;white-space:nowrap;border-radius:5px;background:#422b3d;color:#f7b4d9!important;padding:2px 7px;font-size:11px!important;font-weight:680;font-variant-numeric:tabular-nums;letter-spacing:.035em}.eng-vehicle{margin-top:6px;border-top:1px solid var(--eng-line);padding:10px 0 0}.eng-vehicle summary{cursor:pointer;font-size:13px;color:#f1dceb;font-weight:620}.eng-vehicle summary .eng-class-pi{margin-left:5px}.eng-vehicle>p{margin:8px 0}.eng-vehicle>table{margin-top:6px}
 .eng-ai-status{display:flex;align-items:center;gap:8px;color:var(--eng-dim);font-size:12px}.eng-ai-status span{width:7px;height:7px;border-radius:50%;background:#5a4d5c;flex-shrink:0}.eng-ai-status span.on{background:var(--eng-pink);box-shadow:0 0 0 3px #fd8bc22b}
 .eng-thread{display:grid;gap:18px}.eng-turn{display:grid;gap:7px;padding-bottom:16px;border-bottom:1px solid var(--eng-line)}.eng-turn:last-child{border-bottom:0;padding-bottom:0}.engineer .eng-asked{justify-self:end;max-width:78%;color:#ffe3f1;background:#2c1f2b;border-radius:12px 12px 3px 12px;padding:8px 12px;font-size:13px}.eng-turn .eng-debrief p{font-size:14px;line-height:1.6;white-space:pre-line}.eng-turn>small{font-size:11px}.eng-thinking{animation:eng-pulse 1.4s ease-in-out infinite}@keyframes eng-pulse{50%{opacity:.45}}@media(prefers-reduced-motion:reduce){.eng-thinking{animation:none}}
+/* The race review restyles the engineer to match the rest of the app: flat, neutral, pink only for focus. */
+.engineer{--eng-pink:#ff6fae;--eng-line:#1e2028;--eng-dim:#9097a6;background:var(--panel);border:0;border-radius:10px}
+.engineer h2{font:700 26px/1 var(--display);text-transform:uppercase;letter-spacing:.005em}
+.engineer .eng-class-pi{background:#22242d;color:#cfd3dc!important}
+.eng-chat{display:grid;gap:12px;padding:16px;margin:0}
+.eng-chat-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.eng-chat-head h2{font:600 12px/1.4 'Segoe UI',sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--quiet)}
+.eng-chat .eng-thread{max-height:420px;overflow-y:auto;scrollbar-width:thin}
+.eng-chat .eng-debrief p{font-size:13.5px;line-height:1.55;color:#dfe2e8}
+.eng-chat form{display:flex;gap:6px}.eng-chat form input{flex:1;min-width:0;background:#0c0d11}
+.eng-chat .eng-suggestions button{font-size:12px;min-height:30px;padding:4px 10px;font-weight:500}
+.eng-new-chat{justify-self:start}
+.engineer .eng-course{background:#0f1116}.engineer .eng-map{background:#0f1116;border:0;border-radius:8px}
+.engineer .eng-toggle{background:#181a21}.engineer .eng-toggle button[aria-pressed=true]{background:#2a2c35}
+.engineer .eng-chart svg{background:#0f1116}.engineer .eng-course-bed{stroke:#2a2d37}
+.engineer .eng-suggestions button,.engineer .eng-action{background:#181a21;color:#dfe2e8}
+.engineer .eng-asked{background:#22242d;color:#fff}
+.engineer .eng-suggestions button,.engineer .eng-action{border:0}

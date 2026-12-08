@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CarFront, ChartNoAxesColumn, Clapperboard, Ellipsis, Flag, Gauge, LibraryBig, PanelLeftClose, PanelLeftOpen, Radio, Search, Settings as SettingsIcon, Star, X } from 'lucide-react';
+import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, X } from 'lucide-react';
 import { Replay } from './Replay';
 import { Cockpit } from './Telemetry';
 import { Races } from './Races';
@@ -10,19 +10,16 @@ import { call, clock, date, delta, displayName, drivingTime, number, raceDate, r
   type Sample, type Session, type State } from './model';
 import './style.css';
 
-type Page = 'Replay' | 'Live HUD' | 'Race log' | 'Garage' | 'Lifetime stats' | 'Settings';
-const nav = [
-  { name: 'Replay', icon: Clapperboard }, { name: 'Live HUD', icon: Gauge },
-  { name: 'Race log', icon: Flag }, { name: 'Garage', icon: CarFront },
-  { name: 'Lifetime stats', icon: ChartNoAxesColumn }, { name: 'Settings', icon: SettingsIcon }
-] as const;
+type Page = 'Drives' | 'Races' | 'Live' | 'Garage' | 'Stats' | 'Settings';
+const nav: Page[] = ['Drives', 'Races', 'Live', 'Garage', 'Stats'];
 
-const pagePaths: Record<Page, string> = { Replay: 'replay', 'Live HUD': 'live', 'Race log': 'race-log',
-  Garage: 'garage', 'Lifetime stats': 'stats', Settings: 'settings' };
+// Hash paths predate the page names; keep them so saved links still open the right screen.
+const pagePaths: Record<Page, string> = { Drives: 'replay', Live: 'live', Races: 'race-log',
+  Garage: 'garage', Stats: 'stats', Settings: 'settings' };
 
 function readLocation() {
   const [path, query] = window.location.hash.slice(1).split('?');
-  const page = nav.find(item => pagePaths[item.name] === path)?.name ?? 'Replay';
+  const page = (Object.keys(pagePaths) as Page[]).find(name => pagePaths[name] === path) ?? 'Drives';
   const params = new URLSearchParams(query);
   const time = Number(params.get('at'));
   return { page, race: { raceId: params.get('race') || undefined, attempt: params.get('attempt') || undefined },
@@ -132,6 +129,19 @@ function Garage({ fail }: { fail: (error: unknown) => void }) {
   </Modal>}</>;
 }
 
+function groupByDay(drives: Session[]) {
+  const days = new Map<string, Session[]>();
+  const today = new Date().toDateString();
+  const yesterday = new Date(Date.now() - 864e5).toDateString();
+  for (const drive of drives) {
+    const day = new Date(drive.started_at);
+    const label = day.toDateString() === today ? 'Today' : day.toDateString() === yesterday ? 'Yesterday'
+      : day.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: day.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    days.set(label, [...days.get(label) ?? [], drive]);
+  }
+  return [...days.entries()];
+}
+
 const totalDriving = (drives: Session[]) => drives.reduce((sum, drive) => sum + (drive.driving_seconds ?? drive.duration_seconds), 0);
 
 function Stats({ drives, active }: { drives: Session[]; active: number }) {
@@ -199,7 +209,6 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
 
 function App() {
   const [page, setPage] = useState(() => readLocation().page);
-  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem('vroom.sidebar') !== 'collapsed');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [replay, setReplay] = useState(() => readLocation().replay);
   const [race, setRace] = useState<RaceSelection>(() => readLocation().race);
@@ -235,8 +244,8 @@ function App() {
     const restore = () => {
       const next = readLocation();
       setPage(next.page);
-      if (next.page === 'Race log') setRace(next.race);
-      if (next.page === 'Replay' && next.replay.id) setReplay(next.replay);
+      if (next.page === 'Races') setRace(next.race);
+      if (next.page === 'Drives' && next.replay.id) setReplay(next.replay);
       setEdit(false);
     };
     window.addEventListener('popstate', restore);
@@ -268,12 +277,12 @@ function App() {
           await reload();
           void call<MapImage | null>('map').then(setCustom).catch(fail);
         }
-        if (page === 'Live HUD') setTrail(items => next.latest ? [...items.slice(-20), next.latest] : []);
+        if (page === 'Live') setTrail(items => next.latest ? [...items.slice(-20), next.latest] : []);
         const stamp = [next.session_id, next.capture, next.saving].join('/');
         if (previous && stamp !== previous) await reload();
         previous = stamp;
-        const refreshMs = document.hidden ? 1000 : page === 'Live HUD' && next.receiving ? 1000 / 30
-          : page === 'Live HUD' ? 150 : 800;
+        const refreshMs = document.hidden ? 1000 : page === 'Live' && next.receiving ? 1000 / 30
+          : page === 'Live' ? 150 : 800;
         if (active) done = setTimeout(poll, Math.max(0, refreshMs - (performance.now() - requestedAt)));
       } catch (error) {
         if (active) {
@@ -290,13 +299,13 @@ function App() {
   const selectionKnown = !!active;
   const hasVideo = active?.video;
   useEffect(() => {
-    if (page !== 'Replay' || !selectionKnown) return;
+    if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
     void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); }).catch(error => { if (active) fail(error); });
     return () => { active = false; };
   }, [page, selection, selectionKnown, revision, hasVideo, fail]);
   useEffect(() => {
-    if (page !== 'Replay' || !selectionKnown) return;
+    if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
     void call<RaceCandidate[]>('raceCandidates', selection).then(items => {
       if (active) setAttempts({ session: selection, items: items.sort((a, b) => b.start_seconds - a.start_seconds) });
@@ -313,13 +322,13 @@ function App() {
   const selectDrive = (id: string, time?: number) => {
     replayPosition.current = time;
     setReplay({ id, time });
-    setPage('Replay');
-    writeLocation('Replay', { drive: id, at: time == null ? undefined : String(time) });
+    setPage('Drives');
+    writeLocation('Drives', { drive: id, at: time == null ? undefined : String(time) });
   };
   const selectRace = (value: RaceSelection) => {
     setRace(value);
-    setPage('Race log');
-    writeLocation('Race log', { race: value.raceId, attempt: value.attempt });
+    setPage('Races');
+    writeLocation('Races', { race: value.raceId, attempt: value.attempt });
   };
   const openLinkedRace = () => {
     const time = replayPosition.current ?? replay.time;
@@ -327,8 +336,8 @@ function App() {
     if (linked) selectRace({ raceId: linked.race_id ?? undefined, attempt: linked.key });
   };
   const navigate = (next: Page) => {
-    if (next === 'Replay') selectDrive(selection, replay.time);
-    else if (next === 'Race log') selectRace(race);
+    if (next === 'Drives') selectDrive(selection, replay.time);
+    else if (next === 'Races') selectRace({});
     else { setPage(next); writeLocation(next); }
   };
   const command = async (method: string) => {
@@ -342,71 +351,68 @@ function App() {
     finally { setBusy(false); }
   };
   const note = error || state?.notice;
+  const days = groupByDay(filtered);
   return <>
-    <div className="titlebar"><strong className="wordmark"><span>v</span>vroom</strong>
-      <div className="titlebar-status">
-        {state?.recording && <span className="record-badge"><i />Recording drive</span>}
-        <span className={'status ' + (state?.receiving ? 'online' : state?.receiver_error ? 'offline' : '')}>
-          <i />{connection}</span>
+    <header className="topbar">
+      <strong className="wordmark">vroom</strong>
+      <nav aria-label="vroom screens">{nav.map(name => <button key={name} type="button" className={page === name ? 'nav-active' : ''}
+        aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>{name}</button>)}</nav>
+      <div className="topbar-status">
+        <span className={'status ' + (state?.receiving ? 'online' : state?.receiver_error ? 'offline' : '')} title={`Data Out on 127.0.0.1:${state?.port ?? 5301}`}>
+          <i />{connection}{state?.recording ? ' · recording' : ''}</span>
+        <button type="button" className="quiet" disabled={busy || !state?.ffmpeg || state.saving} onClick={() => command('video')}>
+          <span className={'rec-dot ' + (state?.capture ? 'on' : '')} />{state?.saving ? 'Saving video…' : state?.capture ? 'Stop video' : 'Record video'}</button>
+        <button type="button" className="quiet" disabled={busy || !state || !!state.receiver_error} onClick={() => command('record')}>
+          {state?.recording ? 'Stop drive' : 'Start drive'}</button>
+        <button type="button" className={'icon-button quiet' + (page === 'Settings' ? ' nav-active' : '')} aria-label="Settings" title="Settings"
+          aria-current={page === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><SettingsIcon size={19} /></button>
       </div>
-    </div>
-    <div className={'layout' + (sidebarOpen ? '' : ' sidebar-collapsed')}>
-      <aside className="sidebar">
-        <button type="button" className="icon-button sidebar-toggle" aria-label={sidebarOpen ? 'Collapse left sidebar' : 'Expand left sidebar'}
-          aria-expanded={sidebarOpen} onClick={() => {
-            localStorage.setItem('vroom.sidebar', sidebarOpen ? 'collapsed' : 'open');
-            setSidebarOpen(!sidebarOpen);
-          }}>{sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}</button>
-        <nav aria-label="Vroom screens">{nav.map(({ name, icon: Icon }) => <button key={name} className={page === name ? 'nav-active' : ''}
-          aria-label={name} title={name} aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}><Icon size={18} strokeWidth={1.9} />{sidebarOpen && name}</button>)}</nav>
-        {sidebarOpen && <><div className="library-head"><h2><LibraryBig size={17} /> {libraryLoaded ? drivingTime(totalDriving(sessions) + (state?.active_driving_seconds ?? 0)) + ' driven' : 'Time driving'}</h2><button className={'icon-button ' + (filter ? 'active' : '')} type="button"
-          aria-label="Show favorites only" aria-pressed={filter} title="Favorites" onClick={() => setFilter(!filter)}><Star size={16} fill={filter ? 'currentColor' : 'none'} /></button></div>
-        <label className="drive-search"><Search size={15} /><input aria-label="Search drives" placeholder="Search drives" value={search} onChange={e => setSearch(e.target.value)} /></label>
-        <div className="drive-list" aria-label="Saved drives">
-          {filtered.map(s => <button key={s.id} className={'drive-item ' + (selection === s.id && page === 'Replay' ? 'selected' : '')} onClick={() => selectDrive(s.id)}>
-            <div className="drive-icon">{s.video ? <Clapperboard size={16} /> : <CarFront size={16} />}</div>
-            <span><b>{displayName(s)}</b><small>{date(s.started_at)} · {clock(s.duration_seconds)}</small></span>
-            {s.favorite && <Star size={12} className="drive-star" fill="currentColor" />}
-          </button>)}
+    </header>
+    <div className={'layout' + (page === 'Drives' ? ' with-library' : '')}>
+      {page === 'Drives' && <aside className="library" aria-label="Your drives">
+        <div className="library-tools">
+          <label className="drive-search"><Search size={15} /><input aria-label="Search drives" placeholder="Search drives" value={search} onChange={e => setSearch(e.target.value)} /></label>
+          <button className={'icon-button quiet ' + (filter ? 'active' : '')} type="button" aria-label="Show favorites only" aria-pressed={filter} title="Favorites only"
+            onClick={() => setFilter(!filter)}><Star size={16} fill={filter ? 'currentColor' : 'none'} /></button>
+        </div>
+        <div className="drive-list">
+          {days.map(([day, items]) => <section key={day} aria-label={day}><h2>{day}</h2>
+            {items.map(s => <button key={s.id} className={'drive-item' + (selection === s.id ? ' selected' : '')} aria-current={selection === s.id || undefined} onClick={() => selectDrive(s.id)}>
+              <b>{displayName(s)}{s.favorite && <Star size={11} className="drive-star" fill="currentColor" aria-label="Favorite" />}</b>
+              <small>{[s.name ? s.car : '', clock(s.duration_seconds), s.video ? 'video' : ''].filter(Boolean).join(' · ')}</small>
+            </button>)}</section>)}
           {!filtered.length && <p className="muted">{!libraryLoaded ? 'Loading drives…' : filter ? 'No favorite drives' : search ? 'No matching drives' : 'No saved drives'}</p>}
         </div>
-        <div className="sidebar-footer"><Radio size={15} /> Data Out <code>{state?.port || 5301}</code></div></>}
-      </aside>
+        {libraryLoaded && <p className="library-total">{drivingTime(totalDriving(sessions) + (state?.active_driving_seconds ?? 0))} driven</p>}
+      </aside>}
       <main className="workspace" ref={workspace}>
-        <header className="page-header">
-          <div className="page-title">{page === 'Replay' && active &&
-            <div className="breadcrumb">{active.video ? 'Gameplay & telemetry' : 'Route & telemetry'}</div>}
-            <h1>{page === 'Replay' && active ? displayName(active) : page}</h1>
-            {page === 'Replay' && active && <p>{[date(active.started_at), active.car && active.name ? active.car : '', clock(active.duration_seconds)].filter(Boolean).join('  ·  ')}</p>}
+        {page === 'Drives' && active && <header className="page-header">
+          <div className="page-title"><h1>{displayName(active)}</h1>
+            <p>{[date(active.started_at), active.car && active.name ? active.car : '', clock(active.duration_seconds),
+              number(active.distance_miles, 1) + ' mi', 'top speed ' + number(active.max_speed_mph) + ' mph'].filter(Boolean).join(' · ')}</p>
           </div>
-          <div className="page-actions">
-            <button disabled={busy || !state?.ffmpeg || state.saving} onClick={() => command('video')}><span className={'rec-dot ' + (state?.capture ? 'on' : '')} />
-              {state?.saving ? 'Saving video…' : state?.capture ? 'Stop video' : 'Record video'}</button>
-            <button className="primary" disabled={busy || !state || !!state.receiver_error} onClick={() => command('record')}>
-              {state?.recording ? <><i className="stop-square" />Stop drive</> : <><Flag size={16} />Start drive</>}</button>
-          </div>
-        </header>
+        </header>}
+        {page !== 'Drives' && page !== 'Races' && <header className="page-header"><div className="page-title"><h1>{page}</h1></div></header>}
         {note && <div role="status" className="notice"><span>{note}</span>{error && <button className="icon-button" aria-label="Dismiss" onClick={() => setError('')}><X size={17} /></button>}</div>}
-        {page === 'Replay' && (shown ? <Replay key={`${selection}:${revision}:${replay.time}`} drive={shown} custom={custom}
+        {page === 'Drives' && (shown ? <Replay key={`${selection}:${revision}:${replay.time}`} drive={shown} custom={custom}
           startAt={replay.time} onPositionChange={trackReplay} actions={<>
             {!!named.length && <button type="button" onClick={openLinkedRace}>
-              <Flag size={16} /> Open in race log</button>}
+              <Flag size={16} /> Review race</button>}
             <button onClick={() => { void call('memory', selection, { favorite: !shown.favorite }).then(() => {
               setDrive(current => current?.session.id === selection ? { ...current, favorite: !shown.favorite } : current);
               return reload();
             }).catch(fail); }} aria-pressed={shown.favorite}><Star size={16} fill={shown.favorite ? 'currentColor' : 'none'} />{shown.favorite ? 'Favorited' : 'Favorite'}</button>
-            <button onClick={() => setEdit(true)}><Ellipsis size={17} /> Drive details</button>
-          </>} /> : <section className="card empty roomy empty-replay">
-          <div className="empty-emblem"><Clapperboard size={40} strokeWidth={1.35} /></div>
+            <button onClick={() => setEdit(true)}><Ellipsis size={17} /> Edit</button>
+          </>} /> : <section className="empty roomy empty-replay">
           <strong>{!libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
-          {libraryLoaded && !selection && <span>Start a drive in Forza with Data Out enabled.</span>}
-          {state?.receiving && <button onClick={() => navigate('Live HUD')}>Open live HUD</button>}
+          {libraryLoaded && !selection && <span>Start driving in Forza with Data Out set to 127.0.0.1:{state?.port ?? 5301}.</span>}
+          {state?.receiving && <button onClick={() => navigate('Live')}>Open live HUD</button>}
         </section>)}
-        {page === 'Live HUD' && <Live state={state} trail={trail} fail={fail} />}
-        {page === 'Race log' && <Races state={state} fail={fail} custom={custom} openDrive={selectDrive}
+        {page === 'Live' && <Live state={state} trail={trail} fail={fail} />}
+        {page === 'Races' && <Races state={state} fail={fail} custom={custom} openDrive={selectDrive}
           selected={race} select={selectRace} revision={historyRevision} />}
         {page === 'Garage' && <Garage fail={fail} />}
-        {page === 'Lifetime stats' && <Stats drives={sessions} active={state?.active_driving_seconds ?? 0} />}
+        {page === 'Stats' && <Stats drives={sessions} active={state?.active_driving_seconds ?? 0} />}
         {page === 'Settings' && <Settings fail={fail} custom={custom} setCustom={setCustom} state={state} />}
       </main>
     </div>
