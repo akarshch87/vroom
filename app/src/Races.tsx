@@ -5,7 +5,6 @@ import { HistoricalResults } from './HistoricalResults';
 import { RaceEngineer, type Analysis } from './RaceEngineer';
 import { readChannels, type Channel } from './EngineerPlots';
 import { Replay } from './Replay';
-import { RouteMap } from './RouteMap';
 import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints,
   type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type Sample, type State } from './model';
 import './races.css';
@@ -114,14 +113,14 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
   </div>;
 }
 
-function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, best, state, fail, openDrive, select, revision }: {
+function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, best, state, fail, openDrive, select, revision, renamed }: {
   group: Race; run: Run; drive?: Drive; custom: MapImage | null; reference?: Run; references?: Run[]; ghost: string; setGhost: (value: string) => void;
   best?: Run; state: State | null; fail: (error: unknown) => void; openDrive: (session: string, time: number) => void;
-  select: (value: RaceSelection) => void; revision: number }) {
+  select: (value: RaceSelection) => void; revision: number; renamed: () => void }) {
+  const [naming, setNaming] = useState<string>();
   const [requested, setRequested] = useState<{ time: number }>();
   const [replayTime, setReplayTime] = useState(run.start_seconds);
   const [now, setNow] = useState<Sample>();
-  const [ghostMode, setGhostMode] = useState<'clock' | 'distance'>('clock');
   const [result, setResult] = useState<{ key: string; data?: Comparison }>();
   const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string; failed?: string }>({ scope: 'car' });
   const [view, setViewState] = useState(readView);
@@ -139,19 +138,12 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const comparison = result?.key === comparisonKey ? result.data : undefined;
   const range = useMemo(() => ({ start: run.start_seconds, end: run.end_seconds }), [run.start_seconds, run.end_seconds]);
   const replayDrive = useMemo(() => drive && !run.video && drive.clip ? { ...drive, clip: null } : drive, [drive, run.video]);
-  const points = useMemo(() => racePoints(run), [run]);
-  const recordedRoute = useMemo(() => (drive?.points ?? []).filter(point => point.elapsed_seconds >= range.start && point.elapsed_seconds <= range.end)
-    .map(point => ({ ...point, elapsed_seconds: point.elapsed_seconds - range.start })), [drive?.points, range]);
-  const activePoints = useMemo(() => racePoints(run, true), [run]);
-  const ghostPath = useMemo(() => reference ? racePoints(reference, true) : undefined, [reference]);
-  const gaps = useMemo(() => ghostPath?.length === activePoints.length
-    ? activePoints.map((point, i) => point.elapsed_seconds - ghostPath[i].elapsed_seconds) : undefined, [activePoints, ghostPath]);
   const moments = useMemo(() => [
     { time: run.start_seconds, label: 'Race start' },
     { time: run.end_seconds, label: { finished: 'Finish', restarted: 'Restart', incomplete: 'Attempt ended' }[run.status] }
   ], [run.start_seconds, run.end_seconds, run.status]);
 
-  // The legacy comparison only feeds the fallback route map and the ghost export now.
+  // The legacy comparison only feeds the ghost export now.
   useEffect(() => {
     if (!reference) return;
     let active = true;
@@ -161,16 +153,6 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
     return () => { active = false; };
   }, [run.key, reference?.key, comparisonKey]);
 
-  function ghostClock(wallTime: number) {
-    const index = indexAt(points, wallTime);
-    if (index < 0) return 0;
-    const path = ghostMode === 'distance' && ghostPath?.length === points.length ? ghostPath : activePoints;
-    const current = path[index].elapsed_seconds;
-    const next = points[index + 1];
-    if (!next || next.elapsed_seconds <= points[index].elapsed_seconds) return current;
-    const fraction = (wallTime - points[index].elapsed_seconds) / (next.elapsed_seconds - points[index].elapsed_seconds);
-    return current + (path[index + 1].elapsed_seconds - current) * fraction;
-  }
   const seek = (time: number, scroll = false) => {
     setRequested({ time });
     if (scroll) top.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -184,8 +166,6 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   // Side by side, the engineer sits under the video; stacked, it follows the analysis.
   const side = hasVideo && (view.mode === 'split' || view.mode === 'auto' && wide);
   const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />;
-  // Without the engineer's course model there is nothing to draw corners on, so fall back to the recorded route map.
-  const fallback = Boolean(analysis.failed);
   const status = !run.comparable ? run.status === 'restarted' ? 'Restarted, so there is no finish to compare.' : 'No finish was detected for this attempt.'
     : !references ? 'Finding comparable finishes…' : !reference ? 'Finish this race again to get a ghost to compare against.' : undefined;
   return <div className="race-page race-review">
@@ -193,8 +173,16 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
       <div className="page-title">
         <button type="button" className="crumb" onClick={() => select({})}>Races /</button>
         <h1>{group.name}</h1>
-        <p>{[carName(run), classPI(run.car_class, run.performance_index), raceDate(run.started_at)].filter(Boolean).join(' · ')}
-          <button type="button" className="link" onClick={() => openDrive(run.session, run.start_seconds)}>Open full drive <ArrowUpRight size={14} /></button></p>
+        {naming != null && run.car != null ? <form className="car-naming" onSubmit={event => {
+          event.preventDefault();
+          void call('carName', run.car, naming).then(() => { setNaming(undefined); renamed(); }).catch(fail);
+        }}><input autoFocus value={naming} maxLength={150} placeholder="e.g. 2018 Ferrari 488 Pista" aria-label="Car name"
+            onChange={event => setNaming(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setNaming(undefined); }} />
+          <button className="primary">Save</button><button type="button" className="quiet" onClick={() => setNaming(undefined)}>Cancel</button></form>
+        : <p>{run.car != null && <button type="button" className="car-name" title="Rename this car"
+            onClick={() => setNaming(run.car_name ?? '')}>{carName(run)}{!run.car_name && <small> · name this car</small>}</button>}{run.car != null && '\u00a0· '}
+          {[run.car == null ? carName(run) : '', classPI(run.car_class, run.performance_index), raceDate(run.started_at)].filter(Boolean).join(' · ')}
+          <button type="button" className="link" onClick={() => openDrive(run.session, run.start_seconds)}>Open full drive <ArrowUpRight size={14} /></button></p>}
       </div>
       <div className="race-figures">
         <div><span>{run.comparable ? 'Finish' : run.status === 'restarted' ? 'Restarted at' : 'Ended at'}</span><strong>{clock(run.elapsed, true)}</strong></div>
@@ -223,18 +211,12 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
       : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message)}</p>}
 
     <div ref={top} className={'race-workspace mode-' + (hasVideo ? view.mode : 'stacked') + (hasVideo ? ' has-video' : '') + (side ? ' side' : '')}>
-      <div className="race-video">{replayDrive ? <Replay compact stageOnly={!fallback} drive={replayDrive} custom={custom} range={range} moments={moments}
-        seekRequest={requested} onPositionChange={reportPosition} onSample={setNow}
-        route={fallback ? (time, seekTo) => <section className="stage-card">
-          <RouteMap points={comparison || !recordedRoute.length ? points : recordedRoute} other={comparison ? ghostPath : undefined}
-            differences={comparison ? gaps : undefined} custom={custom} resampled={!!comparison || !recordedRoute.length}
-            ghostMode={ghostMode} setGhostMode={setGhostMode}
-            time={time - range.start} otherTime={ghostClock(time - range.start)} seek={offset => seekTo(range.start + offset)} />
-        </section> : undefined} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}
+      <div className="race-video">{replayDrive ? <Replay compact stageOnly drive={replayDrive} custom={custom} range={range} moments={moments}
+        seekRequest={requested} onPositionChange={reportPosition} onSample={setNow} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}
         {view.engineer && side && chat}</div>
       <div className="race-analysis">
         <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
-          now={now} panels={view} onAnalysis={onAnalysis} seek={seek} telemetry={drive?.telemetry}
+          now={now} panels={view} onAnalysis={onAnalysis} seek={seek} telemetry={drive?.telemetry} drive={drive} range={range}
           setChannels={channels => setView({ ...view, channels })} />
         {view.engineer && !side && chat}
       </div>
@@ -251,6 +233,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const [catalog, setCatalog] = useState<RaceCourse[]>([]);
   const [historical, setHistorical] = useState<HistoricalTime[]>([]);
   const [ghost, setGhost] = useState('best');
+  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [references, setReferences] = useState<{ key: string; runs: string[] }>();
   const [driveResult, setDriveResult] = useState<{ session: string; drive?: Drive }>();
@@ -282,7 +265,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     void call<Race[]>('races').then(items => { if (active) setRecorded(items); })
       .catch(error => { if (active) fail(error); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [revision, fail]);
+  }, [revision, reload, fail]);
 
   useEffect(() => {
     let active = true;
@@ -323,5 +306,5 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   </div>;
   return <RaceReview key={run.key} group={group} run={run} drive={drive} custom={custom} reference={reference}
     references={matching ? alternatives.filter(item => item.comparable) : undefined} ghost={ghost} setGhost={setGhost} best={best}
-    state={state} fail={fail} openDrive={openDrive} select={select} revision={revision} />;
+    state={state} fail={fail} openDrive={openDrive} select={select} revision={revision} renamed={() => setReload(value => value + 1)} />;
 }

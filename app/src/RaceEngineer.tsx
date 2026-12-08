@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronRight, MapPin, Play, Pause } from 'lucide-react';
-import { call, classPI, clock, delta, number, raceDate, type Run, type Sample } from './model';
+import { call, classPI, clock, delta, number, raceDate, type Drive, type Run, type Sample } from './model';
 import { CourseMap, LapTraces, Traces, channelNames, channelOrder, traceSpans, type Channel } from './EngineerPlots';
 import './engineer.css';
 
@@ -86,7 +86,45 @@ function cornerRows(current: Metrics | null | undefined, reference: Metrics | nu
   ];
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels }: {
+/**
+ * When the engineer can't build a course model (a restart, an unfinished attempt, a route it hasn't seen finished),
+ * lay the attempt's own recorded points out by distance so the same map and traces still work, without a ghost or corners.
+ */
+export function ownAnalysis(drive: Pick<Drive, 'points' | 'telemetry'>, range: { start: number; end: number }): Analysis | undefined {
+  const points = drive.points.filter(point => point.elapsed_seconds >= range.start && point.elapsed_seconds <= range.end
+    && Number.isFinite(point.x) && Number.isFinite(point.z));
+  if (points.length < 2) return undefined;
+  const rows = drive.telemetry;
+  const sampleAt = (time: number) => {
+    let low = 0, high = rows.length - 1;
+    if (high < 0) return undefined;
+    while (high - low > 1) { const middle = (low + high) >>> 1; if (rows[middle].elapsed_seconds <= time) low = middle; else high = middle; }
+    return Math.abs(rows[low].elapsed_seconds - time) <= Math.abs(rows[high].elapsed_seconds - time) ? rows[low] : rows[high];
+  };
+  const pedalAt = (value: number | undefined, fallback: number | undefined) => {
+    const raw = value ?? fallback;
+    return raw == null || !Number.isFinite(raw) ? 0 : Math.min(1, Math.max(0, raw / 255));
+  };
+  let travelled = 0;
+  const distance = points.map((point, i) => {
+    if (i) travelled += Math.hypot(point.x - points[i - 1].x, point.z - points[i - 1].z);
+    return travelled;
+  });
+  const current = points.map((point): Meter => {
+    const sample = sampleAt(point.elapsed_seconds);
+    const steering = sample?.steering;
+    return [point.elapsed_seconds - range.start, point.x, point.z, point.speed_mph / 2.236936, point.elapsed_seconds,
+      pedalAt(point.brake, sample?.brake), pedalAt(point.throttle, sample?.throttle),
+      steering == null || !Number.isFinite(steering) ? 0 : Math.max(-1, Math.min(1, steering / 127)), 0];
+  });
+  return { status: null, track: { route: points.map(point => [point.x, point.z]), distance, corners: [] },
+    current, reference: points.map(() => null), curve: points.map(() => null), comparison: null, coverage: 1, finish: null, residual: null,
+    elapsed: range.end - range.start, config: null, reference_config: null, vehicle: null, reference_vehicle: null, splits: [],
+    debrief: { text: '', provider: '', evidence: [] }, ideal: null, profile: { trends: [], patterns: [] },
+    models: { version: 0, status: '', rows: 0, sessions: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
+}
+
+export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels, drive, range }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
   openDrive: (session: string, time: number) => void; revision: number; replayTime: number; now?: Sample;
   panels: AnalysisPanels & { channels: Channel[] };
@@ -94,6 +132,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   /** Your drive's recorded telemetry, for the RPM, gear, power and slip traces. */
   telemetry?: Sample[];
   setChannels?: (channels: Channel[]) => void;
+  /** The attempt's drive and time window, used to draw your own route when there's no course model. */
+  drive?: Pick<Drive, 'points' | 'telemetry'>; range?: { start: number; end: number };
 }) {
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
@@ -101,7 +141,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const [mapMode, setMapMode] = useState<'speed' | 'delta'>('speed');
   const [zoom, setZoom] = useState(false);
   const [span, setSpanState] = useState(() => {
-    const saved = Number(localStorage.getItem('vroom.trace-span'));
+    const stored = localStorage.getItem('vroom.trace-span');
+    const saved = stored == null ? NaN : Number(stored);
     return traceSpans.includes(saved) ? saved : 400;
   });
   const setSpan = (next: number) => { setSpanState(next); setZoom(false); localStorage.setItem('vroom.trace-span', String(next)); };
@@ -112,10 +153,12 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const [loaded, setLoaded] = useState<{ key: string; result: Analysis | { status: string } }>();
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const result = loaded?.key === key ? loaded.result : undefined;
-  const data = result?.status === null ? result : undefined;
+  const modelled = result?.status === null ? result : undefined;
   const failure = result && result.status !== null ? result.status : undefined;
+  const own = useMemo(() => failure && drive && range ? ownAnalysis(drive, range) : undefined, [failure, drive, range]);
+  const data = modelled ?? own;
   const duration = data?.ideal?.estimate;
-  useEffect(() => { onAnalysis?.(data, scope, failure); }, [data, scope, failure, onAnalysis]);
+  useEffect(() => { onAnalysis?.(modelled, scope, failure); }, [modelled, scope, failure, onAnalysis]);
   const timed = useMemo(() => (data?.current ?? []).flatMap((sample, i) => sample ? [{ index: i, time: sample[4] }] : []), [data]);
   useEffect(() => {
     if (!timed.length) return;
@@ -178,11 +221,14 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const cornerGap = corner ? deltas.get(corner.number) : null;
   const note = split?.evidence[0];
   const toggle = (name: string) => () => { setSection(section === name ? undefined : name); setPlaying(false); setGhostClock(null); };
+  const solo = !modelled;
   return <section className="analysis" aria-label="Race analysis">
+    {solo && <p className="eng-notice">{run.status === 'restarted' ? 'Restarted before the finish' : run.comparable ? 'This finish couldn\'t be matched to the course' : 'No finish for this attempt'}, so
+      there are no corners or ghost to compare. Showing your own telemetry along the route.</p>}
     {data.reference_config && data.config?.join() !== data.reference_config.join() && <p className="eng-notice">
       The ghost is a different car or PI: {setup(data.config)} / {setup(data.reference_config)}.</p>}
     {data.comparison && data.finish == null && <p className="eng-notice">This attempt couldn't be lined up with the ghost over the whole route, so per-corner gaps are hidden.</p>}
-    {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner ? '' : ' single')}>
+    {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner && corner ? '' : ' single')}>
       {panels.map && <div className="analysis-map">
         <div className="analysis-map-tools">
           <div className="eng-toggle"><button aria-pressed={mapMode === 'speed' || !data.comparison} onClick={() => setMapMode('speed')}>Speed</button>
@@ -213,7 +259,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
       </aside>}
     </div>}
     {panels.traces && <section className="analysis-traces" aria-label="Traces by distance">
-      <header><h2 className="rail-title">Traces · you vs ghost, by distance</h2>
+      <header><h2 className="rail-title">{data.comparison ? 'Traces · you vs ghost, by distance' : 'Traces · by distance'}</h2>
         <div className="trace-zoom">
           <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
             onClick={() => setSpan(traceSpans[Math.min(traceSpans.length - 1, spanIndex + 1)])}>−</button>
@@ -223,18 +269,18 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
           <div className="eng-toggle">
             <button aria-pressed={!zoom && span > 0} onClick={() => setSpan(span || traceSpans[2])}>Follow</button>
             <button aria-pressed={!zoom && span === 0} onClick={() => setSpan(0)}>Whole lap</button>
-            <button aria-pressed={zoom} disabled={!corner} onClick={() => setZoom(true)}>Turn {corner?.number ?? ''}</button>
+            {corner && <button aria-pressed={zoom} onClick={() => setZoom(true)}>Turn {corner.number}</button>}
           </div>
         </div></header>
       <div className="trace-channels" role="group" aria-label="Trace channels">{channelOrder.map(channel => <label key={channel}>
-        <input type="checkbox" checked={panels.channels.includes(channel)} disabled={!setChannels || (channel === 'gap' && !data.comparison)}
+        <input type="checkbox" checked={panels.channels.includes(channel) && !(channel === 'gap' && !data.comparison)} disabled={!setChannels || (channel === 'gap' && !data.comparison)}
           onChange={() => setChannels?.(panels.channels.includes(channel) ? panels.channels.filter(item => item !== channel)
             : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
       {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
         telemetry={telemetry} select={point} selectCorner={marker} />}
-      <p className="eng-muted">Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. Click a trace to move the replay there.</p>
+      <p className="eng-muted">{data.comparison ? 'Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ' : ''}Click a trace to move the replay there.</p>
     </section>}
-    {panels.more && <div className="analysis-more">
+    {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
         <span>Sectors</span><small>{data.splits.length} splits</small></summary>{section === 'sectors' && <div>{rows(data.splits)}</div>}</details>
       <details open={section === 'ideal'}><summary onClick={event => { event.preventDefault(); toggle('ideal')(); }}>

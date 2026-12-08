@@ -239,7 +239,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         style={{ '--progress': ((time - start) / (end - start) * 100) + '%' } as CSSProperties}
         onChange={event => seek(Number(event.target.value))} />
       <div className="song-markers" aria-hidden="true">{songs.map((entry, i) =>
-        <i key={i} style={{ left: ((entry.elapsed_seconds - start) / (end - start) * 100) + '%' }} />)}</div>
+        <i key={i} title={'Song: ' + entry.title + (entry.artist ? ' · ' + entry.artist : '')}
+          style={{ left: ((entry.elapsed_seconds - start) / (end - start) * 100) + '%' }} />)}</div>
       <div className="song-markers moment-markers">{cueGroups.map((group, i) => {
         const cue = group[0];
         const left = (cue.time - start) / (end - start) * 100;
@@ -260,6 +261,14 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         </details>;
       })}</div>
     </div>
+    {(cues.length > 0 || songs.length > 0) && <details className="timeline-key">
+      <summary aria-label="What the timeline marks mean">Key</summary>
+      <dl>
+        {cues.length > 0 && <div><dt><i className="key-diamond" /></dt><dd>A moment: race start or end, a new lap, top speed, recording start. Click to jump there.</dd></div>}
+        {cueGroups.some(group => group.length > 1) && <div><dt><i className="key-count">3</i></dt><dd>Several moments close together. The number is how many; click to pick one.</dd></div>}
+        {songs.length > 0 && <div><dt><i className="key-tick" /></dt><dd>A new song started on the radio. Hover for the title.</dd></div>}
+      </dl>
+    </details>}
     <output>{clock(time - start)} <span>/ {clock(end - start)}</span></output>
     <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
       {[0.25, 0.5, 1, 1.5, 2].map(value => <option key={value} value={value}>{value}x</option>)}
