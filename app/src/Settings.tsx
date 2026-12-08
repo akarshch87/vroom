@@ -140,7 +140,7 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
 }
 
 const providers: [EngineerProvider, string][] = [['auto', 'Automatic · Ollama on this PC'], ['ollama', 'Ollama'],
-  ['openai', 'OpenAI-compatible API'], ['anthropic', 'Anthropic API'], ['off', 'Off · built-in answers only']];
+  ['gemini', 'Google Gemini · free key'], ['openai', 'OpenAI-compatible API'], ['anthropic', 'Anthropic API'], ['off', 'Off · built-in answers only']];
 
 function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
   const [status, setStatus] = useState<EngineerAi | null>(null);
@@ -155,7 +155,8 @@ function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
     setBusy(true);
     try { load(await call<EngineerAi>(method, ...args)); } catch (error) { fail(error); } finally { setBusy(false); }
   }
-  const cloud = draft.provider === 'openai' || draft.provider === 'anthropic';
+  const cloud = draft.provider === 'gemini' || draft.provider === 'openai' || draft.provider === 'anthropic';
+  const addressed = draft.provider === 'ollama' || draft.provider === 'openai';
   const local = draft.provider === 'auto' || draft.provider === 'ollama';
   const changed = status && (draft.provider !== status.settings.provider || draft.model !== status.settings.model
     || draft.base_url !== status.settings.base_url || draft.api_key !== '');
@@ -163,15 +164,15 @@ function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
     <p>Answers questions about your races. vroom measures every number itself; the AI only explains them.</p>
     <form className="engineer-ai-form" onSubmit={event => {
       event.preventDefault();
-      void run('engineerAiSet', { ...draft, api_key: cloud ? (draft.api_key || null) : '' });
+      void run('engineerAiSet', { ...draft, base_url: addressed ? draft.base_url : '', api_key: cloud ? (draft.api_key || null) : '' });
     }}>
       <label>Model source<select value={draft.provider} onChange={e => setDraft({ ...draft, provider: e.target.value as EngineerProvider, api_key: '' })}>
         {providers.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       {draft.provider !== 'off' && <label>Model<input value={draft.model} list="engineer-models" autoComplete="off" spellCheck={false}
-        placeholder={local ? `Automatic${status?.suggested ? ` · ${status.suggested} recommended` : ''}` : draft.provider === 'anthropic' ? 'claude-haiku-5-5' : 'Model name'}
+        placeholder={local ? `Automatic${status?.suggested ? ` · ${status.suggested} recommended` : ''}` : draft.provider === 'anthropic' ? 'claude-haiku-5-5' : draft.provider === 'gemini' ? 'gemini-3.5-flash-lite' : 'Model name'}
         onChange={e => setDraft({ ...draft, model: e.target.value })} /></label>}
       <datalist id="engineer-models">{status?.installed.map(name => <option key={name} value={name} />)}</datalist>
-      {(draft.provider === 'ollama' || draft.provider === 'openai') && <label>Address<input value={draft.base_url} spellCheck={false}
+      {addressed && <label>Address<input value={draft.base_url} spellCheck={false}
         placeholder={draft.provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1'} onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>}
       {cloud && <label>API key<input type="password" value={draft.api_key} autoComplete="off"
         placeholder={status?.settings.has_key && status.settings.provider === draft.provider ? 'Saved on this PC' : 'Paste your key'}
@@ -180,6 +181,7 @@ function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
         <button type="button" disabled={busy} onClick={() => void run('engineerAi', true)}>{busy ? 'Checking…' : 'Check again'}</button></div>
     </form>
     {status && <p role="status" className={status.active ? '' : 'warning'}>{status.active ? `Using ${status.model}.` : status.message}</p>}
+    {draft.provider === 'gemini' && <p>Get a free key at <code>aistudio.google.com/apikey</code>. The free tier allows roughly 100 questions a day on Flash-Lite. Google may use free-tier questions and answers to improve its products, and people at Google may read them.</p>}
     {cloud && <p>Your key stays in this PC's vroom data folder. Questions and race measurements are sent to the provider; video and raw telemetry are not.</p>}
   </section>;
 }
