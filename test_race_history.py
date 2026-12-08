@@ -96,6 +96,56 @@ class RaceTests(unittest.TestCase):
             packet.update(race_position=3)
         self.assertEqual(list(extract_runs(SESSION, packets))[0].verdict, 'Finish unconfirmed')
 
+    @staticmethod
+    def sprint(seconds, *, start=0.0, finish=None, results_gap=20.0):
+        """Telemetry shaped like a recorded sprint: 20 packets a second along a straight road.
+
+        With finish set, the car crosses the line at that race time and Forza then sends a
+        results-screen packet (lap 1, final time posted, lap timer stopped at zero).
+        """
+        def packet(t, clock, lap_clock, lap=0, last=0.0, x=None, speed=45):
+            return dict(position_x_m=clock * 45 if x is None else x, position_z_m=0, elapsed_seconds=start + t,
+                        speed_mps=speed, throttle=255, brake=0, car_ordinal=2, race_position=1,
+                        current_race_time_s=clock, current_lap_s=lap_clock, last_lap_s=last, lap=lap,
+                        distance_m=clock * 45)
+        end = seconds if finish is None else finish
+        packets = [packet(i / 20, i / 20, i / 20) for i in range(int(end * 20) + 1)]
+        if finish is not None:
+            packets.append(packet(end + results_gap, end + 12, 0, lap=1, last=finish, x=end * 45 + 150, speed=7))
+        return packets
+
+    def grid_reset(self, at):
+        return dict(self.sprint(1, start=at)[0], speed_mps=0, throttle=0)
+
+    def test_race_again_after_finish_is_not_a_restart(self):
+        # Shikisai Sprint, 2026-12-07: finish, results screen, then "race again" at the grid.
+        first = self.sprint(0, finish=130.52)
+        second = self.sprint(60, start=170)
+        packets = first + [self.grid_reset(160)] + second + [self.grid_reset(240)]
+        runs = list(extract_runs(SESSION, packets))
+        self.assertEqual([run.status for run in runs[:2]], ['incomplete', 'restarted'])
+        self.assertTrue(runs[0].finish_transition)
+        self.assertFalse(runs[1].finish_transition)
+        self.assertAlmostEqual(runs[0].elapsed, 130.52, places=2)
+        # The attempt ends at the line, not on the results screen or the reset.
+        self.assertAlmostEqual(runs[0].end_seconds, 130.5, places=2)
+        self.assertLess(max(point.x for point in runs[0].path), 130.52 * 45 + 1)
+
+    def test_mid_race_restart_without_a_posted_finish_stays_a_restart(self):
+        packets = self.sprint(105) + [self.grid_reset(115)] + self.sprint(30, start=116)
+        runs = list(extract_runs(SESSION, packets))
+        self.assertEqual(runs[0].status, 'restarted')
+        self.assertFalse(runs[0].finish_transition)
+
+    def test_restart_right_after_a_lap_change_is_not_a_finish(self):
+        # A circuit restarted early in lap 2: the lap timer is running again, so no finish.
+        packets = self.sprint(60)
+        packets += [dict(packets[-1], elapsed_seconds=60 + i / 20, current_race_time_s=60 + i / 20,
+                         current_lap_s=i / 20, last_lap_s=60.0, lap=1) for i in range(1, 40)]
+        runs = list(extract_runs(SESSION, packets + [self.grid_reset(75)]))
+        self.assertEqual(runs[0].status, 'restarted')
+        self.assertFalse(runs[0].finish_transition)
+
     def test_gauges_normalize_raw_inputs(self):
         normalized = gauge_readings(dict(speed_mph=100, gear=3, throttle=255, brake=0),
                                     dict(steering=-127, power_w=74569.9872))

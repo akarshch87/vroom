@@ -319,6 +319,10 @@ class DesktopService:
     def race_references(self, attempt):
         for group in self.race_groups(self.completed()).values():
             run = next((item for item in group if item.key == attempt), None)
+            if run and not run.comparable and run.race_id:
+                # A restart has no finish of its own, but the finished attempts on the same
+                # course still map it, so the corners it reached can be compared.
+                return run, [item for item in group if item.comparable and item.key != run.key]
             if run:
                 return run, compatible_references(run, group)
         return None, []
@@ -487,6 +491,24 @@ class DesktopService:
             self.archive_state = dict(state='done', total=total, done=done, archived=archived, waiting=waiting,
                                       message=last_error)
 
+    def delete_drive(self, key):
+        """Permanently delete a saved drive and its video. The window asks for confirmation first."""
+        key = drive_id(key)
+        with self.recorder.lock:
+            if key == self.recorder.session_id or key == self.capture:
+                raise ValueError('This drive is still recording. Stop it before deleting.')
+            if self.archive_task and self.archive_task.is_alive():
+                raise ValueError('Videos are uploading. Try again when that finishes.')
+            # The video goes first: if Windows has it open, nothing else is removed and you can retry.
+            self.video.delete(key)
+            self.recorder.delete_session(key)
+        self.history.attempt_index.pop(key, None)
+        self.history.lap_index.pop(key, None)
+        with self.review_lock:
+            self.last_review = None
+            self.engineer.forget(key)
+        return True
+
     def clip_directory(self, key):
         key = drive_id(key)
         path = self.video.clip_path(key) if self.capture != key else None
@@ -528,6 +550,7 @@ class DesktopService:
             'recordingStorage': self.recording_storage.status, 'recordingStorageSet': self.set_recording_storage,
             'configureRecordingStorage': self.configure_recording_storage,
             'clipDirectory': self.clip_directory, 'archiveRecordings': self.archive_recordings,
+            'deleteDrive': self.delete_drive,
             'spotifyControl': lambda action: self.spotify.control(action) if self.spotify else None,
         }
         return routes[method](*params)

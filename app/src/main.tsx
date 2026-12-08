@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, X } from 'lucide-react';
+import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, Trash2, X } from 'lucide-react';
 import { Replay } from './Replay';
 import { Cockpit, WheelDetails } from './Telemetry';
 import { LiveMenu, LiveStatGrid, useLiveLayout } from './LiveStats';
@@ -53,6 +53,23 @@ function DriveSettings({ drive, close, update, fail, toRaces, candidates }: { dr
   const [catalog, setCatalog] = useState<RaceCourse[]>();
   const [candidate, setCandidate] = useState('');
   const [course, setCourse] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const remove = () => {
+    setBusy(true);
+    void call('deleteDrive', drive.session.id).then(async () => { close(); await update(); })
+      .catch(fail).finally(() => setBusy(false));
+  };
+  if (confirming) return <Modal title="Delete this drive?" close={close}>
+    <div className="dialog-form delete-confirm">
+      <p><b>{drive.name || date(drive.session.started_at)}</b> · {clock(drive.session.duration_seconds)}</p>
+      <p>This permanently deletes its telemetry and race attempts{drive.clip ? ', and its video, including the copy in your recordings folder' : ''}.
+        It can't be undone.</p>
+      <div className="dialog-actions">
+        <button type="button" disabled={busy} onClick={() => setConfirming(false)}>Keep drive</button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}><Trash2 size={16} /> {busy ? 'Deleting…' : 'Delete forever'}</button>
+      </div>
+    </div>
+  </Modal>;
   const openAssignment = () => {
     setBusy(true);
     void call<RaceCourse[]>('raceCatalog').then(items => {
@@ -100,6 +117,7 @@ function DriveSettings({ drive, close, update, fail, toRaces, candidates }: { dr
           <button type="button" disabled={busy || !candidate || !course} onClick={linkRace}>Link attempt</button></div>
       </fieldset>}
       <div className="dialog-actions">
+        <button type="button" className="danger-quiet" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={16} /> Delete drive</button>
         {!catalog && !!candidates.length && <button type="button" disabled={busy} onClick={openAssignment}><Flag size={16} /> Identify race</button>}
         <button className="primary" disabled={busy}>Save drive</button>
       </div>

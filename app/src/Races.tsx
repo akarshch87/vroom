@@ -174,7 +174,9 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   // Side by side, the engineer sits under the video; stacked, it follows the analysis.
   const side = hasVideo && (view.mode === 'split' || view.mode === 'auto' && wide);
   const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />;
-  const status = !run.comparable ? run.status === 'restarted' ? 'Restarted, so there is no finish to compare.' : 'No finish was detected for this attempt.'
+  const status = !run.comparable ? run.status === 'restarted'
+      ? reference ? undefined : 'Restarted before the finish. Finish this race once to get a ghost for the corners you reached.'
+      : 'No finish was detected for this attempt.'
     : !references ? 'Finding comparable finishes…' : !reference ? 'Finish this race again to get a ghost to compare against.' : undefined;
   return <div className="race-page race-review">
     <header className="race-head">
@@ -206,7 +208,7 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
         <b>{item.comparable ? clock(item.elapsed, true) : item.status === 'restarted' ? 'Restart' : 'DNF'}</b>
         <small>{shortDate.format(new Date(item.started_at))}{item.car !== run.car ? ' · ' + carName(item).replace(/^\d{4} /, '') : ''}</small>
       </button>)}</div>
-      {run.comparable && <label className="ghost-select">Ghost<select value={ghost} disabled={!references?.length} onChange={event => setGhost(event.target.value)}>
+      {(run.comparable || run.status === 'restarted') && <label className="ghost-select">Ghost<select value={ghost} disabled={!references?.length} onChange={event => setGhost(event.target.value)}>
         <option value="best">Best finish</option>
         <option value="previous">Previous finish</option>
         {(references ?? []).map(item => <option key={item.key} value={'run:' + item.key}>{attemptLabel(item)}</option>)}
@@ -283,7 +285,8 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     return () => { active = false; };
   }, [fail]);
 
-  const attempt = run?.comparable ? run.key : undefined;
+  // Restarts get the finished attempts on the same course as ghosts, for the corners they reached.
+  const attempt = run?.comparable || run?.status === 'restarted' ? run.key : undefined;
   useEffect(() => {
     if (!attempt) return;
     let active = true;

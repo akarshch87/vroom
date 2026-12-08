@@ -80,6 +80,19 @@ class GeometryTests(unittest.TestCase):
         self.assertTrue(gaps['gaps'])
         self.assertFalse(gaps['valid'])
 
+    def test_race_again_from_another_grid_slot_still_lines_up(self):
+        # Shikisai Sprint: the course was mapped from a start 72 m behind where "race again" puts the car.
+        route = line(0, 0, 1500, 0, 1500) + arc(1500, 300, 300, -90, 0, 120) + line(1800, 300, 1800, 1500, 1200)
+        track = geometry(packets(route, 90))
+        later = [point for point in route if point[0] >= 72 or point[1] > 0]
+        rows = packets(later, 86)
+        aligned = TrackMatcher(track).align(rows, 86, True)
+        self.assertTrue(aligned['valid'], aligned['coverage'])
+        self.assertIsNone(aligned['points'][0])
+        self.assertAlmostEqual(aligned['points'][-1]['clock'], 86, places=3)
+        # A car that joins the route far down it has not started the race there.
+        self.assertFalse(TrackMatcher(track).align(packets(route[400:], 60), 60, True)['valid'])
+
     def test_sector_deltas_reconcile(self):
         route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
         slow, fast = packets(route, 26), packets(route, 23, 50)

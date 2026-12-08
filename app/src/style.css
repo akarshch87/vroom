@@ -269,6 +269,11 @@ dialog::backdrop { background: #090d14aa; backdrop-filter: blur(3px); }
 .dialog-form { display: grid; gap: 11px; }
 .dialog-form label { display: grid; gap: 6px; color: #cdd7e3; }
 .dialog-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+button.danger { background: #c2413a; color: #fff; }
+button.danger:hover { background: #d4524a; }
+button.danger-quiet { background: transparent; color: #ef7b72; font-weight: 500; }
+button.danger-quiet:hover { background: rgba(239, 123, 114, .12); }
+.delete-confirm p { margin: 0; line-height: 1.5; }
 @media (max-width: 1080px) {
   .layout.with-library { grid-template-columns: 210px minmax(0, 1fr); }
   .topbar { gap: 16px; }

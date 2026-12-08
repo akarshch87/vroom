@@ -242,6 +242,26 @@ class Recorder:
                 ON CONFLICT(session_id) DO UPDATE SET start_seconds=excluded.start_seconds,
                     duration_seconds=excluded.duration_seconds''', (session_id, offset, duration))
 
+    def delete_session(self, session_id):
+        """Permanently remove a finished drive and everything recorded with it."""
+        with self.lock:
+            if session_id == self.session_id:
+                raise ValueError('Stop recording this drive before deleting it.')
+            if not self.db.execute('SELECT 1 FROM sessions WHERE id=?', (session_id,)).fetchone():
+                raise ValueError('Drive not found.')
+            tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            with self.db:
+                for table in ('points', 'telemetry_packets', 'music_events', 'drive_memories', 'video_offsets'):
+                    if table in tables:
+                        self.db.execute(f'DELETE FROM {table} WHERE session_id=?', (session_id,))
+                if 'race_manual' in tables:
+                    self.db.execute('DELETE FROM race_manual WHERE session=?', (session_id,))
+                if 'race_names' in tables:
+                    # Attempt keys are "<drive id>/<seconds>"; the id is hex, so no LIKE wildcards.
+                    self.db.execute('DELETE FROM race_names WHERE run LIKE ?', (session_id + '/%',))
+                self.db.execute('DELETE FROM sessions WHERE id=?', (session_id,))
+            self._completed_summaries.pop(session_id, None)
+
     def _summary(self, row):
         key, started, ended, car = row
         cached = self._completed_summaries.get(key)

@@ -18,7 +18,8 @@ const allowed = new Set([
   'state', 'sessions', 'drive', 'drivePacked', 'driveWindow', 'record', 'video', 'races', 'compare', 'memory', 'sync',
   'garage', 'carName', 'raceCatalog', 'raceCandidates', 'raceLapReferences', 'raceReferences', 'raceName', 'phone', 'forward', 'map', 'mapClear',
   'historicalTimes', 'saveHistoricalTime', 'raceEngineer', 'raceEngineerAsk', 'engineerAi', 'engineerAiSet',
-  'spotify', 'spotifyControl', 'recordingStorage', 'configureRecordingStorage', 'archiveRecordings'
+  'spotify', 'spotifyControl', 'recordingStorage', 'configureRecordingStorage', 'archiveRecordings',
+  'deleteDrive'
 ]);
 const pending = new Map();
 let child, ready, window, tray;

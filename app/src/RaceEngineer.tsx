@@ -193,8 +193,11 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   // Follow the replay: when the car enters a corner, that corner becomes the selected one.
   const inside = data?.track.corners.find(bend => cursor >= bend.start && cursor <= bend.end)?.number;
   useEffect(() => { if (inside != null) setTurn(inside); }, [inside]);
+  // A restart has no finish, but every corner it fully drove can still be timed against the ghost.
+  const partial = run.status === 'restarted';
+  const cornerDelta = (row: Split) => (data?.finish != null || partial) && row.current?.valid ? row.delta : null;
   const deltas = useMemo(() => new Map((data?.splits ?? []).filter(row => row.corner != null)
-    .map(row => [row.corner!, data?.finish != null && row.current?.valid ? row.delta : null])), [data]);
+    .map(row => [row.corner!, cornerDelta(row)])), [data, partial]);
   if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Analysis</h2>
     <p>{failure ?? 'Mapping saved telemetry…'}</p></section>;
 
@@ -217,7 +220,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     disabled={!row.current?.valid} onClick={() => {
       if (row.corner) setTurn(row.corner);
       point(row.start);
-    }}><span>{title(row)}</span><span>{row.current?.valid ? seconds(row.current.seconds) : 'Incomplete data'}</span>{gap(data.finish != null ? row.delta : null)}<ChevronRight size={14} /></button>);
+    }}><span>{title(row)}</span><span>{row.current?.valid ? seconds(row.current.seconds) : 'Incomplete data'}</span>{gap(cornerDelta(row))}<ChevronRight size={14} /></button>);
   const cornerGap = corner ? deltas.get(corner.number) : null;
   const note = split?.evidence[0];
   const toggle = (name: string) => () => { setSection(section === name ? undefined : name); setPlaying(false); setGhostClock(null); };
@@ -227,7 +230,9 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
       there are no corners or ghost to compare. Showing your own telemetry along the route.</p>}
     {data.reference_config && data.config?.join() !== data.reference_config.join() && <p className="eng-notice">
       The ghost is a different car or PI: {setup(data.config)} / {setup(data.reference_config)}.</p>}
-    {data.comparison && data.finish == null && <p className="eng-notice">This attempt couldn't be lined up with the ghost over the whole route, so per-corner gaps are hidden.</p>}
+    {data.comparison && data.finish == null && <p className="eng-notice">{partial
+      ? 'Restarted before the finish, so only the corners you drove all the way through are compared with the ghost.'
+      : 'This attempt couldn\'t be lined up with the ghost over the whole route, so per-corner gaps are hidden.'}</p>}
     {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner && corner ? '' : ' single')}>
       {panels.map && <div className="analysis-map">
         <div className="analysis-map-tools">

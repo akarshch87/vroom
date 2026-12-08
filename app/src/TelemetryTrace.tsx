@@ -142,7 +142,8 @@ export function Trace({ drive, detail, time, start, end, seek, jump }: {
   const series = detail && highResolution && Math.max(start, lineStart) >= detail.start
     && Math.min(end, lineStart + lineSpan) <= detail.end ? highResolution : overview;
   const selected = useMemo(() => series.filter(channel => enabled.includes(channel.label)), [series, enabled]);
-  const hasData = series.some(channel => channel.values.length);
+  // Judge the whole drive, not the detail window: a drive can start minutes before Forza sends anything.
+  const hasData = overview.some(channel => channel.values.length);
   const inside = time >= view.start && time <= view.end;
   const scale = (end - start) / span;
   const canPan = scale > 1.001;
@@ -232,7 +233,7 @@ export function Trace({ drive, detail, time, start, end, seek, jump }: {
         const legend = Number.isFinite(current) ? number(current, channel.label === 'Slip' ? 2 : 0) + unit : '–';
         return <button key={channel.label} className={colored ? 'active slip-color slip-chip' : active ? 'active' : ''}
           style={colored ? slipStyle(current) : undefined} aria-pressed={active}
-          disabled={!channel.values.length} onClick={() => setEnabled(previous => active
+          disabled={!overview.find(item => item.label === channel.label)?.values.length} onClick={() => setEnabled(previous => active
             ? previous.filter(name => name !== channel.label) : [...previous, channel.label])}>
           <i style={{ background: channel.color }} />{channel.label}{active && <b className={colored ? 'slip-value' : ''}>{legend}</b>}
         </button>;
@@ -281,7 +282,7 @@ export function Trace({ drive, detail, time, start, end, seek, jump }: {
         <TraceLines series={selected} start={lineStart} end={lineStart + lineSpan} />
       </div>
       {inside && hasData && <div className="trace-playhead" style={{ left: relative * 100 + '%' }} />}
-      {graphEmpty && <div className="trace-empty">{!hasData ? 'No telemetry recorded' : !selected.length ? 'Choose a trace above' : 'No selected telemetry in this window'}</div>}
+      {graphEmpty && <div className="trace-empty">{!hasData ? 'No telemetry recorded' : !selected.length ? 'Choose a trace above' : 'Nothing recorded at this point of the drive'}</div>}
     </div>
     <div className="trace-axis">{Array.from({ length: 5 }, (_, i) => {
       const tick = view.start + span * i / 4;
