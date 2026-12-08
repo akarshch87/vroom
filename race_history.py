@@ -172,12 +172,41 @@ def drive_time(session, seconds):
     return (datetime.fromisoformat(session['started_at']) + timedelta(seconds=seconds)).isoformat()
 
 
+def results_screen(chunk, first_timed):
+    """Return the index of the last racing packet when a chunk ends on the results screen.
+
+    Crossing the line raises the lap counter and posts the final lap time while the lap
+    timer stops at zero; the race clock keeps running until "race again" resets it at
+    the grid. A mid-race restart never shows that stopped timer with a new lap count.
+    """
+    closing = chunk[-1]
+    if not (closing['last_lap_s'] > 0 and closing['current_lap_s'] <= 0.05
+            and closing['lap'] > chunk[first_timed]['lap']):
+        return None
+    index = len(chunk) - 1
+    while index > first_timed and chunk[index]['lap'] == closing['lap'] and chunk[index]['current_lap_s'] <= 0.05:
+        index -= 1
+    last = chunk[index]
+    if index <= first_timed or last['lap'] >= closing['lap']:
+        return None
+    if closing['current_race_time_s'] + 0.1 < last['current_race_time_s'] - last['current_lap_s'] + closing['last_lap_s']:
+        return None
+    return index
+
+
 def extract_runs(session, packets):
     """Return one attempt per observed race clock cycle, including partial restarts."""
     for chunk, following, restarted in event_chunks(packets):
         first_timed = next((i for i, p in enumerate(chunk) if p['current_race_time_s'] > 0), None)
         if first_timed is None:
             continue
+        finished_at = results_screen(chunk, first_timed)
+        finish_clock = None
+        if finished_at is not None:
+            # Drop the results-screen packets: the attempt ends at the line, not at the reset.
+            last, results = chunk[finished_at], chunk[-1]
+            finish_clock = last['current_race_time_s'] - last['current_lap_s'] + results['last_lap_s']
+            chunk, restarted = chunk[:finished_at + 1], False
         opening, closing = chunk[first_timed], chunk[-1]
         start = opening['elapsed_seconds']
         first_clock = opening['current_race_time_s']
@@ -195,9 +224,12 @@ def extract_runs(session, packets):
         for packet in chunk[first_timed:]:
             elapsed = max(elapsed, packet['current_race_time_s'] - (0 if start_seen else first_clock))
             points.append(packet_spot(packet, elapsed))
-        finish_transition = (not restarted and following is not None and following['race_position'] == 0
-                             and following['current_lap_s'] == 0 and closing['distance_m'] > 100
-                             and following['distance_m'] < 12 and packet_distance(closing, following) < 80)
+        if finish_clock is not None:
+            elapsed = max(elapsed, finish_clock - (0 if start_seen else first_clock))
+        finish_transition = finish_clock is not None or (
+            not restarted and following is not None and following['race_position'] == 0
+            and following['current_lap_s'] == 0 and closing['distance_m'] > 100
+            and following['distance_m'] < 12 and packet_distance(closing, following) < 80)
         verdict = 'Restarted' if restarted else 'Finish unconfirmed'
         run = build_run(session, points, verdict, elapsed=elapsed, car=opening['car_ordinal'], short=True)
         end = closing['elapsed_seconds']

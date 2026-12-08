@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Activity, ChevronDown, Flag, MapPin, Music2, Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
-import { clock, drivingSegmentStarts, number, indexAt, replayWindow, type Drive, type MapImage, type ReplayWindow } from './model';
+import { clock, drivingSegmentStarts, number, indexAt, replayWindow, type Drive, type MapImage, type ReplayWindow, type Sample } from './model';
 import { Cockpit, gear, interpolatedHudSample, recordedValueAt, RecordingHud, WheelDetails } from './Telemetry';
 import { Trace } from './TelemetryTrace';
 import { Recording } from './Recording';
@@ -19,6 +19,10 @@ type Props = {
   actions?: ReactNode;
   /** Race review: only the stage, transport and traces; the page around it shows the rest. */
   compact?: boolean;
+  /** Only the video and the transport: the race analysis draws its own map and traces. */
+  stageOnly?: boolean;
+  /** Reports the telemetry sample at the playhead, about ten times a second. */
+  onSample?: (sample: Sample | undefined) => void;
   onPositionChange?: (time: number) => void;
   seekRequest?: { time: number };
   route?: ReactNode | ((time: number, seek: (time: number) => void) => ReactNode);
@@ -35,7 +39,8 @@ function setMediaTime(media: HTMLVideoElement | null, relative: number) {
   }
 }
 
-export function Replay({ drive, custom, range, startAt, moments, actions, onPositionChange, seekRequest, route, hideRoute, compact }: Props) {
+export function Replay({ drive, custom, range, startAt, moments, actions, onPositionChange, seekRequest, route, hideRoute, compact: compactProp, stageOnly, onSample }: Props) {
+  const compact = compactProp || stageOnly;
   const video = useRef<HTMLVideoElement>(null);
   const offset = drive.clip?.offset ?? 0;
   const start = Math.max(0, range?.start ?? 0);
@@ -234,7 +239,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         style={{ '--progress': ((time - start) / (end - start) * 100) + '%' } as CSSProperties}
         onChange={event => seek(Number(event.target.value))} />
       <div className="song-markers" aria-hidden="true">{songs.map((entry, i) =>
-        <i key={i} style={{ left: ((entry.elapsed_seconds - start) / (end - start) * 100) + '%' }} />)}</div>
+        <i key={i} title={'Song: ' + entry.title + (entry.artist ? ' · ' + entry.artist : '')}
+          style={{ left: ((entry.elapsed_seconds - start) / (end - start) * 100) + '%' }} />)}</div>
       <div className="song-markers moment-markers">{cueGroups.map((group, i) => {
         const cue = group[0];
         const left = (cue.time - start) / (end - start) * 100;
@@ -255,6 +261,14 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         </details>;
       })}</div>
     </div>
+    {(cues.length > 0 || songs.length > 0) && <details className="timeline-key">
+      <summary aria-label="What the timeline marks mean">Key</summary>
+      <dl>
+        {cues.length > 0 && <div><dt><i className="key-diamond" /></dt><dd>A moment: race start or end, a new lap, top speed, recording start. Click to jump there.</dd></div>}
+        {cueGroups.some(group => group.length > 1) && <div><dt><i className="key-count">3</i></dt><dd>Several moments close together. The number is how many; click to pick one.</dd></div>}
+        {songs.length > 0 && <div><dt><i className="key-tick" /></dt><dd>A new song started on the radio. Hover for the title.</dd></div>}
+      </dl>
+    </details>}
     <output>{clock(time - start)} <span>/ {clock(end - start)}</span></output>
     <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
       {[0.25, 0.5, 1, 1.5, 2].map(value => <option key={value} value={value}>{value}x</option>)}
@@ -262,6 +276,9 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
   </section>;
 
   const hudSample = interpolatedHudSample(telemetry, time);
+  const tick = Math.round(time * 10);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { onSample?.(hudSample ?? sample); }, [tick, onSample]);
   const hud = <RecordingHud point={current} sample={hudSample} />;
   const momentsPanel = cues.length > 0 ? <section className="card soundtrack">
     <div className="panel-heading"><h3><Flag size={16} /> Drive moments</h3><span>{cues.length}</span></div>
@@ -271,23 +288,23 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
         <time>{clock(cue.time - start, true)}</time></button>)}
     </div>
   </section> : null;
-  const contents = { hud: <div className="hud-panel">{hud}</div>, route: map, moments: momentsPanel,
-    trace: <Trace drive={drive} detail={detailed} time={time} start={start} end={end} seek={seconds => seek(seconds, false)} jump={jump} /> };
+  const contents = { hud: <div className="hud-panel">{hud}</div>, route: stageOnly ? null : map, moments: momentsPanel,
+    trace: stageOnly ? null : <Trace drive={drive} detail={detailed} time={time} start={start} end={end} seek={seconds => seek(seconds, false)} jump={jump} /> };
   const available = (panel: Panel) => Boolean(contents[panel]);
   const placement = (panel: Panel) => !showVideo && layout[panel] === 'overlay' ? 'main' : layout[panel];
   const pinned = panelKeys.filter(panel => available(panel) && placement(panel) === 'right');
   const overlays = panelKeys.filter(panel => available(panel) && placement(panel) === 'overlay')
     .map(panel => ({ panel, content: contents[panel] }));
   const menu = <LayoutMenu layout={layout} set={place} available={available} video={showVideo} />;
-  const inlineMap = placement('route') === 'main' && map;
+  const inlineMap = !stageOnly && placement('route') === 'main' && map;
   const inlineMoments = !compact && placement('moments') === 'main' && momentsPanel;
   return <>
-    <div className="drive-tools">{actions}{menu}</div>
+    {(actions || !stageOnly) && <div className="drive-tools">{actions}{!stageOnly && menu}</div>}
     <div className={'replay-layout' + (pinned.length ? ' has-pins' : '')}>
     <div className="replay">
     {(showVideo || inlineMap) && <div className={'stage' + (!showVideo || !inlineMap ? ' map-only' : '')}>
       {showVideo && <Recording video={video} source={'vroom-media://clip/' + drive.session.id + '.mp4'}
-        visible={visibleVideo} fault={fault} ready={length > 0} offset={offset} overlays={overlays} layoutMenu={menu}
+        visible={visibleVideo} fault={fault} ready={length > 0} offset={offset} overlays={overlays} layoutMenu={menu} headerMenu={stageOnly}
         onReady={media => {
           if (!Number.isFinite(media.duration) || media.duration <= 0) { setFault(true); return; }
           setLength(media.duration);

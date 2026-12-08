@@ -35,6 +35,29 @@ class RecorderTests(unittest.TestCase):
         self.rec = Recorder(Path(self.temp.name) / 'drives.sqlite3')
         self.assertEqual(self.rec.detail(session_id)['session']['point_count'], 2)
 
+    def test_delete_removes_only_that_drive(self):
+        kept, removed = [], []
+        for bucket in (kept, removed):
+            bucket.append(self.rec.start())
+            self.rec.accept(fixture())
+            self.rec.stop()
+        gone = removed[0]
+        self.rec.set_video_offset(gone, 1.5)
+        self.rec.db.execute('CREATE TABLE IF NOT EXISTS race_names (run TEXT PRIMARY KEY, name TEXT NOT NULL)')
+        self.rec.db.execute('INSERT INTO race_names VALUES (?, ?)', (gone + '/12.000', 'Shikisai Sprint'))
+        self.rec.db.commit()
+        self.rec.delete_session(gone)
+        self.assertEqual([s['id'] for s in self.rec.sessions()], kept)
+        for table in ('points', 'telemetry_packets', 'video_offsets'):
+            self.assertEqual(self.rec.db.execute(f'SELECT COUNT(*) FROM {table} WHERE session_id=?', (gone,)).fetchone()[0], 0)
+        self.assertEqual(self.rec.db.execute('SELECT COUNT(*) FROM race_names').fetchone()[0], 0)
+        self.assertEqual(self.rec.detail(kept[0])['session']['point_count'], 1)
+        with self.assertRaises(ValueError):
+            self.rec.delete_session(gone)
+        live = self.rec.start()
+        with self.assertRaises(ValueError):
+            self.rec.delete_session(live)
+
     def test_automatic_recording_stops_after_idle_and_can_resume(self):
         self.rec.auto_record = True
         self.rec.idle_seconds = 45

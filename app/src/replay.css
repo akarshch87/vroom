@@ -208,3 +208,17 @@
   .replay-cockpit { grid-template-columns: minmax(0, 1fr); }
   .replay-cockpit .wheels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+.song-markers i[title] { pointer-events: auto; cursor: help; }
+.timeline-key { position: relative; flex: none; }
+.timeline-key summary { list-style: none; cursor: pointer; font-size: 12px; color: var(--quiet); padding: 4px 6px; border-radius: 5px; }
+.timeline-key summary::-webkit-details-marker { display: none; }
+.timeline-key summary:hover, .timeline-key[open] summary { color: #fff; background: var(--control); }
+.timeline-key dl { position: absolute; z-index: 5; right: 0; bottom: calc(100% + 8px); width: 290px; margin: 0; padding: 12px 14px; display: grid; gap: 10px;
+  background: #181a21; border: 1px solid #2c2f3a; border-radius: 8px; box-shadow: 0 6px 20px #0009; }
+.timeline-key dl > div { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
+.timeline-key dt { display: grid; place-items: center; height: 16px; }
+.timeline-key dd { margin: 0; font-size: 12px; line-height: 1.4; color: #cfd3dc; }
+.key-diamond { width: 6px; height: 6px; background: #f4bf67; transform: rotate(45deg); }
+.key-count { display: grid; place-items: center; height: 14px; min-width: 14px; border-radius: 9px; background: #f4bf67; color: #161412;
+  font: normal 750 9px/1 system-ui, sans-serif; }
+.key-tick { width: 2px; height: 8px; background: var(--secondary); }

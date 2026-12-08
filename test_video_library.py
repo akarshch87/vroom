@@ -75,6 +75,27 @@ class VideoLibraryTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.lib.playback(self.session)
 
+    def test_delete_removes_local_and_archived_video_only_for_that_drive(self):
+        root = Path(self.temp.name)
+        archive = root / 'archive'
+        archive.mkdir()
+        other = 'b' * 32
+        (archive / (self.session + '.mp4')).write_bytes(b'gone')
+        (root / (self.session + '.location.json')).write_text(json.dumps({'folder': str(archive)}))
+        (root / (self.session + '.upload.json')).write_text('[]')
+        (root / (other + '.mp4')).write_bytes(b'keep')
+        lib = VideoLibrary(root, storage=RecordingStorage(root))
+        self.assertTrue(lib.has_video(self.session))
+        lib.delete(self.session)
+        self.assertFalse(lib.has_video(self.session))
+        self.assertFalse((archive / (self.session + '.mp4')).exists())
+        self.assertEqual(sorted(path.name for path in root.iterdir() if path.is_file()), [other + '.mp4'])
+        lib.delete(self.session)  # Nothing left to remove is fine.
+        self.lib.start(self.session)
+        with self.assertRaises(ValueError):
+            self.lib.delete(self.session)
+        self.lib.stop()
+
     def test_drive_sync_retries_without_removing_unverified_video(self):
         root = Path(self.temp.name)
         mount = root / 'drive'

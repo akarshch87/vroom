@@ -15,7 +15,7 @@ from race_performance import (PACKET_FIELDS, driver_history, observations, split
 from telemetry import parse_packet
 
 
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 3
 
 
 def signature(*parts):
@@ -76,6 +76,17 @@ class Engineer:
             db.execute('INSERT OR IGNORE INTO geometry VALUES (?, ?, ?)', (key, VERSION, json.dumps(track)))
             return track
         return None
+
+    def forget(self, session_id):
+        """Drop cached analysis of a deleted drive, including any course mapped from it."""
+        prefix = session_id + '/%'
+        with closing(self.connection()) as db, db:
+            db.execute('DELETE FROM analysis WHERE run LIKE ?', (prefix,))
+            db.execute('DELETE FROM features WHERE attempt LIKE ?', (prefix,))
+            for key, payload in db.execute('SELECT id, payload FROM geometry').fetchall():
+                if str(json.loads(payload).get('source', '')).startswith(session_id + '/'):
+                    db.execute('DELETE FROM geometry WHERE id=?', (key,))
+        self.packets.cache_clear()
 
     def analyze(self, db, track, matcher, run):
         key = signature(ANALYSIS_VERSION, track['id'], run.key, run.comparable, run.end_seconds)
