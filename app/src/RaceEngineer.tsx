@@ -143,10 +143,12 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   const [span, setSpanState] = useState(() => {
     const stored = localStorage.getItem('vroom.trace-span');
     const saved = stored == null ? NaN : Number(stored);
-    return traceSpans.includes(saved) ? saved : 400;
+    return Number.isFinite(saved) && saved >= 0 ? saved : 400;
   });
   const setSpan = (next: number) => { setSpanState(next); setZoom(false); localStorage.setItem('vroom.trace-span', String(next)); };
-  const spanIndex = traceSpans.indexOf(span);
+  // − and + step to the next preset beyond the current width, which pinching can leave between presets.
+  const wider = traceSpans.find(preset => preset > span && preset > 0) ?? 0;
+  const narrower = [...traceSpans].reverse().find(preset => preset > 0 && (span === 0 || preset < span));
   const [section, setSection] = useState<string>();
   const [playing, setPlaying] = useState(false);
   const [ghostClock, setGhostClock] = useState<number | null>(null);
@@ -240,6 +242,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
             <button disabled={!data.comparison} aria-pressed={mapMode === 'delta' && !!data.comparison} onClick={() => setMapMode('delta')}>Time gap</button></div>
           <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />Ghost</>}</span>
         </div>
+        <MapKey mode={data.comparison ? mapMode : 'speed'} data={data} badges={deltas.size > 0 && [...deltas.values()].some(value => value != null)} />
         <CourseMap data={data} cursor={cursor} mode={data.comparison ? mapMode : 'speed'} size={[880, 560]} deltas={deltas}
           selected={corner?.number} select={point} marker={marker} ghostClock={null} />
       </div>}
@@ -267,10 +270,10 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
       <header><h2 className="rail-title">{data.comparison ? 'Traces · you vs ghost, by distance' : 'Traces · by distance'}</h2>
         <div className="trace-zoom">
           <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
-            onClick={() => setSpan(traceSpans[Math.min(traceSpans.length - 1, spanIndex + 1)])}>−</button>
+            onClick={() => setSpan(wider)}>−</button>
           <output>{zoom ? `Turn ${corner?.number}` : span ? `${number(span)} m` : 'Whole lap'}</output>
-          <button type="button" className="quiet" aria-label="Zoom in" disabled={!zoom && spanIndex === 0}
-            onClick={() => setSpan(zoom ? span || traceSpans[2] : traceSpans[Math.max(0, spanIndex - 1)])}>+</button>
+          <button type="button" className="quiet" aria-label="Zoom in" disabled={!zoom && narrower == null}
+            onClick={() => setSpan(zoom ? span || traceSpans[2] : narrower ?? span)}>+</button>
           <div className="eng-toggle">
             <button aria-pressed={!zoom && span > 0} onClick={() => setSpan(span || traceSpans[2])}>Follow</button>
             <button aria-pressed={!zoom && span === 0} onClick={() => setSpan(0)}>Whole lap</button>
@@ -282,8 +285,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
           onChange={() => setChannels?.(panels.channels.includes(channel) ? panels.channels.filter(item => item !== channel)
             : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
       {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
-        telemetry={telemetry} select={point} selectCorner={marker} />}
-      <p className="eng-muted">{data.comparison ? 'Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ' : ''}Click a trace to move the replay there.</p>
+        telemetry={telemetry} select={point} selectCorner={marker} setSpan={setSpan} />}
+      <p className="eng-muted">{data.comparison ? 'Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ' : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
     </section>}
     {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
@@ -313,6 +316,24 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
         {section === 'car' && <VehicleDetails data={data} reference={reference} />}</details>}
     </div>}
   </section>;
+}
+
+/** What the map's colours and corner labels mean, with the real numbers behind the ends of the scale. */
+function MapKey({ mode, data, badges }: { mode: 'speed' | 'delta'; data: Analysis; badges: boolean }) {
+  const speeds = data.current.flatMap(row => row ? [row[3]] : []);
+  const gaps = data.curve.filter((value): value is number => value != null);
+  const top = speeds.length ? Math.max(...speeds) * 2.236936 : 0;
+  const widest = Math.max(.15, ...gaps.map(Math.abs));
+  return <div className="map-key">
+    {mode === 'speed' ? <>
+      <span className="map-key-bar speed" /><span className="map-key-ends"><small>Slow</small><small>Fast · {number(top)} mph</small></span>
+      <p>Line colour is your speed, compared with your own top speed on this lap.</p>
+    </> : <>
+      <span className="map-key-bar gap" /><span className="map-key-ends"><small>Ahead {number(widest, 2)} s</small><small>Even</small><small>Behind {number(widest, 2)} s</small></span>
+      <p>Line colour is your running total against the ghost at that point: green ahead, red behind.</p>
+    </>}
+    {badges && <p>Corner labels: time gained (−, green) or lost (+, red) in that corner alone.</p>}
+  </div>;
 }
 
 const vehicleFields: [keyof Vehicle, string, (value: number) => string][] = [
