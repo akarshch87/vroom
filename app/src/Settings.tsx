@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Copy, ExternalLink, HardDrive, Radio, Video, MapPin, Music2, Monitor, Smartphone } from 'lucide-react';
-import { call, type MapImage, type RecordingStorage, type State } from './model';
+import { Bot, Copy, ExternalLink, HardDrive, Radio, Video, MapPin, Music2, Monitor, Smartphone } from 'lucide-react';
+import { call, type EngineerAi, type EngineerProvider, type MapImage, type RecordingStorage, type State } from './model';
 
 export function Settings({ state, custom, setCustom, fail }: { state: State | null; custom: MapImage | null;
   setCustom: (map: MapImage | null) => void; fail: (error: unknown) => void }) {
@@ -101,6 +101,7 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
         </div>}
       </>}
     </section>
+    <EngineerSettings fail={fail} />
     <section className="card settings-panel"><h3><Music2 size={18} /> Soundtrack</h3>
       <p>vroom logs songs reported by Windows media controls. Connect Spotify to use its playback integration.</p>
       <form className="inline-form" onSubmit={e => { e.preventDefault(); void call('spotify', client.trim()).catch(fail); }}>
@@ -136,4 +137,49 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
       </div>
     </section>
   </div>;
+}
+
+const providers: [EngineerProvider, string][] = [['auto', 'Automatic · Ollama on this PC'], ['ollama', 'Ollama'],
+  ['openai', 'OpenAI-compatible API'], ['anthropic', 'Anthropic API'], ['off', 'Off · built-in answers only']];
+
+function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
+  const [status, setStatus] = useState<EngineerAi | null>(null);
+  const [draft, setDraft] = useState({ provider: 'auto' as EngineerProvider, model: '', base_url: '', api_key: '' });
+  const [busy, setBusy] = useState(false);
+  const load = (value: EngineerAi) => {
+    setStatus(value);
+    setDraft({ provider: value.settings.provider, model: value.settings.model, base_url: value.settings.base_url, api_key: '' });
+  };
+  useEffect(() => { void call<EngineerAi>('engineerAi', true).then(load).catch(fail); }, []);
+  async function run(method: string, ...args: unknown[]) {
+    setBusy(true);
+    try { load(await call<EngineerAi>(method, ...args)); } catch (error) { fail(error); } finally { setBusy(false); }
+  }
+  const cloud = draft.provider === 'openai' || draft.provider === 'anthropic';
+  const local = draft.provider === 'auto' || draft.provider === 'ollama';
+  const changed = status && (draft.provider !== status.settings.provider || draft.model !== status.settings.model
+    || draft.base_url !== status.settings.base_url || draft.api_key !== '');
+  return <section className="card settings-panel"><h3><Bot size={18} /> Race engineer AI</h3>
+    <p>Answers questions about your races. vroom measures every number itself; the AI only explains them.</p>
+    <form className="engineer-ai-form" onSubmit={event => {
+      event.preventDefault();
+      void run('engineerAiSet', { ...draft, api_key: cloud ? (draft.api_key || null) : '' });
+    }}>
+      <label>Model source<select value={draft.provider} onChange={e => setDraft({ ...draft, provider: e.target.value as EngineerProvider, api_key: '' })}>
+        {providers.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      {draft.provider !== 'off' && <label>Model<input value={draft.model} list="engineer-models" autoComplete="off" spellCheck={false}
+        placeholder={local ? `Automatic${status?.suggested ? ` · ${status.suggested} recommended` : ''}` : draft.provider === 'anthropic' ? 'claude-haiku-5-5' : 'Model name'}
+        onChange={e => setDraft({ ...draft, model: e.target.value })} /></label>}
+      <datalist id="engineer-models">{status?.installed.map(name => <option key={name} value={name} />)}</datalist>
+      {(draft.provider === 'ollama' || draft.provider === 'openai') && <label>Address<input value={draft.base_url} spellCheck={false}
+        placeholder={draft.provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1'} onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>}
+      {cloud && <label>API key<input type="password" value={draft.api_key} autoComplete="off"
+        placeholder={status?.settings.has_key && status.settings.provider === draft.provider ? 'Saved on this PC' : 'Paste your key'}
+        onChange={e => setDraft({ ...draft, api_key: e.target.value })} /></label>}
+      <div className="inline-form"><button disabled={busy || !changed}>Save</button>
+        <button type="button" disabled={busy} onClick={() => void run('engineerAi', true)}>{busy ? 'Checking…' : 'Check again'}</button></div>
+    </form>
+    {status && <p role="status" className={status.active ? '' : 'warning'}>{status.active ? `Using ${status.model}.` : status.message}</p>}
+    {cloud && <p>Your key stays in this PC's vroom data folder. Questions and race measurements are sent to the provider; video and raw telemetry are not.</p>}
+  </section>;
 }

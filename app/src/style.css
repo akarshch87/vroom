@@ -249,6 +249,9 @@ h3 svg { color: var(--secondary); }
 .settings-row { display: flex; align-items: center; gap: 9px; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
 .settings-row div { display: grid; gap: 3px; }
 .settings-row b { display: flex; align-items: center; gap: 7px; }
+.engineer-ai-form { display: grid; gap: 8px; }
+.engineer-ai-form label { display: grid; gap: 4px; color: var(--quiet); font-size: 12px; }
+.engineer-ai-form input, .engineer-ai-form select { min-width: 0; }
 .settings-row span { display: block; font-size: 12px; }
 .settings-row input[type=number] { width: 75px; }
 .map-bounds label { display: grid; gap: 4px; font-size: 12px; }

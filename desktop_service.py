@@ -19,7 +19,8 @@ from instance import InstanceLock
 from memories import Memories
 from music import MusicMonitor
 from phone_view import PhoneView
-from race_engineer import Engineer, answer, configured_model, unknown_groups
+from engineer_ai import EngineerAI
+from race_engineer import Engineer, unknown_groups
 from race_export import export_ghost
 from race_history import RaceHistory, compatible_references, corner_comparison, input_share, sector_comparison
 from recorder import Recorder, listen
@@ -32,7 +33,10 @@ from video_library import VideoLibrary, find_ffmpeg
 
 DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
 OVERVIEW_SAMPLES = 60000
-ENGINEER_METHODS = frozenset(('raceEngineer', 'raceEngineerAsk'))
+ENGINEER_METHODS = frozenset(('raceEngineer',))
+# Language model calls can take many seconds. They get their own thread so reviews stay responsive,
+# and neither thread touches UDP ingestion, which runs on the recorder's receiver thread.
+AI_METHODS = frozenset(('raceEngineerAsk', 'engineerAi'))
 OUTPUT_LOCK = threading.Lock()
 MAX_REPLAY_WINDOW = 100
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
@@ -59,6 +63,8 @@ class DesktopService:
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder)
         self.engineer = Engineer(directory)
+        self.engineer_ai = EngineerAI(directory)
+        self.review_lock = threading.Lock()
         self.last_review = None
         self.maps = ReplayMap(self.recorder)
         self.cancel = threading.Event()
@@ -327,12 +333,13 @@ class DesktopService:
             raise ValueError('Choose a compatible recorded attempt.')
         train = self.recorder.session_id is None
         key = (run, tuple(alternatives), reference, scope, train)
-        if self.last_review is None or self.last_review[0] != key:
-            self.last_review = key, self.engineer.review(run, alternatives, reference, scope, allow_training=train)
-        return self.last_review[1]
+        with self.review_lock:
+            if self.last_review is None or self.last_review[0] != key:
+                self.last_review = key, self.engineer.review(run, alternatives, reference, scope, allow_training=train)
+            return self.last_review[1]
 
-    def race_engineer_ask(self, attempt, reference, scope, question):
-        return answer(self.race_engineer(attempt, reference, scope), question, configured_model())
+    def race_engineer_ask(self, attempt, reference, scope, question, history=None):
+        return self.engineer_ai.ask(self.race_engineer(attempt, reference, scope), question, history or [])
 
     def comparison_pair(self, attempt, reference):
         run, alternatives = self.race_references(attempt)
@@ -502,6 +509,8 @@ class DesktopService:
             'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive, 'driveWindow': self.replay_window,
             'record': self.record, 'video': self.toggle_video, 'races': self.races, 'compare': self.compare,
             'raceEngineer': self.race_engineer, 'raceEngineerAsk': self.race_engineer_ask,
+            'engineerAi': lambda refresh=False: self.engineer_ai.status(bool(refresh)),
+            'engineerAiSet': self.engineer_ai.save,
             'telemetry': lambda key, seconds: self.recorder.telemetry_at(drive_id(key), float(seconds)),
             'memory': lambda key, changes: self.memories.save(drive_id(key), **changes),
             'sync': lambda key, seconds: self.recorder.set_video_offset(drive_id(key), float(seconds)),
@@ -570,6 +579,7 @@ def main():
         return
     service = None
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='race-engineer')
+    ai_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='race-engineer-ai')
     try:
         service = DesktopService(args.data_dir, args.port)
         send({'ready': True})
@@ -581,6 +591,8 @@ def main():
                     break
                 if request['method'] in ENGINEER_METHODS:
                     worker.submit(reply, service, request)
+                elif request['method'] in AI_METHODS:
+                    ai_worker.submit(reply, service, request)
                 else:
                     reply(service, request)
             except Exception as error:
@@ -588,6 +600,7 @@ def main():
                       'error': str(error) or error.__class__.__name__})
     finally:
         try:
+            ai_worker.shutdown(wait=False, cancel_futures=True)
             worker.shutdown(wait=True, cancel_futures=True)
             if service:
                 service.close()

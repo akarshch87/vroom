@@ -3,9 +3,7 @@ from bisect import bisect_left, bisect_right
 from contextlib import closing
 from functools import lru_cache
 from hashlib import sha256
-from http.client import HTTPConnection, HTTPException
 import json
-import os
 import re
 import sqlite3
 from dataclasses import replace
@@ -203,37 +201,13 @@ def choose_topic(question):
     return 'help', None
 
 
-def ollama_topic(question, corner_count, model):
-    """Optional localhost intent classification. Numeric claims are rendered locally."""
-    schema = {'type': 'object', 'properties': {'topic': {'enum': ['ideal', 'history', 'gains', 'telemetry', 'losses', 'corner', 'help']},
-              'corner': {'type': ['integer', 'null']}}, 'required': ['topic', 'corner'], 'additionalProperties': False}
-    http = HTTPConnection('127.0.0.1', 11434, timeout=8)
-    try:
-        prompt = f'Classify a racing analysis question for a route with {corner_count} turns. Return a topic and corner number if requested.'
-        payload = dict(model=model, stream=False, format=schema, messages=[dict(role='system', content=prompt),
-                       dict(role='user', content=question)], options={'temperature': 0, 'num_predict': 70})
-        http.request('POST', '/api/chat', json.dumps(payload), {'Content-Type': 'application/json'})
-        response = http.getresponse()
-        if response.status != 200:
-            return None
-        result = json.loads(json.loads(response.read(32768))['message']['content'])
-        topic, corner = result['topic'], result['corner']
-        if topic in schema['properties']['topic']['enum'] and (topic != 'corner' or type(corner) is int and 1 <= corner <= corner_count):
-            return topic, corner
-    except (OSError, HTTPException, ValueError, KeyError, TypeError):
-        return None
-    finally:
-        http.close()
-    return None
-
-
-def answer(review, question, model=None):
+def answer(review, question):
+    """Deterministic debrief. Used on the Overview and whenever no AI model is available."""
     if review.get('status'):
         return dict(text=review['status'], evidence=[], provider='On-device')
     if not isinstance(question, str) or len(question) > 500:
         raise ValueError('Enter a question up to 500 characters.')
-    local = model and question.strip() and ollama_topic(question, len(review['track']['corners']), model)
-    topic, number = local or choose_topic(question)
+    topic, number = choose_topic(question)
     rows = [s for s in review['splits'] if s['current'] and s['current']['valid']]
     comparison = [row for row in rows if row['delta'] is not None]
     selected = []
@@ -300,8 +274,5 @@ def answer(review, question, model=None):
                 if previous and previous['valid'] and previous[metric] is not None:
                     text += f", compared with {previous[metric]:.2f}{suffix} in the reference"
                 text += '.'
-    return dict(text=text, evidence=evidence, provider='Ollama + measured telemetry' if local else 'On-device')
+    return dict(text=text, evidence=evidence, provider='Built-in answers')
 
-
-def configured_model():
-    return os.environ.get('VROOM_OLLAMA_MODEL', '').strip() or None

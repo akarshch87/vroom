@@ -164,8 +164,7 @@ class PersistenceTests(unittest.TestCase):
                 self.assertIn(item['time'], [row['current']['start'] for row in result['splits']])
             self.assertTrue(answer(result, 'Where did I lose time?')['evidence'])
             self.assertIn('aligned attempts', answer(result, 'How have I improved?')['text'])
-            with patch('race_engineer.ollama_topic', return_value=('corner', 1)):
-                report = answer(result, 'Explain this corner', 'mock')
+            report = answer(result, 'Explain turn 1')
             row = next(row for row in result['splits'] if row['corner'] == 1)
             self.assertIn(f"{row['delta']:+.2f} s", report['text'])
             self.assertEqual(result['models']['status'], 'insufficient data')
