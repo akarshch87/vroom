@@ -89,17 +89,21 @@ function Meter({ label, value, hue, center = false }: { label: string; value?: n
   </div>;
 }
 
-export function Cockpit({ sample, point, trail = [], showSlip = false }: {
+export function Cockpit({ sample, point, trail = [], showSlip = false, show }: {
   sample?: Sample | null; point?: Point; trail?: Sample[]; showSlip?: boolean;
+  /** Which of the three cards to draw; the row re-flows to fit what's left. */
+  show?: ('engine' | 'inputs' | 'grip')[];
 }) {
+  const visible = (card: 'engine' | 'inputs' | 'grip') => !show || show.includes(card);
+  if (show && !show.length) return null;
   const id = useId();
   const rpm = sample?.rpm;
   const ratio = rpm == null ? 0 : clamp(rpm / (sample?.rpm_max || 9000));
   const speed = point?.speed_mph ?? (sample?.speed_mps == null ? undefined : sample.speed_mps * 2.236936);
   const value = (field: string, listPoint?: number) => (sample?.[field] ?? listPoint) == null
     ? undefined : (sample?.[field] ?? listPoint ?? 0) / 2.55;
-  return <div className="cockpit">
-    <section className="card gauge-card">
+  return <div className={'cockpit' + (show ? ' cockpit-fit' : '')}>
+    {visible('engine') && <section className="card gauge-card">
       <h3><Gauge size={17} /> Engine</h3>
       <div className="shift-strip" aria-label="Shift lights">{Array.from({ length: 12 }, (_, i) =>
         <i key={i} style={{ '--lamp': i > 9 ? '#fb7787' : i > 6 ? '#f3c468' : '#dafa77' } as React.CSSProperties}
@@ -114,8 +118,8 @@ export function Cockpit({ sample, point, trail = [], showSlip = false }: {
         <div><strong>{number(speed)}</strong><span>MPH</span><b>{gear(sample?.gear ?? point?.gear)}</b><span>GEAR</span></div>
       </div>
       <div className="gauge-rpm">{number(rpm)} <span>RPM</span></div>
-    </section>
-    <section className="card controls-card">
+    </section>}
+    {visible('inputs') && <section className="card controls-card">
       <h3>Driver inputs</h3>
       <Meter label="Throttle" value={value('throttle', point?.throttle)} hue="#dafa77" />
       <Meter label="Brake" value={value('brake', point?.brake)} hue="#fb7787" />
@@ -123,8 +127,8 @@ export function Cockpit({ sample, point, trail = [], showSlip = false }: {
       <Meter label="Steering" center value={sample?.steering == null ? undefined : sample.steering / 1.27} hue="#6de1c3" />
       <div className="mini-metrics"><span>Power <b>{number(sample && sample.power_w / 745.7)} hp</b></span>
         <span>Torque <b>{number(sample?.torque_nm)} Nm</b></span></div>
-    </section>
-    <section className="card grip-card">
+    </section>}
+    {visible('grip') && <section className="card grip-card">
       <h3>G-force</h3>
       <svg viewBox="0 0 140 140" role="img" aria-label="Friction circle and recent G-force trail">
         <circle cx="70" cy="70" r="58" /><circle cx="70" cy="70" r="29" />
@@ -138,7 +142,7 @@ export function Cockpit({ sample, point, trail = [], showSlip = false }: {
       </svg>
       <div className="gauge-rpm">{number(sample && Math.hypot(sample.acceleration_x_mps2, sample.acceleration_z_mps2) / 9.80665, 2)} <span>G</span></div>
       {showSlip && <SlipTiles sample={sample} />}
-    </section>
+    </section>}
   </div>;
 }
 

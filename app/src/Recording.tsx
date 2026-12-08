@@ -17,12 +17,13 @@ type Props = {
   offset: number;
   overlays: { panel: Panel; content: React.ReactNode }[];
   layoutMenu: React.ReactNode;
+  headerMenu?: boolean;
   onReady: (media: HTMLVideoElement) => void;
   onFault: () => void;
   transport: React.ReactNode;
 };
 
-export function Recording({ video, source, visible, fault, ready, offset, overlays, layoutMenu, onReady, onFault, transport }: Props) {
+export function Recording({ video, source, visible, fault, ready, offset, overlays, layoutMenu, headerMenu, onReady, onFault, transport }: Props) {
   const shell = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; x: number; y: number; view: View } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -99,6 +100,7 @@ export function Recording({ video, source, visible, fault, ready, offset, overla
 
   return <section className="card stage-card recording-card">
     <header className="panel-heading"><h3><Film size={16} /> Gameplay</h3>
+      {headerMenu && !fullscreen && layoutMenu}
     </header>
     <div ref={shell} className={'video-shell recording-shell' + (dragging ? ' dragging' : '')}
       data-zoomed={visible && view.scale > 1} tabIndex={0} aria-label="Gameplay recording"

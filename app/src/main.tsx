@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, X } from 'lucide-react';
+import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, Trash2, X } from 'lucide-react';
 import { Replay } from './Replay';
-import { Cockpit } from './Telemetry';
+import { Cockpit, WheelDetails } from './Telemetry';
+import { LiveMenu, LiveStatGrid, useLiveLayout } from './LiveStats';
 import { Races } from './Races';
 import { Settings } from './Settings';
 import { call, clock, date, delta, displayName, drivingTime, number, raceDate, raceStatus,
@@ -52,6 +53,23 @@ function DriveSettings({ drive, close, update, fail, toRaces, candidates }: { dr
   const [catalog, setCatalog] = useState<RaceCourse[]>();
   const [candidate, setCandidate] = useState('');
   const [course, setCourse] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const remove = () => {
+    setBusy(true);
+    void call('deleteDrive', drive.session.id).then(async () => { close(); await update(); })
+      .catch(fail).finally(() => setBusy(false));
+  };
+  if (confirming) return <Modal title="Delete this drive?" close={close}>
+    <div className="dialog-form delete-confirm">
+      <p><b>{drive.name || date(drive.session.started_at)}</b> · {clock(drive.session.duration_seconds)}</p>
+      <p>This permanently deletes its telemetry and race attempts{drive.clip ? ', and its video, including the copy in your recordings folder' : ''}.
+        It can't be undone.</p>
+      <div className="dialog-actions">
+        <button type="button" disabled={busy} onClick={() => setConfirming(false)}>Keep drive</button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}><Trash2 size={16} /> {busy ? 'Deleting…' : 'Delete forever'}</button>
+      </div>
+    </div>
+  </Modal>;
   const openAssignment = () => {
     setBusy(true);
     void call<RaceCourse[]>('raceCatalog').then(items => {
@@ -99,6 +117,7 @@ function DriveSettings({ drive, close, update, fail, toRaces, candidates }: { dr
           <button type="button" disabled={busy || !candidate || !course} onClick={linkRace}>Link attempt</button></div>
       </fieldset>}
       <div className="dialog-actions">
+        <button type="button" className="danger-quiet" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={16} /> Delete drive</button>
         {!catalog && !!candidates.length && <button type="button" disabled={busy} onClick={openAssignment}><Flag size={16} /> Identify race</button>}
         <button className="primary" disabled={busy}>Save drive</button>
       </div>
@@ -159,6 +178,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
   const reference = useRef<{ run?: LapReference; index: number; last: number }>({ index: 0, last: 0 });
   const [history, setHistory] = useState<LapReference[]>([]);
   const [pace, setPace] = useState<number | null>(null);
+  const [layout, setLayout] = useLiveLayout();
   const point = state?.latest;
   useEffect(() => {
     let active = true;
@@ -193,10 +213,16 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
     match.index = index;
     setPace(closest < 45 ? lap - (path[index].race_time ?? path[index].t - path[0].t) : null);
   }, [point, history]);
+  const cockpit = layout.panels.filter((panel): panel is 'engine' | 'inputs' | 'grip' => panel === 'engine' || panel === 'inputs' || panel === 'grip');
   return <div className="live-page">
-    {!state?.receiving && <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div>}
-    <Cockpit sample={point} trail={trail} showSlip />
-    {state?.receiving && <section className="card pace-card">
+    <div className="live-head">
+      {!state?.receiving ? <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div> : <span />}
+      <LiveMenu layout={layout} set={setLayout} />
+    </div>
+    <Cockpit sample={point} trail={trail} showSlip show={cockpit} />
+    <LiveStatGrid sample={point} layout={layout} set={setLayout} />
+    {layout.panels.includes('tires') && <WheelDetails current={point ?? undefined} />}
+    {state?.receiving && layout.panels.includes('pace') && <section className="card pace-card">
       <div><h3>Best lap delta</h3><span className="muted">{reference.current.run?.car_name || 'Same car and route'}</span></div>
       <div className="pace-track">{pace !== null && <i style={{
         left: (pace < 0 ? 50 - Math.min(Math.abs(pace) * 12, 50) : 50) + '%',

@@ -139,6 +139,17 @@ class VideoLibrary:
     def local_clip_path(self, session_id):
         return self._nonempty(self._session_path(session_id))
 
+    def delete(self, session_id):
+        """Remove a drive's video, wherever it was saved, and its bookkeeping files."""
+        local = self._session_path(session_id)
+        with self._lock:
+            if self._capture_path == local:
+                raise ValueError("Stop the video recording before deleting this drive")
+            archived = self.storage.archived_path(local) if self.storage else None
+            for path in (archived, local, local.with_suffix('.upload.json'), local.with_suffix('.location.json')):
+                if path is not None:
+                    path.unlink(missing_ok=True)
+
     def archive(self, session_id, path, *, estimated_offset=None, cancel=None, progress=lambda *args: None):
         """Transfer a newly finalized recording to its configured folder."""
         if self.storage and self._session_path(session_id) == path:

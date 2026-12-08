@@ -9,6 +9,10 @@ VERSION = 2
 STEP = 4.0
 CELL = 32.0
 GAP = 0.75
+# Grid slots differ between entries: "race again" can place the car well ahead of (or behind)
+# where the course was first mapped, so the first match may lie this far along the route.
+GRID = 150.0
+GRID_CLOCK = 12.0
 
 
 def lerp(a, b, weight):
@@ -149,7 +153,7 @@ class TrackMatcher:
             expected = progress + movement
             missed = min(160., missed + min(movement, 120.))
             movement = 0.
-            ceiling = progress + 10. + 1.65 * missed if matched else 18.
+            ceiling = progress + 10. + 1.65 * missed if matched else GRID
             best = None
             for i in self.candidates((x, z)):
                 if self.distance[i] > ceiling or self.distance[i + 1] < progress - 5:
@@ -186,9 +190,12 @@ class TrackMatcher:
             return dict(points=[], valid=False, coverage=0., gaps=[])
         first, last = matched[0], matched[-1]
         coverage = (last[0] - first[0]) / length
-        first_ok = first[0] <= 12 and first[1] == 0
+        # Snap to the line only when the attempt began where the course was mapped; another
+        # grid slot still counts as a proper start when it joins the route straight away.
+        snap = first[0] <= 12 and first[1] == 0
+        first_ok = snap or (first[0] <= GRID and samples[first[1]].get('clock', 0) <= GRID_CLOCK)
         last_ok = length - last[0] <= min(16., length * .025) and last[1] >= len(samples) - 2
-        if first_ok:
+        if snap:
             matched[0] = (0., first[1], first[2])
         if last_ok:
             matched[-1] = (length, last[1], last[2])
@@ -214,7 +221,7 @@ class TrackMatcher:
             point['gear'] = (before if weight < .5 else after).get('gear')
             point['line_error'] = lerp(ae, be, weight)
             points.append(point)
-        if first_ok:
+        if snap:
             points[0]['clock'] = 0.
         if last_ok:
             points[-1]['clock'] = elapsed
