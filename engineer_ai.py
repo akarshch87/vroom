@@ -47,6 +47,7 @@ Rules:
 - Forza only reports what is listed in the tools. Do not mention tire wear, fuel, weather, track names or opponents unless a tool reports them.
 - Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "TN" (for example T3) and straights as "SN" (for example S2), exactly as the tools name them.
 - Say "gained" or "faster" only for a negative delta and "lost" or "slower" only for a positive one. Put each gap in the same sentence as the turn it belongs to.
+- Be specific: name the turns and give their numbers. For "how did I improve" questions, call turn_progress and name the turns that changed most, not just the overall time.
 - If the data cannot answer the question, say what is missing (for example, choose a reference attempt)."""
 
 
@@ -160,6 +161,10 @@ class Toolbox:
          {'turn': {'type': 'integer', 'minimum': 1}}),
         ('theoretical_best', 'Best recorded time, raw sum of best sectors, and the compatible synthetic ghost time with which attempts each sector came from.', {}),
         ('driver_history', 'Progress on this route by car setup (first, latest, best times) and recurring telemetry patterns across attempts.', {}),
+        ('turn_progress', 'How you improved turn by turn across your runs in this car setup. compare="first_vs_best" (your first run vs your fastest), '
+         '"first_vs_latest", or "early_vs_recent" (median of your earliest third of runs vs your most recent third). Turns sorted by biggest gain first; '
+         'negative delta_s means faster now. Use this for any "how did I improve / where did I get faster" question.',
+         {'compare': {'type': 'string', 'enum': ['first_vs_best', 'first_vs_latest', 'early_vs_recent']}}),
         ('driving_models', 'Status and holdout validation of the local per-corner time model, model expectations for this attempt, and anomalous corners.', {}),
     ]
 
@@ -250,7 +255,24 @@ class Toolbox:
             dict(setup=_setup(item['config']), current_setup=item['config'] == current, attempts=item['count'],
                  best_s=_round(item['best'], 3), first_s=_round(item['first'], 3), latest_s=_round(item['latest'], 3))
             for item in profile['trends']], recurring_patterns=[
-            dict(pattern=item['label'], split_comparisons=item['occurrences']) for item in profile['patterns']])
+            dict(pattern=item['label'] + ' than your fastest run through that turn', turn_count=item['occurrences'],
+                 turns=[dict(turn=t['corner'], slower_runs_showing_it=t['runs'], slower_runs=t['slower']) for t in item.get('turns', [])])
+            for item in profile['patterns']])
+
+    def tool_turn_progress(self, compare='first_vs_best'):
+        progress = self.review['profile'].get('progress')
+        if not progress:
+            return dict(error='Needs at least two clean runs in this car setup.')
+        field, before, after = {'first_vs_best': ('first_to_best_s', 'first_s', 'best_run_s'),
+                                'first_vs_latest': ('first_to_latest_s', 'first_s', 'latest_s'),
+                                'early_vs_recent': ('early_to_recent_s', 'early_median_s', 'recent_median_s')}[compare]
+        rows = sorted((t for t in progress['turns'] if t[field] is not None), key=lambda t: t[field])
+        return dict(compare=compare, runs_compared=progress['runs'], runs_in_each_third=progress['runs_per_third'] if compare == 'early_vs_recent' else None,
+                    first_run_time=_clock(progress['first_run']['time_s']), best_run_time=_clock(progress['best_run']['time_s']),
+                    latest_run_time=_clock(progress['latest_run']['time_s']),
+                    turns=[dict(split=f"T{t['turn']}", before_s=_round(t[before], 2), after_s=_round(t[after], 2), delta_s=_round(t[field], 2),
+                                direction='faster' if t[field] < 0 else 'slower' if t[field] > 0 else 'same') for t in rows],
+                    faster_turns=sum(1 for t in rows if t[field] < 0), slower_turns=sum(1 for t in rows if t[field] > 0))
 
     def tool_driving_models(self):
         models = self.review['models']

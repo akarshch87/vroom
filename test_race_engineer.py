@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, locked, split_measurements, stitched, theoretical, timing_rows, vehicle_stats
+from race_performance import PACKET_FIELDS, locked, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -151,6 +151,21 @@ class TheoryTests(unittest.TestCase):
         self.assertEqual((result['raw'], result['estimate'], result['best']), (4, 5, 6))
         self.assertEqual([s['key'] for s in result['sectors']], ['a', 'c'])
         self.assertEqual([p[0] for p in result['ghost']], [0, 2, 5])
+
+    def test_turn_progress_and_vroomie_tool(self):
+        runs = [self.attempt(key, [30, 30, 30], times, [1, 2, 750]) for key, times in (('a', [4, 5]), ('b', [3, 5.2]), ('c', [3.5, 4.4]))]
+        for i, attempt in enumerate(runs):
+            attempt['date'] = f'2026-01-0{i + 1}'
+        track = dict(sectors=[dict(corner=1), dict(corner=2)])
+        progress = turn_progress(runs, track, [1, 2, 750])
+        self.assertEqual(progress['runs'], 3)
+        t1, t2 = progress['turns']
+        self.assertEqual((t1['first_s'], t1['best_run_s'], t1['first_to_best_s']), (4, 3.5, -.5))  # best run overall is c
+        self.assertEqual(t2['first_to_latest_s'], -.6)
+        from engineer_ai import Toolbox
+        result = Toolbox(dict(splits=[], profile=dict(progress=progress))).call('turn_progress', {'compare': 'first_vs_latest'})
+        self.assertEqual([row['split'] for row in result['turns']], ['T2', 'T1'])
+        self.assertEqual(result['faster_turns'], 2)
 
     def test_stitched_lap_joins_the_chosen_parts(self):
         a = self.attempt('a', [30, 30, 30], [2, 5], [1, 2, 750])

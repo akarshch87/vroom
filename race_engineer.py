@@ -11,7 +11,7 @@ from dataclasses import replace
 from race_geometry import VERSION, TrackMatcher, geometry
 from race_history import same_course
 from race_models import MIN_RUNS, MODEL_VERSION, extract_features, outliers, predict, train
-from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, stitched, theoretical, timing_rows, vehicle_stats)
+from race_performance import (PACKET_FIELDS, driver_history, turn_progress, observations, split_measurements, stitched, theoretical, timing_rows, vehicle_stats)
 from telemetry import parse_packet
 
 
@@ -168,7 +168,8 @@ class Engineer:
             valid = current['valid'] and baseline and baseline['valid']
             finish = current['elapsed'] - baseline['elapsed'] if valid else None
             residual = finish - sum(s['delta'] for s in splits if s['delta'] is not None) if finish is not None else None
-            profile = driver_history(analyses)
+            profile = driver_history(analyses, track)
+            profile['progress'] = turn_progress(analyses, track, current['config'])
             models = self.models(db, track, analyses, current, allow_training)
         active = current['route']
         previous = baseline['route'] if baseline else []
@@ -286,9 +287,16 @@ def answer(review, question):
         trend = next((item for item in profile['trends'] if item['config'] == review['config']), None)
         text = (f"This setup has {trend['count']} aligned attempts. First to latest: {trend['first']:.2f} s to {trend['latest']:.2f} s."
                 if trend else f"{profile['count']} aligned finishes for this route.")
+        progress = profile.get('progress')
+        gains = sorted((t for t in (progress or {}).get('turns', []) if t['first_to_best_s'] is not None and t['first_to_best_s'] < -.02),
+                       key=lambda t: t['first_to_best_s'])[:4]
+        if gains:
+            text += ' Biggest gains from your first run to your best: ' + ', '.join(
+                f"T{t['turn']} {t['first_to_best_s']:+.2f} s" for t in gains) + '.'
         if profile['patterns']:
             pattern = profile['patterns'][0]
-            text += f" {pattern['label']} appeared in {pattern['occurrences']} split comparisons."
+            turns = ', '.join(f"T{turn['corner']}" for turn in pattern.get('turns', [])[:6])
+            text += f" Habit: {pattern['label'].lower()} than your fastest run, at {pattern['occurrences']} turns ({turns})."
         else:
             text += ' More comparable attempts are needed to identify a recurring pattern.'
     elif topic == 'ideal':

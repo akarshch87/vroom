@@ -249,23 +249,61 @@ def stitched(analyses, ideal, current):
                 route=route, splits=splits, bounds=current['bounds'], coverage=1., valid=True, vehicle=None)
 
 
-def driver_history(attempts):
+def turn_progress(attempts, track, config):
+    """How each turn's time changed across your runs in one car setup: first vs best, first vs latest,
+    and your earliest third of runs vs your most recent third (medians). Clean, aligned runs only."""
+    runs = sorted((a for a in attempts if a['valid'] and a['config'] == config), key=lambda a: a['date'])
+    if len(runs) < 2:
+        return None
+    best = min(runs, key=lambda a: a['elapsed'])
+    third = max(1, len(runs) // 3)
+    def seconds(attempt, i):
+        split = attempt['splits'][i]
+        return split['seconds'] if split and split['valid'] and not split.get('collision') else None
+    def middle(values):
+        values = sorted(v for v in values if v is not None)
+        return values[len(values) // 2] if values else None
+    turns = []
+    for i, sector in enumerate(track['sectors']):
+        if not sector['corner']:
+            continue
+        first, latest, fastest = seconds(runs[0], i), seconds(runs[-1], i), seconds(best, i)
+        early, recent = middle(seconds(a, i) for a in runs[:third]), middle(seconds(a, i) for a in runs[-third:])
+        change = lambda a, b: round(b - a, 3) if a is not None and b is not None else None
+        turns.append(dict(turn=sector['corner'], first_s=first, best_run_s=fastest, latest_s=latest, early_median_s=early, recent_median_s=recent,
+                          first_to_best_s=change(first, fastest), first_to_latest_s=change(first, latest), early_to_recent_s=change(early, recent)))
+    return dict(runs=len(runs), runs_per_third=third, first_run=dict(date=runs[0]['date'], time_s=runs[0]['elapsed']),
+                best_run=dict(date=best['date'], time_s=best['elapsed']), latest_run=dict(date=runs[-1]['date'], time_s=runs[-1]['elapsed']),
+                turns=turns)
+
+
+def driver_history(attempts, track=None):
     valid = sorted((a for a in attempts if a['valid']), key=lambda a: a['date'])
     cohorts = {}
     for attempt in valid:
         cohorts.setdefault(tuple(attempt['config']), []).append(attempt)
     trends = [dict(config=list(config), count=len(runs), best=min(a['elapsed'] for a in runs),
                    first=runs[0]['elapsed'], latest=runs[-1]['elapsed']) for config, runs in cohorts.items()]
-    repeated = Counter()
+    # A habit: at a turn, most of your slower runs differ from your fastest run there in the same way.
+    sectors = track['sectors'] if track else None
+    habits = {}
     for runs in cohorts.values():
         if len(runs) < 3:
             continue
-        for splits in zip(*(run['splits'] for run in runs)):
-            if any(s is None or not s['valid'] for s in splits):
+        for i, splits in enumerate(zip(*(run['splits'] for run in runs))):
+            corner = sectors[i]['corner'] if sectors else None
+            if sectors and not corner:
+                continue  # straights aren't turns
+            clean = [s for s in splits if s is not None and s['valid'] and not s.get('collision')]
+            if len(clean) < 3:
                 continue
-            best = min(splits, key=lambda split: split['seconds'])
-            for key, count in Counter(note['label'] for split in splits if split['seconds'] - best['seconds'] > .08
-                                      for note in clues(split, best)).items():
-                repeated[key] += count
-    return dict(count=len(valid), trends=trends, patterns=[dict(label=key, occurrences=value)
-                for key, value in repeated.most_common() if value >= 2])
+            best = min(clean, key=lambda split: split['seconds'])
+            slower = [s for s in clean if s['seconds'] - best['seconds'] > .08]
+            if len(slower) < 2:
+                continue
+            for key, hits in Counter(note['label'] for split in slower for note in {n['label']: n for n in clues(split, best)}.values()).items():
+                if hits * 2 >= len(slower):
+                    habits.setdefault(key, []).append(dict(corner=corner if corner else i + 1, runs=hits, slower=len(slower)))
+    patterns = sorted((dict(label=key, occurrences=len(turns), turns=turns) for key, turns in habits.items()),
+                      key=lambda item: -item['occurrences'])
+    return dict(count=len(valid), trends=trends, patterns=patterns, corners=len([s for s in (sectors or []) if s['corner']]))

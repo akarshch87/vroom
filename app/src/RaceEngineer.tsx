@@ -28,7 +28,7 @@ export type Analysis = { status: null; track: { route: [number, number][]; dista
   splits: Split[]; debrief: Report; ideal: { raw: number; estimate: number | null; best: number; eligible: number;
     ghost: [number, number, number, number][]; sectors: Source[]; raw_sectors: Source[] } | null;
   profile: { trends: { config: Setup; count: number; best: number; first: number; latest: number }[];
-    patterns: { label: string; occurrences: number }[] };
+    patterns: { label: string; occurrences: number; turns?: { corner: number; runs: number; slower: number }[] }[]; corners?: number };
   models: { version: number; status: string; rows: number; runs: number; available: number; needed_runs?: number;
     validation: { count: number; model: { mae: number; rmse: number }; baseline: { mae: number; rmse: number } } | null;
     clusters: { score: number; clusters: { label: string; count: number }[] } | null;
@@ -410,7 +410,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
                   <span>{[numbered != null ? `Run ${numbered}` : null, car, setup(source.config)].filter(Boolean).join(' · ')}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
               })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</div></div>}</details>
       <details open={section === 'profile'}><summary onClick={event => { event.preventDefault(); toggle('profile')(); }}>
-        <span>Driver profile</span><small>Are you getting faster, and what do you keep doing</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} />}</details>
+        <span>Driver profile</span><small>Are you getting faster, what you keep doing, and the one ML model</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} pickTurn={pickTurn} />}</details>
       {data.vehicle && <details open={section === 'car'}><summary onClick={event => { event.preventDefault(); toggle('car')(); }}>
         <span>Car details</span><small>{setup(data.config)} · {number(data.coverage * 100)}% route coverage</small></summary>
         {section === 'car' && <VehicleDetails data={data} reference={stitched ? undefined : reference} />}</details>}
@@ -475,7 +475,7 @@ export function modelState(models: Analysis['models']) {
   return 'Not enough clean corners yet to check it fairly.';
 }
 
-function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void }) {
+function Profile({ data, seek, pickTurn }: { data: Analysis; seek: (time: number) => void; pickTurn?: (corner: number) => void }) {
   const { profile, models } = data;
   return <div className="eng-grid eng-profile"><div><h3>Are you getting faster?</h3>
     {profile.trends.map(item => {
@@ -485,9 +485,13 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
           {item.count > 1 ? (change < -.005 ? `, ${number(-change, 2)} s quicker.` : change > .005 ? `, ${number(change, 2)} s slower. Hm.` : ', exactly the same.') : '.'}</span></div>;
     })}
     {!profile.trends.length && <p className="eng-muted">Finish a recorded race and this fills in.</p>}
-    <h3>Things you keep doing</h3>{profile.patterns.map(item => <p key={item.label}>{item.label}, in {item.occurrences} {item.occurrences === 1 ? 'corner' : 'corners'}</p>)}
+    <h3>Things you keep doing</h3>
+    {profile.patterns.length > 0 && <p className="eng-muted">At each turn, your slower runs compared with your fastest clean run through that turn. Listed when most of the slower runs do it. Math, not ML.</p>}
+    {profile.patterns.map(item => <p key={item.label} className="habit"><b>{item.label} than your fastest run</b> at {item.occurrences}{profile.corners ? ` of ${profile.corners}` : ''} turns:{' '}
+      {(item.turns ?? []).map((turn, i) => <span key={turn.corner}>{i ? ', ' : ''}<button type="button" className="text-link" title={`${turn.runs} of ${turn.slower} slower runs`}
+        onClick={() => pickTurn?.(turn.corner)}>T{turn.corner}</button></span>)}</p>)}
     {!profile.patterns.length && <p className="eng-muted">Needs a few more finishes on this route before habits show up.</p>}</div>
-    <div><h3>Corners that took longer than usual</h3>
+    <div><h3>Corners that took longer than usual <span className="not-ml is-ml" title="Machine learning: a small model trained on your earlier runs">ML</span></h3>
       {models.predictions.map(item => <button key={item.corner} className="eng-row" onClick={() => seek(item.start)}><b>T{item.corner}</b>
         <span>Expected about {seconds(item.seconds)}, took {seconds(item.measured)}.</span><ArrowUpRight size={14} /></button>)}
       {models.anomalies.map(item => <button key={`${item.corner}-${item.metric}`} className="eng-row" onClick={() => seek(item.start)}><b>T{item.corner}</b>
@@ -498,7 +502,7 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
         {models.validation && <table className="eng-table"><thead><tr><th>Holdout · {models.validation.count} corners</th><th>Model</th><th>Median</th></tr></thead>
           <tbody><tr><th>MAE</th><td>{seconds(models.validation.model.mae)}</td><td>{seconds(models.validation.baseline.mae)}</td></tr>
             <tr><th>RMSE</th><td>{seconds(models.validation.model.rmse)}</td><td>{seconds(models.validation.baseline.rmse)}</td></tr></tbody></table>}
-        {models.clusters && <><h4>Behavior clusters · silhouette {number(models.clusters.score, 2)}</h4>
+        {models.clusters && <><h4>Driving style groups <span className="not-ml is-ml">ML</span> · silhouette {number(models.clusters.score, 2)}</h4>
           {models.clusters.clusters.map((item, i) => <p key={i}>{item.label} · {item.count} corners</p>)}</>}
       </details>
     </div></div>;

@@ -329,3 +329,4 @@
 .deep-key i.tick { width: 2px; height: 11px; background: #c9ccd6; }
 .deep-key i.dot { width: 8px; height: 8px; border-radius: 50%; }
 .deep-key i.dot.best { background: var(--mint); } .deep-key i.dot.worst { background: #ff8a8a; } .deep-key i.dot.finish { background: none; border: 1.6px solid var(--accent); }
+.not-ml.is-ml { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
