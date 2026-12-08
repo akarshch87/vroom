@@ -255,7 +255,7 @@ class Toolbox:
     def tool_driving_models(self):
         models = self.review['models']
         validation = models.get('validation')
-        return dict(status=models['status'], prior_observations=models['rows'], prior_sessions=models['sessions'],
+        return dict(status=models['status'], prior_observations=models['rows'], prior_runs=models.get('runs', 0),
                     holdout=dict(corners=validation['count'], model_mae_s=_round(validation['model']['mae'], 3),
                                  median_baseline_mae_s=_round(validation['baseline']['mae'], 3)) if validation else None,
                     expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3)) for item in models['predictions']],

@@ -223,10 +223,11 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(locked([point(t / 20, .8, -3. if t % 2 else 0.) for t in range(10)]))  # Flickers, not held.
         self.assertFalse(locked([point(t / 20, .0, -3.) for t in range(10)]))  # No brake.
 
-    def test_model_split_has_no_session_leakage(self):
-        rows = [dict(session=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]
+    def test_model_split_has_no_run_leakage(self):
+        rows = [dict(session='one recording', attempt=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]
         a, b = chronology(rows)
-        self.assertFalse({r['session'] for r in a} & {r['session'] for r in b})
+        self.assertTrue(a and b)  # one long recording still splits, by run
+        self.assertFalse({r['attempt'] for r in a} & {r['attempt'] for r in b})
         self.assertLess(max(r['date'] for r in a), min(r['date'] for r in b))
         self.assertIsNone(train(rows)['model'])
 
@@ -235,7 +236,7 @@ class PersistenceTests(unittest.TestCase):
         for session in range(30):
             for corner in range(3):
                 speed = 18 + (session * 7 % 17)
-                rows.append(dict(session=str(session), date=f'{session:02d}', corner=corner, entry_speed=speed,
+                rows.append(dict(session='one recording', attempt=str(session), date=f'{session:02d}', corner=corner, entry_speed=speed,
                                  length=40 + 3 * corner, angle=42 + 4 * corner, pi=750, car_class=4,
                                  seconds=7 + .2 * corner - .12 * speed, collision=False, vertical=2,
                                  brake_peak=.3, brake_duration=.5, steering_peak=.4,

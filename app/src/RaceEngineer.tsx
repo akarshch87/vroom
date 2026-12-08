@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronRight, MapPin, Play, Pause } from 'lucide-react';
 import { call, classPI, clock, delta, number, raceDate, type Drive, type Run, type Sample } from './model';
 import { CourseMap, LapTraces, Traces, channelNames, channelOrder, traceSpans, type Channel } from './EngineerPlots';
 import { cornerObservations, runDebrief, type RunDebrief } from './insights';
-import { forSetup, splitStats, type Overview, type OverviewRow } from './RaceOverview';
+import { forSetup, noticed, splitStats, type Overview, type OverviewRow } from './RaceOverview';
 import { Linked } from './links';
 import { oops, praise, word } from './words';
 import type { ReactNode } from 'react';
@@ -29,7 +29,7 @@ export type Analysis = { status: null; track: { route: [number, number][]; dista
     ghost: [number, number, number, number][]; sectors: Source[]; raw_sectors: Source[] } | null;
   profile: { trends: { config: Setup; count: number; best: number; first: number; latest: number }[];
     patterns: { label: string; occurrences: number }[] };
-  models: { version: number; status: string; rows: number; sessions: number; available: number; needed_sessions?: number;
+  models: { version: number; status: string; rows: number; runs: number; available: number; needed_runs?: number;
     validation: { count: number; model: { mae: number; rmse: number }; baseline: { mae: number; rmse: number } } | null;
     clusters: { score: number; clusters: { label: string; count: number }[] } | null;
     predictions: { corner: number; seconds: number; measured: number; start: number; largest_effect: string }[];
@@ -130,7 +130,7 @@ export function ownAnalysis(drive: Pick<Drive, 'points' | 'telemetry'>, range: {
     current, reference: points.map(() => null), curve: points.map(() => null), comparison: null, coverage: 1, finish: null, residual: null,
     elapsed: range.end - range.start, config: null, reference_config: null, vehicle: null, reference_vehicle: null, splits: [],
     debrief: { text: '', provider: '', evidence: [] }, ideal: null, profile: { trends: [], patterns: [] },
-    models: { version: 0, status: '', rows: 0, sessions: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
+    models: { version: 0, status: '', rows: 0, runs: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
 }
 
 /** Top speed, ignoring the odd one-packet spike. */
@@ -245,6 +245,12 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     }
     return out;
   }, [history, sameTrack, data?.config]);
+  // On All runs, "Here's what I noticed" (across every run) sits in the debrief's last column.
+  const notes = useMemo(() => {
+    if (!everything || !sameTrack || reference?.key !== 'ideal') return undefined;
+    const mine = forSetup(everything, data?.config);
+    return noticed(mine, mine.splits.map(splitStats));
+  }, [everything, sameTrack, reference?.key, data?.config]);
   const splits = useMemo(() => !data ? [] : !bestMode ? data.splits : data.splits.map(row => {
     const best = bestRuns.get(row.number);
     return { ...row, reference: best ? { ...best.row, valid: true } as unknown as Metrics : null,
@@ -316,7 +322,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     {bestCorners === 'failed' && <p className="eng-notice">Not enough data to find your best at every corner yet, so this compares with the ghost.</p>}
     {overview && !bestMode && modelled && <p className="eng-notice">This attempt doesn't line up with your other runs corner for corner, so this compares with the ghost.</p>}
     {bestMode && <p className="eng-notice">Every corner is compared with your fastest clean run through it in this car, class and PI. The ghost on the map and traces is still your best finish.</p>}
-    {!solo && debrief && <Debrief report={debrief} pick={pickTurn} seed={run.key + '|' + (reference?.key ?? '')} who={who} />}
+    {!solo && debrief && <Debrief report={debrief} pick={pickTurn} seed={run.key + '|' + (reference?.key ?? '')} who={who} notes={notes}
+      openRun={number => { const item = history?.runs.find(other => other.number === number); if (item) openAttempt?.(item.key, item.start); }} />}
     {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner && corner ? '' : ' single')}>
       {panels.map && <div className="analysis-map">
         <div className="analysis-map-tools">
@@ -460,11 +467,11 @@ function VehicleDetails({ data, reference }: { data: Analysis; reference?: Run }
 
 /** What an empty "took longer" list really means: checked and fine, or not switched on yet. */
 export function modelState(models: Analysis['models']) {
-  const needed = models.needed_sessions ?? 8;
+  const needed = models.needed_runs ?? 8;
   if (models.status === 'training deferred during recording') return 'Updates after you stop recording.';
   if (models.status === 'validated') return 'Nothing out of the ordinary.';
   if (models.status === 'baseline retained') return 'Switched off: it isn\'t predicting your corner times better than a simple average yet.';
-  if (models.sessions < needed) return `Not enough runs yet (${models.sessions} of ${needed} sessions on this course). A session is one separate recording.`;
+  if ((models.runs ?? 0) < needed) return `Not enough runs yet (${models.runs ?? 0} of ${needed} earlier runs on this course).`;
   return 'Not enough clean corners yet to check it fairly.';
 }
 
@@ -487,7 +494,7 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
         <span>Unusually high {item.metric.replaceAll('_', ' ')}: {number(item.value, 2)} (normally {number(item.median, 2)})</span><ArrowUpRight size={14} /></button>)}
       {!models.predictions.length && !models.anomalies.length && <p className="eng-muted">{modelState(models)}</p>}
       <details className="corner-all"><summary>How the model is doing (for nerds)</summary>
-        <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.sessions} prior sessions</p>
+        <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.runs ?? 0} earlier runs</p>
         {models.validation && <table className="eng-table"><thead><tr><th>Holdout · {models.validation.count} corners</th><th>Model</th><th>Median</th></tr></thead>
           <tbody><tr><th>MAE</th><td>{seconds(models.validation.model.mae)}</td><td>{seconds(models.validation.baseline.mae)}</td></tr>
             <tr><th>RMSE</th><td>{seconds(models.validation.model.rmse)}</td><td>{seconds(models.validation.baseline.rmse)}</td></tr></tbody></table>}
@@ -498,7 +505,9 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
 }
 
 /** The run in a nutshell: corners that went best, ones to work on, and a few highlights. Rule-based, from the measurements. */
-function Debrief({ report, pick, seed, who }: { report: RunDebrief; pick: (corner: number) => void; seed: string; who: string }) {
+function Debrief({ report, pick, seed, who, notes, openRun }: { report: RunDebrief; pick: (corner: number) => void; seed: string; who: string;
+  /** Across every run (All runs only). Replaces "Highlights" as the last column. */
+  notes?: string[]; openRun?: (number: number) => void }) {
   const corner = (item: RunDebrief['best'][number], tone: 'gain' | 'loss') => <li key={item.corner}>
     <button type="button" onClick={() => pick(item.corner)}><b>T{item.corner}</b><strong className={tone}>{delta(item.delta).replace(' s', '')}</strong></button>
     {item.why && <span><Linked text={item.why} to={{ turn: pick }} /></span>}</li>;
@@ -509,7 +518,9 @@ function Debrief({ report, pick, seed, who }: { report: RunDebrief; pick: (corne
         : <p className="eng-muted">Nothing. {who.charAt(0).toUpperCase() + who.slice(1)} was quicker everywhere.</p>}</div>
       <div><h3>{word(oops, seed)}</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
         : <p className="eng-muted">Nothing to fix. Suspicious.</p>}</div>
-      <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>
+      {notes ? <div><h3>Here's what vroom noticed</h3><ul className="run-debrief-facts">{[...notes, ...report.highlights].map(text =>
+        <li key={text}><Linked text={text} to={{ turn: pick, run: openRun }} /></li>)}</ul></div>
+      : <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>}
     </div>
   </section>;
 }

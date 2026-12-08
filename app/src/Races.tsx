@@ -16,9 +16,9 @@ const attemptLabel = (run: Run) => [clock(run.elapsed, true), carName(run), race
 type CompareMode = 'best' | 'previous' | 'manual';
 
 type ViewMode = 'auto' | 'stacked' | 'split';
-type View = { mode: ViewMode; map: boolean; corner: boolean; traces: boolean; engineer: boolean; more: boolean; channels: Channel[] };
+type View = { mode: ViewMode; allMode: ViewMode | 'map'; map: boolean; corner: boolean; traces: boolean; engineer: boolean; more: boolean; channels: Channel[] };
 const viewKey = 'vroom.race-view';
-const defaultView: View = { mode: 'auto', map: true, corner: true, traces: true, engineer: true, more: true, channels: readChannels(undefined) };
+const defaultView: View = { mode: 'auto', allMode: 'map', map: true, corner: true, traces: true, engineer: true, more: true, channels: readChannels(undefined) };
 function readView(): View {
   try {
     const saved = JSON.parse(localStorage.getItem(viewKey) ?? '{}');
@@ -38,13 +38,17 @@ function useWide() {
 }
 const panelNames = { map: 'Track map', corner: 'Corner details', traces: 'Traces', engineer: 'vroomie (AI chat)', more: 'Corner by corner, best and profile' } as const;
 
-function ViewMenu({ view, set, video }: { view: View; set: (next: View) => void; video: boolean }) {
+function ViewMenu({ view, set, video, all }: { view: View; set: (next: View) => void; video: boolean; all: boolean }) {
+  // All runs and One run each remember their own video placement.
+  const current = all ? view.allMode : view.mode;
+  const choices = ([...(all ? [['map', 'Under the map']] : []), ['auto', 'Fit to window'], ['stacked', 'Video on top'], ['split', 'Side by side']]) as [View['allMode'], string][];
   return <details className="view-menu">
     <summary>Panels</summary>
     <div className="view-options">
       {video && <fieldset><legend>Video and analysis</legend>
-        {([['auto', 'Fit to window'], ['stacked', 'Video on top'], ['split', 'Side by side']] as const).map(([mode, label]) =>
-          <label key={mode}><input type="radio" name="race-view-mode" checked={view.mode === mode} onChange={() => set({ ...view, mode })} />{label}</label>)}
+        {choices.map(([mode, label]) =>
+          <label key={mode}><input type="radio" name="race-view-mode" checked={current === mode}
+            onChange={() => set(all ? { ...view, allMode: mode } : { ...view, mode: mode as ViewMode })} />{label}</label>)}
       </fieldset>}
       <fieldset><legend>Show</legend>
         {(Object.keys(panelNames) as (keyof typeof panelNames)[]).map(panel => <label key={panel}>
@@ -171,7 +175,10 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
   const ordered = [...group.runs].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
   const hasVideo = Boolean(run.video && drive?.clip);
   // Side by side, the engineer sits under the video; stacked, it follows the analysis.
-  const side = !all && hasVideo && (view.mode === 'split' || view.mode === 'auto' && wide);
+  // All runs can also keep the video under the map; otherwise both views lay out the video the same way.
+  const underMap = all && view.allMode === 'map';
+  const mode: ViewMode = all ? (view.allMode === 'map' ? 'stacked' : view.allMode) : view.mode;
+  const side = !underMap && hasVideo && (mode === 'split' || mode === 'auto' && wide);
   const turnAt = (corner: number) => { const data = analysis.data; const bend = data?.track.corners.find(item => item.number === corner); return bend ? data?.current[bend.start]?.[4] : undefined; };
   const video = replayDrive ? <Replay compact stageOnly drive={replayDrive} custom={custom} range={range} moments={moments}
     seekRequest={requested} onPositionChange={reportPosition} onSample={setNow} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>;
@@ -223,13 +230,13 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
       </select></label>}
       {!all && reference && <button type="button" className="quiet" disabled={!state?.ffmpeg || exportState?.state === 'running'}
         onClick={() => { void window.vroom.exportRace(group.name, run.key, reference.key).catch(fail); }}><Download size={15} /> Export</button>}
-      <ViewMenu view={view} set={setView} video={!all && hasVideo} />
+      <ViewMenu view={view} set={setView} video={hasVideo} all={all} />
     </div>
     {(status || exportState) && <p className="race-status" role="status">{status}{exportState && ' ' + (exportState.state === 'running' ? 'Exporting ghost replay…'
       : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message)}</p>}
 
-    <div ref={top} className={all ? 'race-workspace race-all' : 'race-workspace mode-' + (hasVideo ? view.mode : 'stacked') + (hasVideo ? ' has-video' : '') + (side ? ' side' : '')}>
-      {!all && <div className="race-video">{video}{view.engineer && side && chat}</div>}
+    <div ref={top} className={(all ? 'race-all ' : '') + (underMap ? 'race-workspace' : 'race-workspace mode-' + (hasVideo ? mode : 'stacked') + (hasVideo ? ' has-video' : '') + (side ? ' side' : ''))}>
+      {!underMap && <div className="race-video">{video}{view.engineer && side && chat}</div>}
       <div className="race-analysis">
         <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
           openAttempt={(key, time) => select({ raceId: group.id, attempt: key, seek: time })}
@@ -237,7 +244,7 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
           bestCorners={!all && ghost === 'corners' ? bestCorners ?? 'loading' : undefined}
           overview={overview?.data} focus={focus} onTurn={setTurn}
           between={all && <>
-            <div className="race-video">{video}</div>
+            {underMap && <div className="race-video">{video}</div>}
             {!overview ? <div className="empty roomy"><strong>Loading every run…</strong></div>
               : overview.data ? <RaceOverview embedded data={overview.data} finishes={group.runs.filter(item => item.comparable).length} seed={group.id}
                 carName={key => { const item = group.runs.find(other => other.key === key); return item ? carName(item) : undefined; }}

@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from race_geometry import VERSION, TrackMatcher, geometry
 from race_history import same_course
-from race_models import MIN_SESSIONS, MODEL_VERSION, extract_features, outliers, predict, train
+from race_models import MIN_RUNS, MODEL_VERSION, extract_features, outliers, predict, train
 from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, stitched, theoretical, timing_rows, vehicle_stats)
 from telemetry import parse_packet
 
@@ -121,13 +121,13 @@ class Engineer:
         rows = list(extract_features(track, attempts))
         db.executemany('INSERT OR REPLACE INTO features VALUES (?, ?, ?, ?, ?)',
                        ((track['id'], MODEL_VERSION, row['attempt'], row['corner'], json.dumps(row)) for row in rows))
-        past = [row for row in rows if row['date'] < current['date'] and row['session'] != current['session']]
-        # Train from attempts preceding the selected run, never use that session as training data.
+        # Learn only from runs before the selected one, so it never sees the run it's judging.
+        past = [row for row in rows if row['date'] < current['date'] and row['attempt'] != current['key']]
         key = signature(track['id'], MODEL_VERSION, ANALYSIS_VERSION, sorted({row['attempt'] for row in past}))
         cached = db.execute('SELECT payload FROM models WHERE id=?', (key,)).fetchone()
         if not cached and not allow_training:
             return dict(version=MODEL_VERSION, available=len(rows), rows=len(past),
-                        sessions=len({row['session'] for row in past}), needed_sessions=MIN_SESSIONS,
+                        runs=len({row['attempt'] for row in past}), needed_runs=MIN_RUNS,
                         status='training deferred during recording',
                         validation=None, clusters=None, anomalies=[], predictions=[])
         model = json.loads(cached[0]) if cached else train(past)
@@ -139,7 +139,7 @@ class Engineer:
         result['anomalies'] = outliers(past, selected)
         supported = {(r['corner'], r['car_class'], r['pi']) for r in past}
         result['predictions'] = []
-        result['needed_sessions'] = MIN_SESSIONS
+        result['needed_runs'] = MIN_RUNS
         if model['model']:
             for row in selected:
                 if (row['corner'], row['car_class'], row['pi']) not in supported:

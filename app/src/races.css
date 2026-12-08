@@ -316,6 +316,16 @@
 .scope-switch button { min-height: 0; padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet); font-weight: 600; font-size: 13px; }
 .scope-switch button:hover { color: #fff; background: var(--control-hover); }
 .scope-switch button[aria-pressed=true] { background: var(--accent); color: #14060d; }
-.race-all .race-video .video-shell { height: auto; aspect-ratio: 16 / 9; max-height: 72vh; }
+.race-all:not(.side) .race-video .video-shell { height: auto; aspect-ratio: 16 / 9; max-height: 72vh; }
 .race-all .overview { margin-top: 4px; }
 .not-ml { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--selection-border); color: var(--quiet); font: 500 11px/1.5 inherit; letter-spacing: .02em; text-transform: none; vertical-align: middle; }
+.deep-strip rect.box { fill: #2a2d38; stroke: #4a4e5c; stroke-width: 1; }
+.deep-strip line.whisker { stroke: #4a4e5c; }
+.deep-strip line.median { stroke: #c9ccd6; stroke-width: 1.5; }
+.deep-strip circle.finish { fill: none; opacity: 1; stroke: var(--accent); stroke-width: 1.6; }
+.deep-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--quiet); font-size: 11.5px; }
+.deep-key i { display: inline-block; margin-left: 8px; }
+.deep-key i.box { width: 16px; height: 9px; border-radius: 2px; background: #2a2d38; border: 1px solid #4a4e5c; }
+.deep-key i.tick { width: 2px; height: 11px; background: #c9ccd6; }
+.deep-key i.dot { width: 8px; height: 8px; border-radius: 50%; }
+.deep-key i.dot.best { background: var(--mint); } .deep-key i.dot.worst { background: #ff8a8a; } .deep-key i.dot.finish { background: none; border: 1.6px solid var(--accent); }

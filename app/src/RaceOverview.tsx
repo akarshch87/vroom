@@ -155,7 +155,7 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
     const result: Analysis = { status: null, track: data.track, current: data.route, reference: data.route.map(() => null), curve,
       comparison: 'overview', coverage: 1, finish: null, residual: null, elapsed: 0, config: null, reference_config: null, vehicle: null,
       reference_vehicle: null, splits: [], debrief: { text: '', provider: '', evidence: [] }, ideal: null, profile: { trends: [], patterns: [] },
-      models: { version: 0, status: '', rows: 0, sessions: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
+      models: { version: 0, status: '', rows: 0, runs: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
     return result;
   }, [data, stats, mode]);
   const labels = useMemo(() => new Map(corners.map(item => [item.split.corner!, item.n < 2 ? null
@@ -168,8 +168,8 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
   return <div className="overview">
     {sameCar < everything.runs.length && <p className="eng-notice">Showing the {sameCar} attempts in your latest car{car ? ` (${car})` : ''}, same class and PI.
       The other {everything.runs.length - sameCar} were in a different car or setup.</p>}
-    <section className={'overview-top' + (embedded ? ' single' : '')}>
-      {!embedded && <div className="overview-theory">
+    {!embedded && <section className="overview-top">
+      <div className="overview-theory">
         <h2 className="rail-title">Theoretical best</h2>
         {theory != null ? <>
           <strong>{clock(theory, true)}</strong>
@@ -180,14 +180,14 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
               title={`${splitName(item.split)}: ${item.best.seconds.toFixed(2)} s in run ${data.runs[item.best.run].number} (${raceDate(data.runs[item.best.run].date)})`}>
               <b>{splitName(item.split)}</b><span>{runName(item.best)}</span></button>)}</div></details>
         </> : <p className="eng-muted">Not enough data yet: some part of the track hasn't been driven cleanly in any run.</p>}
-      </div>}
+      </div>
       <div className="overview-notes">
         <h2 className="rail-title">Here's what I noticed</h2>
         {notes.length ? <ul>{notes.map(note => <li key={note}><Linked text={note} to={links} /></li>)}</ul>
           : <p className="eng-muted">Nothing stands out yet.</p>}
         <small className="eng-muted">{data.runs.length} attempts, {finishes} finished. Restarts count up to where you quit.</small>
       </div>
-    </section>
+    </section>}
 
     {!embedded && <section className="run-debrief overview-verdict">
       <div className="run-debrief-cols two">
@@ -236,24 +236,27 @@ const fields: Field[] = [
 function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (SplitStats | null)[]; chosen: SplitStats | null;
   pick: (number: number) => void; go: (row: OverviewRow) => void }) {
   const runName = (row: OverviewRow) => 'run ' + data.runs[row.run].number;
+  // How your best finish (the run All runs is built around) did here.
+  const finish = chosen?.split.rows.find(row => data.runs[row.run].key === data.best);
   return <section className="deep-dive">
     <header><h2 className="rail-title">Deep dive</h2>
       <select aria-label="Corner or straight" value={chosen?.split.number ?? ''} onChange={event => pick(Number(event.target.value))}>
         {data.splits.map(split => <option key={split.number} value={split.number}>{splitName(split)}{split.rows.length < ENOUGH ? ' (not enough runs)' : ''}</option>)}
       </select>
       <small className="eng-muted">Best and worst are your fastest and slowest clean runs through here. Click a value to watch it.</small>
+      <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Typical<i className="dot best" />Best run<i className="dot worst" />Worst run<i className="dot finish" />Your best finish</span>
     </header>
     {!chosen ? <p className="eng-muted">Nobody got cleanly through this part yet.</p>
       : chosen.n < ENOUGH ? <p className="eng-muted">Only {chosen.n} {chosen.n === 1 ? 'run' : 'runs'} got cleanly through {splitName(chosen.split)}. Need {ENOUGH} for a fair read.</p>
       : <table className="deep-table">
-        <thead><tr><th /><th>Best run</th><th>Typical</th><th>Worst run</th><th>Every run</th></tr></thead>
+        <thead><tr><th /><th>Your best finish</th><th>Best run</th><th>Typical</th><th>Worst run</th><th>Every run</th></tr></thead>
         <tbody>{fields.map(field => {
           const cell = (row: OverviewRow) => <td><button type="button" onClick={() => go(row)}>{field.show(field.read(row), row)}<small>{runName(row)}</small></button></td>;
           const values = chosen.split.rows.map(field.read);
           const locks = field.label === 'Lockup';
-          return <tr key={field.label}><th scope="row">{field.label}</th>{cell(chosen.best)}
+          return <tr key={field.label}><th scope="row">{field.label}</th>{finish ? cell(finish) : <td><span className="eng-muted">—</span></td>}{cell(chosen.best)}
             {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : cell(medianRow(chosen.split.rows, row => field.read(row) ?? Infinity))}
-            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} best={field.read(chosen.best)} worst={field.read(chosen.worst)} unit={field.unit} />}</td></tr>;
+            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} />}</td></tr>;
         })}</tbody>
       </table>}
     <div className="deep-chips">{stats.map(item => item && item.split.corner != null && <button type="button" key={item.split.number}
@@ -261,21 +264,27 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
   </section>;
 }
 
-/** Every run's value as a dot, so you can see the spread at a glance. The best run is green, the worst red. */
-function Strip({ values, best, worst, unit }: { values: (number | null)[]; best: number | null; worst: number | null; unit: string }) {
+/** Every run at a glance, as a box and whisker: whiskers reach your lowest and highest value, the box holds the middle half
+ * of your runs and the tick is the typical (middle) run. Best run green, worst red, your best finish a pink ring. */
+function Strip({ values, best, worst, finish, unit }: { values: (number | null)[]; best: number | null; worst: number | null; finish: number | null; unit: string }) {
   const present = values.filter((v): v is number => v != null);
   if (present.length < 2) return <span className="eng-muted">—</span>;
   const low = Math.min(...present), high = Math.max(...present), span = high - low || 1;
   const x = (v: number) => 6 + (v - low) / span * 128;
   const places = unit === 's' || unit === '' ? 2 : 0;
   const label = (v: number) => number(v, places) + (unit ? ' ' + unit : '');
+  const q1 = quantile(present, .25), mid = quantile(present, .5), q3 = quantile(present, .75);
   return <span className="deep-strip-scale">
     <small>{label(low)}</small>
-    <svg className="deep-strip" viewBox="0 0 140 16" role="img" aria-label={`${present.length} runs from ${label(low)} to ${label(high)}`}>
+    <svg className="deep-strip" viewBox="0 0 140 16" role="img"
+      aria-label={`${present.length} runs from ${label(low)} to ${label(high)}, middle half ${label(q1)} to ${label(q3)}`}>
       <line x1="6" x2="134" y1="8" y2="8" />
-      {present.map((v, i) => <circle key={i} cx={x(v)} cy="8" r="2.6" />)}
-      {worst != null && <circle className="worst" cx={x(worst)} cy="8" r="3.6" />}
-      {best != null && <circle className="best" cx={x(best)} cy="8" r="3.6" />}
+      <line className="whisker" x1="6" x2="6" y1="4" y2="12" /><line className="whisker" x1="134" x2="134" y1="4" y2="12" />
+      <rect className="box" x={x(q1)} y="3" width={Math.max(1.5, x(q3) - x(q1))} height="10" rx="2" />
+      <line className="median" x1={x(mid)} x2={x(mid)} y1="3" y2="13" />
+      {worst != null && <circle className="worst" cx={x(worst)} cy="8" r="3.4" />}
+      {best != null && <circle className="best" cx={x(best)} cy="8" r="3.4" />}
+      {finish != null && <circle className="finish" cx={x(finish)} cy="8" r="5" />}
     </svg>
     <small>{label(high)}</small>
   </span>;
