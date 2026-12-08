@@ -2,19 +2,49 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Download } from 'lucide-react';
 import { EngineerChat } from './EngineerChat';
 import { HistoricalResults } from './HistoricalResults';
-import { RaceEngineer, title as splitTitle, type Analysis } from './RaceEngineer';
+import { RaceEngineer, type Analysis } from './RaceEngineer';
+import { channelNames, type Channel } from './EngineerPlots';
 import { Replay } from './Replay';
 import { RouteMap } from './RouteMap';
 import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints,
-  type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type State } from './model';
+  type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type Sample, type State } from './model';
 import './races.css';
 
 const carName = (run: Run) => run.car_name || (run.car == null ? 'Unknown car' : 'Car ' + run.car);
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const attemptLabel = (run: Run) => [clock(run.elapsed, true), carName(run), raceDate(run.started_at)].join(' · ');
 type CompareMode = 'best' | 'previous' | 'manual';
-type Corner = Comparison['corners'][number];
-type Difference = { key: string; label: string; detail: string; delta: number; time: number };
+
+type ViewMode = 'auto' | 'stacked' | 'split';
+type View = { mode: ViewMode; map: boolean; corner: boolean; traces: boolean; engineer: boolean; more: boolean; channels: Channel[] };
+const viewKey = 'vroom.race-view';
+const defaultView: View = { mode: 'auto', map: true, corner: true, traces: true, engineer: true, more: true, channels: ['speed', 'inputs', 'gap'] };
+function readView(): View {
+  try { return { ...defaultView, ...JSON.parse(localStorage.getItem(viewKey) ?? '{}') }; } catch { return defaultView; }
+}
+const panelNames = { map: 'Track map', corner: 'Corner details', traces: 'Traces', engineer: 'Race engineer', more: 'Sectors, best and profile' } as const;
+
+function ViewMenu({ view, set, video }: { view: View; set: (next: View) => void; video: boolean }) {
+  return <details className="view-menu">
+    <summary>Panels</summary>
+    <div className="view-options">
+      {video && <fieldset><legend>Video and analysis</legend>
+        {([['auto', 'Fit to window'], ['stacked', 'Video on top'], ['split', 'Side by side']] as const).map(([mode, label]) =>
+          <label key={mode}><input type="radio" name="race-view-mode" checked={view.mode === mode} onChange={() => set({ ...view, mode })} />{label}</label>)}
+      </fieldset>}
+      <fieldset><legend>Show</legend>
+        {(Object.keys(panelNames) as (keyof typeof panelNames)[]).map(panel => <label key={panel}>
+          <input type="checkbox" checked={view[panel]} onChange={() => set({ ...view, [panel]: !view[panel] })} />{panelNames[panel]}</label>)}
+      </fieldset>
+      {view.traces && <fieldset><legend>Trace channels</legend>
+        {(Object.keys(channelNames) as Channel[]).map(channel => <label key={channel}>
+          <input type="checkbox" checked={view.channels.includes(channel)} onChange={() => set({ ...view,
+            channels: view.channels.includes(channel) ? view.channels.filter(item => item !== channel)
+              : (Object.keys(channelNames) as Channel[]).filter(item => item === channel || view.channels.includes(item)) })} />{channelNames[channel]}</label>)}
+      </fieldset>}
+    </div>
+  </details>;
+}
 
 function fastest(runs: Run[]) {
   return runs.reduce<Run | undefined>((best, run) => !best || run.elapsed < best.elapsed ? run : best, undefined);
@@ -31,25 +61,6 @@ export function chooseReference(attempt: Run, alternatives: Run[], mode: Compare
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
   if (mode === 'best') return fastest(eligible);
   return eligible.reduce<Run | undefined>((slowest, other) => !slowest || other.elapsed > slowest.elapsed ? other : slowest, undefined);
-}
-
-function cornerEvidence(corner: Corner) {
-  const distance = (value: number | null | undefined, action: string) => value != null && Math.abs(value) >= 3
-    ? action + ' ' + number(Math.abs(value)) + ' m ' + (value < 0 ? 'earlier' : 'later') : undefined;
-  return [distance(corner.brake_delta_m, 'Braked'), distance(corner.throttle_delta_m, 'Throttle'),
-    'apex ' + number(corner.apex_mph) + ' / ' + number(corner.best_apex_mph) + ' mph'].filter(Boolean).join(', ');
-}
-
-/** One compact line per notable split, largest effect first. Engineer splits reconcile to the finish gap, so prefer them. */
-function differences(analysis: Analysis | undefined, comparison: Comparison | undefined, points: { elapsed_seconds: number }[], start: number): Difference[] {
-  // Without a reliable full-route alignment the engineer's splits don't add up to the finish gap; use the corner comparison then.
-  if (analysis?.comparison && analysis.finish != null) return analysis.splits.filter(row => row.delta != null && Math.abs(row.delta) > .04 && row.current?.valid)
-    .sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!)).map(row => ({
-      key: 'split' + row.number, label: row.corner ? 'T' + row.corner : 'S' + row.number, time: row.current!.start,
-      detail: [splitTitle(row), ...row.evidence.slice(0, 1).map(note => note.label.toLowerCase())].join(' · '), delta: row.delta! }));
-  return (comparison?.corners ?? []).filter(corner => Math.abs(corner.delta) > .015).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-    .map(corner => ({ key: 'corner' + corner.number, label: 'T' + corner.number, detail: cornerEvidence(corner), delta: corner.delta,
-      time: start + (points[corner.start]?.elapsed_seconds ?? 0) }));
 }
 
 function Trend({ runs }: { runs: Run[] }) {
@@ -101,15 +112,20 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   select: (value: RaceSelection) => void; revision: number }) {
   const [requested, setRequested] = useState<{ time: number }>();
   const [replayTime, setReplayTime] = useState(run.start_seconds);
+  const [now, setNow] = useState<Sample>();
   const [ghostMode, setGhostMode] = useState<'clock' | 'distance'>('clock');
   const [result, setResult] = useState<{ key: string; data?: Comparison }>();
-  const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string }>({ scope: 'car' });
-  const [showAll, setShowAll] = useState(false);
+  const [analysis, setAnalysis] = useState<{ data?: Analysis; scope: string; failed?: string }>({ scope: 'car' });
+  const [view, setViewState] = useState(readView);
   const top = useRef<HTMLDivElement>(null);
+  const setView = (next: View) => {
+    setViewState(next);
+    try { localStorage.setItem(viewKey, JSON.stringify(next)); } catch { /* Keep the choice for this session. */ }
+  };
   const reportPosition = useCallback((time: number) => {
     setReplayTime(previous => Math.abs(time - previous) >= .08 ? time : previous);
   }, []);
-  const onAnalysis = useCallback((data: Analysis | undefined, scope: string) => setAnalysis({ data, scope }), []);
+  const onAnalysis = useCallback((data: Analysis | undefined, scope: string, failed?: string) => setAnalysis({ data, scope, failed }), []);
   const comparisonKey = reference ? run.key + '|' + reference.key : '';
   const comparison = result?.key === comparisonKey ? result.data : undefined;
   const range = useMemo(() => ({ start: run.start_seconds, end: run.end_seconds }), [run.start_seconds, run.end_seconds]);
@@ -121,22 +137,20 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   const ghostPath = useMemo(() => reference ? racePoints(reference, true) : undefined, [reference]);
   const gaps = useMemo(() => ghostPath?.length === activePoints.length
     ? activePoints.map((point, i) => point.elapsed_seconds - ghostPath[i].elapsed_seconds) : undefined, [activePoints, ghostPath]);
-  const markers = useMemo(() => comparison?.corners.map(corner => ({ index: corner.turn, label: String(corner.number) })), [comparison]);
   const moments = useMemo(() => [
     { time: run.start_seconds, label: 'Race start' },
     { time: run.end_seconds, label: { finished: 'Finish', restarted: 'Restart', incomplete: 'Attempt ended' }[run.status] }
   ], [run.start_seconds, run.end_seconds, run.status]);
 
+  // The legacy comparison only feeds the fallback route map and the ghost export now.
   useEffect(() => {
     if (!reference) return;
     let active = true;
     void call<Comparison>('compare', run.key, reference.key).then(data => {
       if (active) setResult({ key: comparisonKey, data });
-    }).catch(error => {
-      if (active) { setResult({ key: comparisonKey }); fail(error); }
-    });
+    }).catch(() => { if (active) setResult({ key: comparisonKey }); });
     return () => { active = false; };
-  }, [run.key, reference?.key, comparisonKey, fail]);
+  }, [run.key, reference?.key, comparisonKey]);
 
   function ghostClock(wallTime: number) {
     const index = indexAt(points, wallTime);
@@ -150,18 +164,19 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
   }
   const seek = (time: number, scroll = false) => {
     setRequested({ time });
-    if (scroll) top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (scroll) top.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
   const exportState = state?.export;
   const finishGap = reference && run.comparable ? run.elapsed - reference.elapsed : undefined;
   const personalBest = run.comparable && best?.key === run.key && (references?.length ?? 0) > 0;
-  const rows = differences(analysis.data, comparison, points, range.start);
-  const shown = showAll ? rows : rows.slice(0, 5);
   const ordered = [...group.runs].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
+  const hasVideo = Boolean(run.video && drive?.clip);
+  // Without the engineer's course model there is nothing to draw corners on, so fall back to the recorded route map.
+  const fallback = Boolean(analysis.failed);
   const status = !run.comparable ? run.status === 'restarted' ? 'Restarted, so there is no finish to compare.' : 'No finish was detected for this attempt.'
     : !references ? 'Finding comparable finishes…' : !reference ? 'Finish this race again to get a ghost to compare against.' : undefined;
-  return <div className="race-page race-review" ref={top}>
+  return <div className="race-page race-review">
     <header className="race-head">
       <div className="page-title">
         <button type="button" className="crumb" onClick={() => select({})}>Races /</button>
@@ -190,37 +205,26 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
       </select></label>}
       {reference && <button type="button" className="quiet" disabled={!comparison || !state?.ffmpeg || exportState?.state === 'running'}
         onClick={() => { void window.vroom.exportRace(group.name, run.key, reference.key).catch(fail); }}><Download size={15} /> Export</button>}
+      <ViewMenu view={view} set={setView} video={hasVideo} />
     </div>
     {(status || exportState) && <p className="race-status" role="status">{status}{exportState && ' ' + (exportState.state === 'running' ? 'Exporting ghost replay…'
       : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message)}</p>}
 
-    <div className="race-body">
-      <div className="race-stage">{replayDrive ? <Replay compact drive={replayDrive} custom={custom} range={range} moments={moments} seekRequest={requested}
-        onPositionChange={reportPosition}
-        route={(time, seekTo) => <section className="stage-card">
+    <div ref={top} className={'race-workspace mode-' + (hasVideo ? view.mode : 'stacked') + (hasVideo ? ' has-video' : '')}>
+      <div className="race-video">{replayDrive ? <Replay compact stageOnly={!fallback} drive={replayDrive} custom={custom} range={range} moments={moments}
+        seekRequest={requested} onPositionChange={reportPosition} onSample={setNow}
+        route={fallback ? (time, seekTo) => <section className="stage-card">
           <RouteMap points={comparison || !recordedRoute.length ? points : recordedRoute} other={comparison ? ghostPath : undefined}
-            differences={comparison ? gaps : undefined} markers={markers} custom={custom} resampled={!!comparison || !recordedRoute.length}
+            differences={comparison ? gaps : undefined} custom={custom} resampled={!!comparison || !recordedRoute.length}
             ghostMode={ghostMode} setGhostMode={setGhostMode}
             time={time - range.start} otherTime={ghostClock(time - range.start)} seek={offset => seekTo(range.start + offset)} />
-        </section>} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}</div>
-      <aside className="race-rail">
-        {reference && <section aria-labelledby="race-differences">
-          <h2 id="race-differences" className="rail-title">Biggest differences</h2>
-          {rows.length ? <><p className="muted rail-hint">Select one to jump the replay there.</p>
-            {shown.map(row => <button type="button" className="difference" key={row.key} onClick={() => seek(row.time, true)}>
-              <b>{row.label}</b><span>{row.detail}</span><strong className={row.delta < 0 ? 'gain' : 'loss'}>{delta(row.delta).replace(' s', '')}</strong></button>)}
-            {rows.length > 5 && <button type="button" className="link" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show fewer' : `Show all ${rows.length}`}</button>}</>
-            : <p className="muted">{comparison || analysis.data ? 'No meaningful differences.' : 'Comparing with the ghost…'}</p>}
-        </section>}
-        <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />
-        {analysis.data?.ideal?.estimate != null && <dl className="rail-facts">
-          <div><dt>Theoretical best</dt><dd>{clock(analysis.data.ideal.estimate, true)}</dd></div>
-          <div><dt>Top speed</dt><dd>{number(run.peak)} mph</dd></div>
-        </dl>}
-      </aside>
+        </section> : undefined} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>}</div>
+      <div className="race-analysis">
+        <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
+          now={now} panels={view} onAnalysis={onAnalysis} seek={seek} />
+        {view.engineer && <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} />}
+      </div>
     </div>
-    <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
-      onAnalysis={onAnalysis} seek={seek} />
   </div>;
 }
 

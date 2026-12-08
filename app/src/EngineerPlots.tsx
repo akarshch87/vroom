@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type MouseEvent } from 'react';
 import { delta, number } from './model';
 import type { Analysis, Bend, Meter } from './RaceEngineer';
 
@@ -12,9 +12,14 @@ function coordinate(x: number, y: number, connected = false) {
   return `${connected ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`;
 }
 
-export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock }: { data: Analysis; cursor: number;
-  corner?: Bend; mode: 'speed' | 'delta' | 'ideal'; select: (index: number) => void; marker: (bend: Bend) => void; ghostClock: number | null }) {
+export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected }: { data: Analysis; cursor: number;
+  corner?: Bend; mode: 'speed' | 'delta' | 'ideal'; select: (index: number) => void; marker: (bend: Bend) => void; ghostClock: number | null;
+  /** Viewbox size; the course is fitted inside it. */
+  size?: [number, number];
+  /** When given, every corner is drawn as a label with its time gained or lost. */
+  deltas?: Map<number, number | null>; selected?: number }) {
   const { route, corners } = data.track;
+  const [width, height] = size;
   const view = useMemo(() => {
     const first = corner ? Math.max(0, corner.start - 5) : 0;
     const last = corner ? Math.min(route.length - 1, corner.end + 5) : route.length - 1;
@@ -25,8 +30,9 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     });
     const xs = xyz.map(p => p[0]), zs = xyz.map(p => p[1]);
     const xmin = Math.min(...xs), xmax = Math.max(...xs), zmin = Math.min(...zs), zmax = Math.max(...zs);
-    const scale = Math.min(620 / Math.max(1, xmax - xmin), 236 / Math.max(1, zmax - zmin));
-    const project = (x: number, z: number): [number, number] => [360 + (x - (xmin + xmax) / 2) * scale, 150 - (z - (zmin + zmax) / 2) * scale];
+    const pad = deltas ? 110 : 100;
+    const scale = Math.min((width - pad) / Math.max(1, xmax - xmin), (height - (deltas ? 90 : 64)) / Math.max(1, zmax - zmin));
+    const project = (x: number, z: number): [number, number] => [width / 2 + (x - (xmin + xmax) / 2) * scale, height / 2 - (z - (zmin + zmax) / 2) * scale];
     const trace = (points: (Meter | null)[]) => indices.map((i, j) => {
       const p = points[i];
       if (!p) return '';
@@ -50,7 +56,7 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       coordinate(...project(synthetic[i][1], synthetic[i][2]), j > 0)).join('') : '';
     const timed = synthetic ? data.current.filter((point): point is Meter => point !== null) : [];
     return { project, indices, line, reference: trace(data.reference), bands, synthetic, ghostLine, timed };
-  }, [data, route, corner, mode]);
+  }, [data, route, corner, mode, width, height, deltas]);
   const active = data.current[cursor];
   const reference = data.reference[cursor];
   let dot = active ? view.project(active[1], active[2]) : null;
@@ -76,7 +82,21 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       dot = view.project(a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w);
     }
   }
-  return <svg viewBox="0 0 720 300" className="eng-course" aria-label="Interactive course map" onClick={event => {
+  const center = view.project(...route.reduce<[number, number]>((sum, p) => [sum[0] + p[0] / route.length, sum[1] + p[1] / route.length], [0, 0]));
+  // Multi-lap races pass the same corner more than once, so push overlapping labels further out.
+  const badges: [number, number][] = [];
+  for (const bend of deltas ? corners : []) {
+    const [x, y] = view.project(...route[bend.apex]);
+    const dx = x - center[0], dy = y - center[1], length = Math.hypot(dx, dy) || 1;
+    let reach = 30, bx = x, by = y;
+    do {
+      bx = Math.max(34, Math.min(width - 34, x + dx / length * reach));
+      by = Math.max(16, Math.min(height - 16, y + dy / length * reach));
+      reach += 27;
+    } while (reach < 300 && badges.some(([ox, oy]) => Math.abs(ox - bx) < 64 && Math.abs(oy - by) < 27));
+    badges.push([bx, by]);
+  }
+  return <svg viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '')} aria-label="Interactive course map" onClick={event => {
     const matrix = event.currentTarget.getScreenCTM();
     if (!matrix) return;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
@@ -94,7 +114,22 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
       stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' && shade === 15 ? '#b7aebf' : `hsl(${shade * 4} 78% 64%)`} />)}
-    {corners.filter(item => !corner || item.number === corner.number).map(bend => {
+    {deltas && corners.map((bend, index) => {
+      const [x, y] = view.project(...route[bend.apex]);
+      const [bx, by] = badges[index];
+      const value = deltas.get(bend.number);
+      const label = value == null ? '' : (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2);
+      return <g key={bend.number} className={'eng-badge' + (selected === bend.number ? ' selected' : '') + (value == null ? '' : value < 0 ? ' gain' : ' loss')}
+        role="button" tabIndex={0} aria-label={`Turn ${bend.number}${label ? ', ' + label + ' seconds' : ''}`} aria-pressed={selected === bend.number}
+        onClick={event => { event.stopPropagation(); marker(bend); }}
+        onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); marker(bend); } }}>
+        {selected === bend.number && <circle cx={x} cy={y} r="17" className="eng-badge-ring" />}
+        <rect x={bx - (label ? 30 : 15)} y={by - 12} width={label ? 60 : 30} height="24" rx="6" />
+        <text x={label ? bx - 24 : bx} y={by + 5} textAnchor={label ? 'start' : 'middle'} className="eng-badge-turn">T{bend.number}</text>
+        {label && <text x={bx + 25} y={by + 5} textAnchor="end" className="eng-badge-delta">{label}</text>}
+      </g>;
+    })}
+    {!deltas && corners.filter(item => !corner || item.number === corner.number).map(bend => {
       const [x, y] = view.project(...route[bend.apex]);
       return <g key={bend.number} className="eng-marker" role="button" tabIndex={0} aria-label={`Turn ${bend.number}`}
         transform={`translate(${x} ${y - 14})`} onClick={event => { event.stopPropagation(); marker(bend); }}
@@ -154,4 +189,75 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
     ['eng-ref', series(i => data.current[i]?.[7] ?? null, -1, 1)], ['eng-loss dashed', series(i => data.reference[i]?.[5] ?? null, -1, 1)],
     ['eng-gain dashed', series(i => data.reference[i]?.[6] ?? null, -1, 1)], ['eng-ref dashed', series(i => data.reference[i]?.[7] ?? null, -1, 1)],
   ])}</div><input type="range" className="eng-range" min={first} max={last} value={cursor} aria-label="Seek by course distance" onChange={e => select(+e.target.value)} /></>;
+}
+
+export type Channel = 'speed' | 'inputs' | 'steering' | 'gap';
+export const channelNames: Record<Channel, string> = { speed: 'Speed', inputs: 'Throttle / brake', steering: 'Steering', gap: 'Time gap' };
+
+/** Stacked lanes plotted by course distance, you against the ghost, with every corner shaded. */
+export function LapTraces({ data, cursor, corner, channels, select, selectCorner }: { data: Analysis; cursor: number; corner?: Bend;
+  channels: Channel[]; select: (index: number) => void; selectCorner: (bend: Bend) => void }) {
+  const distance = data.track.distance;
+  const first = corner ? Math.max(0, corner.start - 8) : 0;
+  const last = corner ? Math.min(distance.length - 1, corner.end + 8) : distance.length - 1;
+  const indices = steps(first, last, 800);
+  const width = 1000;
+  const span = Math.max(1, distance[last] - distance[first]);
+  const x = (i: number) => (distance[i] - distance[first]) / span * width;
+  const path = (read: (i: number) => number | null, low: number, high: number, height: number) => {
+    let connected = false;
+    return indices.map(i => {
+      const value = read(i);
+      const segment = value == null ? '' : coordinate(x(i), 4 + (high - value) / (high - low || 1) * (height - 8), connected);
+      connected = value != null;
+      return segment;
+    }).join('');
+  };
+  const pick = (event: MouseEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const px = (event.clientX - box.left) / box.width * width;
+    let a = first, b = last;
+    while (b - a > 1) { const mid = (a + b) >>> 1; if (x(mid) <= px) a = mid; else b = mid; }
+    select(Math.abs(px - x(a)) < Math.abs(px - x(b)) ? a : b);
+  };
+  const bends = data.track.corners.filter(bend => bend.end >= first && bend.start <= last);
+  const bands = (height: number) => bends.map(bend => <rect key={bend.number} x={x(Math.max(first, bend.start))} y="0"
+    width={Math.max(1, x(Math.min(last, bend.end)) - x(Math.max(first, bend.start)))} height={height}
+    className={'eng-band' + (corner?.number === bend.number ? ' selected' : '')} />);
+  const max = Math.max(1, ...indices.map(i => Math.max(data.current[i]?.[3] ?? 0, data.reference[i]?.[3] ?? 0)));
+  const extent = Math.max(.1, ...indices.map(i => Math.abs(data.curve[i] ?? 0)));
+  const here = data.current[cursor], there = data.reference[cursor];
+  const pct = (value?: number | null) => value == null ? '—' : number(value * 100) + '%';
+  const lanes: Record<Channel, { height: number; value: string; paths: [string, string][] } | null> = {
+    speed: { height: 74, value: here ? `${number(here[3] * 2.236936)} mph${there ? ' · ghost ' + number(there[3] * 2.236936) : ''}` : '—', paths: [
+      ['eng-ref dashed', path(i => data.reference[i]?.[3] ?? null, 0, max, 74)], ['eng-own', path(i => data.current[i]?.[3] ?? null, 0, max, 74)]] },
+    inputs: { height: 58, value: here ? `throttle ${pct(here[6])} · brake ${pct(here[5])}` : '—', paths: [
+      ['eng-throttle dashed', path(i => data.reference[i]?.[6] ?? null, 0, 1, 58)], ['eng-brake dashed', path(i => data.reference[i]?.[5] ?? null, 0, 1, 58)],
+      ['eng-throttle', path(i => data.current[i]?.[6] ?? null, 0, 1, 58)], ['eng-brake', path(i => data.current[i]?.[5] ?? null, 0, 1, 58)]] },
+    steering: { height: 52, value: here ? pct(here[7]) : '—', paths: [
+      ['eng-ref dashed', path(i => data.reference[i]?.[7] ?? null, -1, 1, 52)], ['eng-steer', path(i => data.current[i]?.[7] ?? null, -1, 1, 52)]] },
+    gap: data.comparison ? { height: 58, value: data.curve[cursor] == null ? '—' : delta(data.curve[cursor]!), paths: [
+      ['eng-loss', path(i => data.curve[i] == null ? null : Math.max(0, data.curve[i]!), -extent, extent, 58)],
+      ['eng-gain', path(i => data.curve[i] == null ? null : Math.min(0, data.curve[i]!), -extent, extent, 58)]] } : null,
+  };
+  return <div className="eng-lanes">
+    <div className="eng-lane-labels" aria-hidden="true"><span />
+      <div>{bends.map(bend => <button type="button" tabIndex={-1} key={bend.number} style={{ left: (x(bend.apex) / width * 100) + '%' }}
+        className={corner?.number === bend.number ? 'selected' : ''} onClick={() => selectCorner(bend)}>T{bend.number}</button>)}</div></div>
+    {channels.map(channel => {
+      const lane = lanes[channel];
+      if (!lane) return null;
+      return <div className="eng-lane" key={channel}>
+        <div className="eng-lane-name"><span>{channelNames[channel]}</span><strong>{lane.value}</strong></div>
+        <svg viewBox={`0 0 ${width} ${lane.height}`} preserveAspectRatio="none" style={{ height: lane.height }} onClick={pick} aria-hidden="true">
+          {bands(lane.height)}
+          {channel === 'gap' && <line x1="0" x2={width} y1={lane.height / 2} y2={lane.height / 2} className="eng-zero" />}
+          {lane.paths.map(([style, d]) => <path key={style} className={style} d={d} />)}
+          {cursor >= first && cursor <= last && <line x1={x(cursor)} x2={x(cursor)} y1="0" y2={lane.height} className="eng-cursor" />}
+        </svg>
+      </div>;
+    })}
+    <input type="range" className="eng-range" min={first} max={last} value={Math.max(first, Math.min(last, cursor))}
+      aria-label="Seek by course distance" onChange={event => select(+event.target.value)} />
+  </div>;
 }

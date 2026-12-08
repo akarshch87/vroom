@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, ChevronRight, MapPin, Play, Pause, Radio } from 'lucide-react';
-import { call, classPI, clock, delta, number, raceDate, type Run } from './model';
-import { CourseMap, Traces } from './EngineerPlots';
+import { ArrowUpRight, ChevronRight, MapPin, Play, Pause } from 'lucide-react';
+import { call, classPI, clock, delta, number, raceDate, type Run, type Sample } from './model';
+import { CourseMap, LapTraces, Traces, type Channel } from './EngineerPlots';
 import './engineer.css';
 
 export type Setup = [number, number, number];
@@ -12,7 +12,7 @@ export type Bend = { number: number; start: number; end: number; apex: number; k
 export type Note = { label: string; change: number | null; unit: string; confidence: string };
 export type Report = { text: string; provider: string; grounded?: boolean; tools?: string[];
   evidence: { label: string; time: number; detail: string; notes: Note[] }[] };
-type Metrics = Record<string, number | boolean | null> & { valid: boolean; start: number; seconds: number };
+export type Metrics = Record<string, number | boolean | null> & { valid: boolean; start: number; seconds: number };
 export type Split = { start: number; end: number; number: number; corner: number | null; current: Metrics | null; reference: Metrics | null;
   delta: number | null; evidence: Note[] };
 type Source = { key: string; session: string; start: number; seconds: number; config: Setup };
@@ -29,8 +29,6 @@ export type Analysis = { status: null; track: { route: [number, number][]; dista
     clusters: { score: number; clusters: { label: string; count: number }[] } | null;
     predictions: { corner: number; seconds: number; measured: number; start: number; largest_effect: string }[];
     anomalies: { corner: number; metric: string; value: number; median: number; start: number }[] } };
-// The debrief, conversation and headline numbers live beside the replay in the race review.
-const tabs = ['Corner explorer', 'Comparison', 'Theoretical best', 'Driver profile'] as const;
 export const title = (row: Split) => row.corner ? `Turn ${row.corner}` : `Straight ${row.number}`;
 const time = (seconds: number | null) => seconds == null ? '—' : clock(seconds, true);
 const setup = (value: Setup | null) => value ? classPI(value[1], value[2]) || 'PI unavailable' : 'Setup unavailable';
@@ -59,25 +57,56 @@ export function Evidence({ report, seek }: { report: Report; seek: (time: number
     </div>)}</details>}</div>;
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, onAnalysis }: {
+export type AnalysisPanels = { map: boolean; corner: boolean; traces: boolean; more: boolean };
+const mph = (value: number | boolean | null | undefined) => typeof value === 'number' ? number(value * 2.236936) : '—';
+const percent = (value: number | boolean | null | undefined) => typeof value === 'number' ? number(value * 100) + '%' : '—';
+const metres = (value: number | boolean | null | undefined) => typeof value === 'number' ? number(value) + ' m' : '—';
+const plain = (value: number | boolean | null | undefined, places = 0) => typeof value === 'number' ? number(value, places) : '—';
+const pedal = (value?: number) => value == null || !Number.isFinite(value) ? '—' : number(Math.min(255, Math.max(0, value)) / 2.55) + '%';
+const slipNow = (sample?: Sample) => {
+  const values = ['front_left', 'front_right', 'rear_left', 'rear_right'].map(wheel => Math.abs(sample?.['tire_combined_slip_' + wheel] ?? NaN)).filter(Number.isFinite);
+  return values.length ? number(Math.max(...values), 2) : '—';
+};
+
+/** One row per channel: what the car is doing right now, then how this corner went for you and for the ghost. */
+function cornerRows(current: Metrics | null | undefined, reference: Metrics | null | undefined, now?: Sample) {
+  const both = (read: (m: Metrics) => string) => [current ? read(current) : '—', reference ? read(reference) : '—'];
+  return [
+    ['Speed', now?.speed_mps == null ? '—' : number(now.speed_mps * 2.236936) + ' mph',
+      ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.exit_speed)].join(' · '))],
+    ['Brake', pedal(now?.brake), ...both(m => typeof m.brake_at === 'number' ? `on at ${metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
+    ['Throttle', pedal(now?.throttle), ...both(m => typeof m.throttle_at === 'number' ? `back on at ${metres(m.throttle_at)}` : percent(m.throttle_peak))],
+    ['Gear', now?.gear == null ? '—' : now.gear === 0 ? 'R' : String(now.gear), ...both(m => plain(m.gear))],
+    ['RPM', now?.rpm == null ? '—' : number(now.rpm), ...both(m => `${plain(m.start_rpm)} → ${plain(m.end_rpm)}`)],
+    ['Steering', now?.steering == null ? '—' : number(Math.abs(now.steering) / 1.27) + '%', ...both(m => `peak ${percent(m.steering_peak)}`)],
+    ['Tire slip', slipNow(now), ...both(m => `peak ${plain(m.slip_ratio, 2)}`)],
+    ['Lateral g', now?.acceleration_x_mps2 == null ? '—' : number(Math.abs(now.acceleration_x_mps2) / 9.80665, 2),
+      ...both(m => typeof m.lateral === 'number' ? 'peak ' + number(m.lateral / 9.80665, 2) : '—')],
+    ['Time in corner', '', ...both(m => typeof m.seconds === 'number' ? seconds(m.seconds) : '—')],
+  ];
+}
+
+export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
-  openDrive: (session: string, time: number) => void; revision: number; replayTime: number;
-  onAnalysis?: (analysis: Analysis | undefined, scope: string) => void;
+  openDrive: (session: string, time: number) => void; revision: number; replayTime: number; now?: Sample;
+  panels: AnalysisPanels & { channels: Channel[] };
+  onAnalysis?: (analysis: Analysis | undefined, scope: string, status?: string) => void;
 }) {
-  const [tab, setTab] = useState<typeof tabs[number]>('Corner explorer');
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
   const [turn, setTurn] = useState(1);
-  const [mapMode, setMapMode] = useState<'speed' | 'delta'>('delta');
-  const [trace, setTrace] = useState<'pace' | 'inputs'>('pace');
+  const [mapMode, setMapMode] = useState<'speed' | 'delta'>('speed');
+  const [zoom, setZoom] = useState(false);
+  const [section, setSection] = useState<string>();
   const [playing, setPlaying] = useState(false);
   const [ghostClock, setGhostClock] = useState<number | null>(null);
   const [loaded, setLoaded] = useState<{ key: string; result: Analysis | { status: string } }>();
   const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
   const result = loaded?.key === key ? loaded.result : undefined;
   const data = result?.status === null ? result : undefined;
+  const failure = result && result.status !== null ? result.status : undefined;
   const duration = data?.ideal?.estimate;
-  useEffect(() => { onAnalysis?.(data, scope); }, [data, scope, onAnalysis]);
+  useEffect(() => { onAnalysis?.(data, scope, failure); }, [data, scope, failure, onAnalysis]);
   const timed = useMemo(() => (data?.current ?? []).flatMap((sample, i) => sample ? [{ index: i, time: sample[4] }] : []), [data]);
   useEffect(() => {
     if (!timed.length) return;
@@ -97,7 +126,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     return () => { active = false; };
   }, [key, run.key, reference?.key, scope]);
   useEffect(() => {
-    if (!playing || duration == null || tab !== 'Theoretical best') return;
+    if (!playing || duration == null || section !== 'ideal') return;
     let handle = 0;
     const start = performance.now() - ((ghostClock ?? 0) >= duration ? 0 : (ghostClock ?? 0) * 1000);
     function animate(now: number) {
@@ -108,75 +137,106 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     }
     handle = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(handle);
-  }, [playing, duration, tab]);
-  if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Detailed analysis</h2>
-    <p>{result?.status ?? 'Mapping saved telemetry…'}</p></section>;
+  }, [playing, duration, section]);
+  // Follow the replay: when the car enters a corner, that corner becomes the selected one.
+  const inside = data?.track.corners.find(bend => cursor >= bend.start && cursor <= bend.end)?.number;
+  useEffect(() => { if (inside != null) setTurn(inside); }, [inside]);
+  const deltas = useMemo(() => new Map((data?.splits ?? []).filter(row => row.corner != null)
+    .map(row => [row.corner!, data?.finish != null && row.current?.valid ? row.delta : null])), [data]);
+  if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Analysis</h2>
+    <p>{failure ?? 'Mapping saved telemetry…'}</p></section>;
 
-  const corner = tab === 'Corner explorer' ? data.track.corners.find(item => item.number === turn) ?? data.track.corners[0] : undefined;
+  const corners = data.track.corners;
+  const corner = corners.find(item => item.number === turn) ?? corners[0];
   const split = corner && data.splits.find(row => row.corner === corner.number);
   const ideal = data.ideal;
-  const isIdeal = tab === 'Theoretical best';
-  const hasMap = tab !== 'Driver profile';
-  const selected = Math.max(corner?.start ?? 0, Math.min(corner?.end ?? data.current.length - 1, cursor));
-  const selectedPoint = data.current[selected];
-  const replay = (t: number) => seek(t, true);
   const point = (i: number) => {
     setCursor(i);
     const packet = data.current[i];
     if (packet) seek(packet[4]);
   };
-  const marker = (bend: Bend) => { setTurn(bend.number); setTab('Corner explorer'); point(bend.apex); };
+  const marker = (bend: Bend) => { setTurn(bend.number); point(bend.start); };
+  const step = (direction: number) => {
+    const index = corners.findIndex(item => item.number === corner?.number);
+    const next = corners[(index + direction + corners.length) % corners.length];
+    if (next) marker(next);
+  };
   const rows = (splits: Split[]) => splits.map(row => <button type="button" className="eng-row" key={row.number}
     disabled={!row.current?.valid} onClick={() => {
       if (row.corner) setTurn(row.corner);
-      setTab(row.corner ? 'Corner explorer' : 'Comparison');
       point(row.start);
-    }}><span>{title(row)}</span><span>{row.current?.valid ? seconds(row.current.seconds) : 'Incomplete data'}</span>{gap(row.delta)}<ChevronRight size={14} /></button>);
-  return <section className="engineer" aria-label="Race Engineer workspace">
-    <header className="eng-head"><div><h2>Detailed analysis</h2><p className="eng-car">{run.car_name ?? (run.car == null ? 'Unknown car' : `Car ${run.car}`)}
-      {data.config && <span className="eng-class-pi">{setup(data.config)}</span>}</p></div>
-      <span><Radio size={14} /> {number(data.coverage * 100)}% route coverage</span></header>
-    <nav className="eng-nav" aria-label="Analysis views">{tabs.map(item => <button key={item} aria-pressed={tab === item}
-      onClick={() => { setTab(item); setPlaying(false); setGhostClock(null); }}>{item}</button>)}</nav>
+    }}><span>{title(row)}</span><span>{row.current?.valid ? seconds(row.current.seconds) : 'Incomplete data'}</span>{gap(data.finish != null ? row.delta : null)}<ChevronRight size={14} /></button>);
+  const cornerGap = corner ? deltas.get(corner.number) : null;
+  const note = split?.evidence[0];
+  const toggle = (name: string) => () => { setSection(section === name ? undefined : name); setPlaying(false); setGhostClock(null); };
+  return <section className="analysis" aria-label="Race analysis">
     {data.reference_config && data.config?.join() !== data.reference_config.join() && <p className="eng-notice">
-      Different vehicle or performance index. {setup(data.config)} / {setup(data.reference_config)}</p>}
-    {data.comparison && data.finish == null && <p className="eng-notice">A reliable full-route alignment is needed to compare finishes.</p>}
-    {data.residual != null && Math.abs(data.residual) > .05 && <p className="eng-notice">{seconds(Math.abs(data.residual))} of the finish gap falls in splits with incomplete telemetry.</p>}
-    {hasMap && <div className="eng-grid"><div>
-      {tab === 'Corner explorer' && <label className="eng-select">Corner<select value={corner?.number ?? ''} onChange={e => {
-        const next = data.track.corners.find(item => item.number === +e.target.value);
-        if (next) marker(next);
-      }}><option value="" disabled>No detected turns</option>{data.track.corners.map(item => <option key={item.number} value={item.number}>Turn {item.number} · {item.kind}</option>)}</select></label>}
-      <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> {corner ? `Turn ${corner.number} · ${number(Math.abs(corner.angle))}°` : 'Course map'}</span>
-        {isIdeal ? <button className="eng-action" disabled={!ideal?.ghost.length} onClick={() => setPlaying(!playing)}>
-          {playing ? <Pause size={14} /> : <Play size={14} />}{playing ? 'Pause' : 'Play ghost'}</button>
-          : <div className="eng-toggle"><button aria-pressed={mapMode === 'speed' || !data.comparison} onClick={() => setMapMode('speed')}>Speed</button>
-            <button disabled={!data.comparison} aria-pressed={mapMode === 'delta' && !!data.comparison} onClick={() => setMapMode('delta')}>Time gap</button></div>}</div>
-        <CourseMap data={data} cursor={selected} corner={corner} mode={isIdeal ? 'ideal' : data.comparison ? mapMode : 'speed'}
-          select={point} marker={marker} ghostClock={ghostClock} />
-        <div className="eng-toolbar eng-map-foot"><span>{isIdeal ? 'Gold · synthetic ghost' : data.comparison ? 'Blue · reference line' : 'Red to green · speed'}</span>
-          <button className="eng-action" disabled={!selectedPoint} onClick={() => selectedPoint && replay(selectedPoint[4])}>Open in replay <ArrowUpRight size={14} /></button></div></div>
-      {<><div className="eng-toolbar eng-trace-head"><span>Telemetry traces</span><div className="eng-toggle">
-        <button aria-pressed={trace === 'pace'} onClick={() => setTrace('pace')}>Pace</button><button aria-pressed={trace === 'inputs'} onClick={() => setTrace('inputs')}>Inputs</button></div></div>
-        <Traces data={data} cursor={selected} corner={corner} mode={trace} ideal={isIdeal} select={point} /></>}
-    </div><div className="eng-side">
-      {tab === 'Comparison' && <><h3>Sector timing</h3>{rows(data.splits)}<VehicleDetails data={data} reference={reference} /></>}
-      {tab === 'Corner explorer' && <><h3>{corner ? `Turn ${corner.number} · ${corner.kind}` : 'Corner measurements'}</h3>
-        {split?.current ? <><p>{gap(split.delta)}</p><table className="eng-table"><thead><tr><th>Measurement</th><th>Attempt</th><th>Reference</th></tr></thead>
-          <tbody>{groups.map(([key, label, unit]) => <tr key={key}><th scope="row">{label}</th><td>{measurement(split.current?.[key], unit)}</td>
-            <td>{measurement(split.reference?.[key], unit)}</td></tr>)}</tbody></table></> : <p className="eng-muted">No reliable telemetry for this turn.</p>}</>}
-      {isIdeal && <><label className="eng-select">Eligible vehicles<select value={scope} onChange={e => { setPlaying(false); setGhostClock(null); setScope(e.target.value); }}>
-        <option value="car">Current car</option><option value="class">Current class</option><option value="all">All cars</option></select></label>
-        <h3>Best sectors</h3>{ideal ? <><dl className="eng-total"><div><dt>Raw sector sum</dt><dd>{time(ideal.raw)}</dd></div>
-          <div><dt>Compatible synthetic time</dt><dd>{time(ideal.estimate)}</dd></div><div><dt>Best recorded</dt><dd>{time(ideal.best)}</dd></div></dl>
-          <p className="eng-muted">{ideal.eligible} eligible {ideal.eligible === 1 ? 'attempt' : 'attempts'}. Select a sector to open its source.</p>
-          {(ideal.sectors.length ? ideal.sectors : ideal.raw_sectors).map((source, i) => {
-            const attempt = runs.find(item => item.key === source.key);
-            return <button className="eng-row" key={i} onClick={() => openDrive(source.session, source.start)}><b>{title(data.splits[i])}</b>
-              <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
-          })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</>}
-    </div></div>}
-    {tab === 'Driver profile' && <Profile data={data} seek={replay} />}
+      The ghost is a different car or PI: {setup(data.config)} / {setup(data.reference_config)}.</p>}
+    {data.comparison && data.finish == null && <p className="eng-notice">This attempt couldn't be lined up with the ghost over the whole route, so per-corner gaps are hidden.</p>}
+    {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner ? '' : ' single')}>
+      {panels.map && <div className="analysis-map">
+        <div className="analysis-map-tools">
+          <div className="eng-toggle"><button aria-pressed={mapMode === 'speed' || !data.comparison} onClick={() => setMapMode('speed')}>Speed</button>
+            <button disabled={!data.comparison} aria-pressed={mapMode === 'delta' && !!data.comparison} onClick={() => setMapMode('delta')}>Time gap</button></div>
+          <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />Ghost</>}</span>
+        </div>
+        <CourseMap data={data} cursor={cursor} mode={data.comparison ? mapMode : 'speed'} size={[880, 560]} deltas={deltas}
+          selected={corner?.number} select={point} marker={marker} ghostClock={null} />
+      </div>}
+      {panels.corner && corner && <aside className="corner-panel" aria-label={`Turn ${corner.number}`}>
+        <div className="corner-head">
+          <button type="button" aria-label="Previous corner" onClick={() => step(-1)}>‹</button>
+          <div><h3>Turn {corner.number}</h3><small>{corner.kind.charAt(0).toUpperCase() + corner.kind.slice(1)} · {number(Math.abs(corner.angle))}° · {corners.indexOf(corner) + 1} of {corners.length}</small></div>
+          {cornerGap != null && <div className="corner-gap"><strong className={cornerGap < 0 ? 'gain' : 'loss'}>{delta(cornerGap).replace(' s', '')}</strong><small>vs ghost</small></div>}
+          <button type="button" aria-label="Next corner" onClick={() => step(1)}>›</button>
+        </div>
+        {note && <p className="corner-note">{note.label}{note.change != null ? ` (${number(note.change, 2)} ${note.unit})` : ''}.</p>}
+        {split?.current ? <table className="corner-table">
+          <thead><tr><th /><th className="now">Now</th><th>You</th><th>{reference ? 'Ghost' : ''}</th></tr></thead>
+          <tbody>{cornerRows(split.current, split.reference, now).map(([label, current, you, ghost]) =>
+            <tr key={label}><th scope="row">{label}</th><td className="now">{current}</td><td>{you}</td><td>{reference ? ghost : ''}</td></tr>)}</tbody>
+        </table> : <p className="eng-muted">No reliable telemetry for this corner.</p>}
+        {split?.current && <small className="corner-caption">Now is the live reading at the replay position. Speed is entry · slowest · exit, in mph.</small>}
+        {split?.current && <details className="corner-all"><summary>All measurements</summary>
+          <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>Ghost</th></tr></thead>
+            <tbody>{groups.map(([key, label, unit]) => <tr key={key}><th scope="row">{label}</th><td>{measurement(split.current?.[key], unit)}</td>
+              <td>{measurement(split.reference?.[key], unit)}</td></tr>)}</tbody></table></details>}
+      </aside>}
+    </div>}
+    {panels.traces && panels.channels.length > 0 && <section className="analysis-traces" aria-label="Traces by distance">
+      <header><h2 className="rail-title">Traces · you vs ghost, by distance</h2>
+        <div className="eng-toggle"><button aria-pressed={!zoom} onClick={() => setZoom(false)}>Whole lap</button>
+          <button aria-pressed={zoom} disabled={!corner} onClick={() => setZoom(true)}>Turn {corner?.number ?? ''} only</button></div></header>
+      <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} select={point} selectCorner={marker} />
+      <p className="eng-muted">Solid is you, dashed is the ghost. Shaded bands are corners. Click anywhere to move the replay there.</p>
+    </section>}
+    {panels.more && <div className="analysis-more">
+      <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
+        <span>Sectors</span><small>{data.splits.length} splits</small></summary>{section === 'sectors' && <div>{rows(data.splits)}</div>}</details>
+      <details open={section === 'ideal'}><summary onClick={event => { event.preventDefault(); toggle('ideal')(); }}>
+        <span>Theoretical best</span><small>{ideal?.estimate != null ? time(ideal.estimate) + ' from your best sectors' : 'Needs clean, aligned sectors'}</small></summary>
+        {section === 'ideal' && <div className="eng-grid"><div>
+          <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> Synthetic ghost</span>
+            <button className="eng-action" disabled={!ideal?.ghost.length} onClick={() => setPlaying(!playing)}>
+              {playing ? <Pause size={14} /> : <Play size={14} />}{playing ? 'Pause' : 'Play ghost'}</button></div>
+            <CourseMap data={data} cursor={cursor} mode="ideal" select={point} marker={marker} ghostClock={ghostClock} /></div>
+          <Traces data={data} cursor={cursor} mode="pace" ideal select={point} /></div>
+          <div className="eng-side"><label className="eng-select">Eligible vehicles<select value={scope} onChange={e => { setPlaying(false); setGhostClock(null); setScope(e.target.value); }}>
+            <option value="car">Current car</option><option value="class">Current class</option><option value="all">All cars</option></select></label>
+            {ideal ? <><dl className="eng-total"><div><dt>Raw sector sum</dt><dd>{time(ideal.raw)}</dd></div>
+              <div><dt>Compatible synthetic time</dt><dd>{time(ideal.estimate)}</dd></div><div><dt>Best recorded</dt><dd>{time(ideal.best)}</dd></div></dl>
+              <p className="eng-muted">{ideal.eligible} eligible {ideal.eligible === 1 ? 'attempt' : 'attempts'}. Select a sector to open its source.</p>
+              {(ideal.sectors.length ? ideal.sectors : ideal.raw_sectors).map((source, i) => {
+                const attempt = runs.find(item => item.key === source.key);
+                return <button className="eng-row" key={i} onClick={() => openDrive(source.session, source.start)}><b>{title(data.splits[i])}</b>
+                  <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
+              })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</div></div>}</details>
+      <details open={section === 'profile'}><summary onClick={event => { event.preventDefault(); toggle('profile')(); }}>
+        <span>Driver profile</span><small>Trends and habits across your finishes</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} />}</details>
+      {data.vehicle && <details open={section === 'car'}><summary onClick={event => { event.preventDefault(); toggle('car')(); }}>
+        <span>Car details</span><small>{setup(data.config)} · {number(data.coverage * 100)}% route coverage</small></summary>
+        {section === 'car' && <VehicleDetails data={data} reference={reference} />}</details>}
+    </div>}
   </section>;
 }
 
