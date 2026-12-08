@@ -21,11 +21,14 @@ from race_engineer import answer
 
 
 SETTINGS_FILE = 'engineer-ai.json'
-PROVIDERS = ('auto', 'ollama', 'openai', 'anthropic', 'off')
+PROVIDERS = ('auto', 'ollama', 'gemini', 'openai', 'anthropic', 'off')
 OLLAMA_URL = 'http://127.0.0.1:11434'
 OPENAI_URL = 'https://api.openai.com/v1'
 ANTHROPIC_URL = 'https://api.anthropic.com/v1'
-DEFAULT_MODELS = {'anthropic': 'claude-haiku-5-5'}
+# Google's OpenAI-compatible endpoint, so Gemini reuses the same tool-calling loop.
+GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
+# Flash-Lite has the largest free daily quota (about 500 requests a day in 2026; a question uses 2 to 5).
+DEFAULT_MODELS = {'anthropic': 'claude-haiku-5-5', 'gemini': 'gemini-3.5-flash-lite'}
 SUGGESTED_OLLAMA = 'qwen3:8b'
 MAX_TOOL_ROUNDS = 6
 MAX_HISTORY = 8
@@ -325,10 +328,12 @@ def _post(url, payload, headers, timeout):
         raise ProviderError(str(getattr(error, 'reason', error))) from error
 
 
-def _get(url, timeout):
+def _get(url, timeout, headers=None):
     try:
-        with urlopen(Request(url), timeout=timeout) as response:
+        with urlopen(Request(url, headers=headers or {}), timeout=timeout) as response:
             return json.loads(response.read(1_000_000))
+    except HTTPError as error:
+        raise ProviderError(f'{error.code}: {error.read(500).decode("utf-8", "replace")[:200]}') from error
     except (URLError, OSError, ValueError) as error:
         raise ProviderError(str(getattr(error, 'reason', error))) from error
 
@@ -375,18 +380,20 @@ class OpenAIChat(OllamaChat):
     """OpenAI's chat completions format, also served by OpenRouter, Groq, LM Studio and others."""
     label = 'OpenAI-compatible'
 
-    def __init__(self, model, base_url, tools, key):
+    def __init__(self, model, base_url, tools, key, label=None, extra=None):
         super().__init__(model, base_url, tools)
         self.headers = {'Authorization': f'Bearer {key}'} if key else {}
+        self.label = label or self.label
+        self.extra = extra or {}
 
     def step(self):
         data = _post(self.url + '/chat/completions', dict(model=self.model, messages=self.messages, tools=self.tools,
-                                                          temperature=.2), self.headers, 90)
+                                                          temperature=.2, **self.extra), self.headers, 90)
         try:
             message = data['choices'][0]['message']
         except (KeyError, IndexError, TypeError) as error:
             raise ProviderError('Unexpected response from the model provider.') from error
-        self.messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls')})
+        self.messages.append({k: v for k, v in message.items() if k in ('role', 'content', 'tool_calls', 'extra_content')})
         calls = []
         for call in message.get('tool_calls') or []:
             try:
@@ -510,6 +517,8 @@ class EngineerAI:
         configured = settings['model'] or os.environ.get('VROOM_OLLAMA_MODEL', '').strip()
         if provider == 'off':
             return dict(provider=None, message='AI answers are off. Built-in answers only.')
+        if provider == 'gemini':
+            return self.resolve_gemini(refresh, settings)
         if provider in ('openai', 'anthropic'):
             key = settings['api_key'] or os.environ.get('VROOM_AI_API_KEY', '').strip()
             base = settings['base_url'] or (OPENAI_URL if provider == 'openai' else ANTHROPIC_URL)
@@ -542,6 +551,31 @@ class EngineerAI:
         self.probe_cache = (base, configured), time.monotonic(), result
         return result
 
+    def resolve_gemini(self, refresh, settings):
+        key = settings['api_key'] or os.environ.get('VROOM_AI_API_KEY', '').strip()
+        if not key:
+            return dict(provider=None, message='Paste a free Gemini API key from aistudio.google.com/apikey.')
+        cached = self.probe_cache
+        marker = ('gemini', settings['model'], key[-6:])
+        if not refresh and cached and cached[0] == marker and time.monotonic() - cached[1] < 300:
+            return cached[2]
+        try:
+            listed = _get(GEMINI_URL + '/models', 6, {'Authorization': f'Bearer {key}'})
+        except ProviderError as error:
+            text = str(error)
+            if text.startswith(('400', '401', '403')):
+                return dict(provider=None, message='Google rejected this API key. Check it at aistudio.google.com/apikey.')
+            # Offline or Google unreachable: keep the choice and report the failure when a question is asked.
+            listed = None
+        names = sorted({str(item.get('id', '')).removeprefix('models/') for item in (listed or {}).get('data', [])
+                        if isinstance(item, dict) and 'gemini' in str(item.get('id', ''))})
+        model = settings['model'] or DEFAULT_MODELS['gemini']
+        if names and not settings['model'] and model not in names:
+            model = next((name for name in reversed(names) if name.endswith('flash-lite')), model)
+        result = dict(provider='gemini', model=model, base_url=GEMINI_URL, api_key=key, installed=names)
+        self.probe_cache = marker, time.monotonic(), result
+        return result
+
     def status(self, refresh=False):
         settings = self.settings()
         choice = self.resolve(refresh, settings)
@@ -553,6 +587,9 @@ class EngineerAI:
     def client(self, choice, tools):
         if choice['provider'] == 'ollama':
             return OllamaChat(choice['model'], choice['base_url'], tools)
+        if choice['provider'] == 'gemini':
+            # Gemini 3 always thinks a little; low keeps answers quick.
+            return OpenAIChat(choice['model'], choice['base_url'], tools, choice['api_key'], 'Gemini', dict(reasoning_effort='low'))
         if choice['provider'] == 'openai':
             return OpenAIChat(choice['model'], choice['base_url'], tools, choice['api_key'])
         return AnthropicChat(choice['model'], choice['base_url'], tools, choice['api_key'])
@@ -603,6 +640,9 @@ class EngineerAI:
                           '. Rewrite the answer using only values copied exactly from tool results, or call another tool.')
         except ProviderError as error:
             self.probe_cache = None
+            if str(error).startswith('429'):
+                limit = (" Gemini's free daily limit resets at midnight Pacific time." if choice['provider'] == 'gemini' else '')
+                return fallback(review, question, f'{chat.label} usage limit reached.{limit}')
             return fallback(review, question, f'{chat.label} did not respond ({error}).')
         return fallback(review, question, 'The AI answer included numbers that were not measured, so it was not shown.')
 
