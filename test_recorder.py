@@ -222,7 +222,14 @@ class RecorderTests(unittest.TestCase):
         stop = threading.Event()
         worker = threading.Thread(target=run_demo, args=(self.rec, stop, 0.01), daemon=True)
         worker.start()
-        time.sleep(0.08)
+        # Wait for packets rather than a fixed time: opening the first session can take longer
+        # than the 10 ms packet interval on a busy Windows runner.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            session = self.rec.status()['session_id']
+            if session and len(self.rec.telemetry_samples(session)) >= 2:
+                break
+            time.sleep(0.01)
         stop.set()
         worker.join(timeout=2)
         self.assertTrue(self.rec.status()['recording'])
