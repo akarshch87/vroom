@@ -31,7 +31,13 @@ export type RaceCourse = { id: string; name: string };
 export type RaceSelection = { raceId?: string; attempt?: string };
 export type Run = Omit<RaceCandidate, 'race_id'> & { session: string; date: string; car: number | null; car_name: string | null;
   elapsed: number; length: number; path: RacePoint[]; verdict: string; peak: number; inputs: number[];
-  number: number; video: boolean; telemetry: boolean; comparable: boolean };
+  number: number; video: boolean; telemetry: boolean; comparable: boolean; performance_index?: number | null; car_class?: number | null };
+const forzaClasses = ['D', 'C', 'B', 'A', 'S1', 'S2', 'R', 'X'];
+export function classPI(carClass?: number | null, pi?: number | null) {
+  const label = carClass == null ? undefined : forzaClasses[carClass];
+  const index = pi != null && pi >= 100 && pi <= 999 ? String(pi) : undefined;
+  return [label, index].filter(Boolean).join(' ');
+}
 export type Race = { id: string; name: string; runs: Run[] };
 export type HistoricalTime = { race_id: string; car: string; source: 'rivals' | 'race'; elapsed: number; date: string | null };
 export type LapReference = { car: number | null; car_name: string | null; elapsed: number;

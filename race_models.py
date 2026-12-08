@@ -23,8 +23,10 @@ def extract_features(track, attempts):
 
 
 def chronology(rows):
-    sessions = sorted({row['session']: min(r['date'] for r in rows if r['session'] == row['session'])
-                       for row in rows}.items(), key=lambda item: (item[1], item[0]))
+    dates = {}
+    for row in rows:
+        dates[row['session']] = min(dates.get(row['session'], row['date']), row['date'])
+    sessions = sorted(dates.items(), key=lambda item: (item[1], item[0]))
     boundary = max(1, int(len(sessions) * .75))
     training = {session for session, _ in sessions[:boundary]}
     return ([row for row in rows if row['session'] in training], [row for row in rows if row['session'] not in training])

@@ -325,9 +325,10 @@ class DesktopService:
             raise ValueError('Choose a recorded race.')
         if reference is not None and all(item.key != reference for item in alternatives):
             raise ValueError('Choose a compatible recorded attempt.')
-        key = (run, tuple(alternatives), reference, scope)
+        train = self.recorder.session_id is None
+        key = (run, tuple(alternatives), reference, scope, train)
         if self.last_review is None or self.last_review[0] != key:
-            self.last_review = key, self.engineer.review(run, alternatives, reference, scope)
+            self.last_review = key, self.engineer.review(run, alternatives, reference, scope, allow_training=train)
         return self.last_review[1]
 
     def race_engineer_ask(self, attempt, reference, scope, question):

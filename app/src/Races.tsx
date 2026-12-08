@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Download, Flag, MapPin, Timer } from 'lucide-react';
 import { HistoricalResults } from './HistoricalResults';
+import { RaceEngineer } from './RaceEngineer';
 import { Replay } from './Replay';
 import { RouteMap } from './RouteMap';
-import { call, clock, delta, indexAt, number, raceDate, racePoints, raceStatus,
+import { call, classPI, clock, delta, indexAt, number, raceDate, racePoints, raceStatus,
   type Comparison, type Drive, type HistoricalTime, type MapImage, type Race, type RaceCourse, type RaceSelection, type Run, type State } from './model';
 import './races.css';
 
 const carName = (run: Run) => run.car_name || (run.car == null ? 'Unknown car' : 'Car ' + run.car);
-const attemptLabel = (run: Run) => [raceDate(run.started_at), raceStatus[run.status], clock(run.elapsed, true), carName(run)].join(' · ');
-const compareModes = { best: 'Best recorded', previous: 'Previous finish', slowest: 'Slowest' } as const;
+const attemptLabel = (run: Run) => [raceDate(run.started_at), raceStatus[run.status], clock(run.elapsed, true), carName(run), classPI(run.car_class, run.performance_index)].filter(Boolean).join(' · ');
+const compareModes = { best: 'Best recorded', previous: 'Previous finish', slowest: 'Slowest', manual: 'Specific attempt' } as const;
 type CompareMode = keyof typeof compareModes;
 type Corner = Comparison['corners'][number];
 
@@ -18,8 +19,12 @@ function fastest(runs: Run[]) {
 }
 
 export function chooseReference(attempt: Run, alternatives: Run[], mode: CompareMode, car: string) {
-  const eligible = alternatives.filter(other => other.comparable && other.key !== attempt.key
-    && (car === 'any' || String(other.car) === car));
+  const candidates = alternatives.filter(other => other.comparable && other.key !== attempt.key
+    && (car === 'auto' || car === 'any' || String(other.car) === car)
+    && (mode !== 'previous' || Date.parse(other.started_at) < Date.parse(attempt.started_at)));
+  const exact = candidates.filter(other => other.car === attempt.car && other.performance_index === attempt.performance_index);
+  const sameCar = candidates.filter(other => other.car === attempt.car);
+  const eligible = car === 'auto' ? exact.length ? exact : sameCar.length ? sameCar : candidates : candidates;
   if (mode === 'previous') return eligible.filter(other => Date.parse(other.started_at) < Date.parse(attempt.started_at))
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
   if (mode === 'best') return fastest(eligible);
@@ -40,9 +45,14 @@ function cornerFocus(corner: Corner) {
   return corner.exit_mph < corner.best_exit_mph - 2 ? 'Compare the line from the apex to the exit.' : 'Compare the entry and apex speed.';
 }
 
-function RaceReplay({ group, run, drive, custom, best, reference, compareMode, state, fail }: { group: Race; run: Run; drive: Drive;
-  custom: MapImage | null; best?: Run; reference?: Run; compareMode: CompareMode; state: State | null; fail: (error: unknown) => void }) {
+function RaceReplay({ group, run, drive, custom, best, reference, compareMode, state, fail, openDrive, revision }: { group: Race; run: Run; drive: Drive;
+  custom: MapImage | null; best?: Run; reference?: Run; compareMode: CompareMode; state: State | null; fail: (error: unknown) => void;
+  openDrive: (session: string, time: number) => void; revision: number }) {
   const [requested, setRequested] = useState<{ time: number }>();
+  const [replayTime, setReplayTime] = useState(run.start_seconds);
+  const reportPosition = useCallback((time: number) => {
+    setReplayTime(previous => Math.abs(time - previous) >= .08 ? time : previous);
+  }, []);
   const [ghostMode, setGhostMode] = useState<'clock' | 'distance'>('clock');
   const [result, setResult] = useState<{ key: string; data?: Comparison }>();
   const replay = useRef<HTMLDivElement>(null);
@@ -112,8 +122,10 @@ function RaceReplay({ group, run, drive, custom, best, reference, compareMode, s
       {exportState && <p className="export-state" role="status">{exportState.state === 'running' ? 'Exporting ghost replay.'
         : exportState.state === 'done' ? 'Saved ' + exportState.name : exportState.message}</p>}</>}
     </section>}
+    <RaceEngineer run={run} reference={reference} runs={group.runs} openDrive={openDrive} revision={revision} replayTime={replayTime}
+      seek={(time, scroll) => { setRequested({ time }); if (scroll) replay.current?.scrollIntoView({ block: 'start' }); }} />
     <div ref={replay}>
-      <Replay drive={replayDrive} custom={custom} range={range} moments={moments} seekRequest={requested}
+      <Replay drive={replayDrive} custom={custom} range={range} moments={moments} seekRequest={requested} onPositionChange={reportPosition}
         route={(time, seek) => <section className="card stage-card">
           <header className="panel-heading"><h3><MapPin size={16} /> Race route</h3><span>{number(run.length / 1609.344, 2)} mi</span></header>
           <RouteMap points={comparison || !recordedRoute.length ? points : recordedRoute} other={comparison ? ghost : undefined}
@@ -151,7 +163,8 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const [catalog, setCatalog] = useState<RaceCourse[]>([]);
   const [historical, setHistorical] = useState<HistoricalTime[]>([]);
   const [compareMode, setCompareMode] = useState<CompareMode>('best');
-  const [car, setCar] = useState('any');
+  const [car, setCar] = useState('auto');
+  const [manual, setManual] = useState('');
   const [loading, setLoading] = useState(true);
   const [references, setReferences] = useState<{ key: string; runs: string[] }>();
   const [driveResult, setDriveResult] = useState<{ session: string; drive?: Drive }>();
@@ -173,8 +186,10 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const alternatives = group?.runs.filter(item => matching?.includes(item.key)) ?? [];
   const cars = [...new Map(group?.runs.filter(item => item.car != null).map(item => [String(item.car), carName(item)])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1]));
-  const selectedCar = cars.some(([id]) => id === car) ? car : 'any';
-  const reference = run && chooseReference(run, alternatives, compareMode, selectedCar);
+  const selectedCar = car === 'any' || cars.some(([id]) => id === car) ? car : 'auto';
+  const manualOptions = alternatives.filter(other => selectedCar === 'auto' || selectedCar === 'any' || String(other.car) === selectedCar);
+  const reference = run && (compareMode === 'manual' ? manualOptions.find(item => item.key === manual)
+    ?? chooseReference(run, manualOptions, 'best', selectedCar) : chooseReference(run, alternatives, compareMode, selectedCar));
   const finished = group?.runs.filter(item => item.comparable && (!run?.comparable || !matching || item.key === run.key
     || matching.includes(item.key))) ?? [];
   const best = fastest(finished);
@@ -233,7 +248,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
       <label className="race-field">Race
         <select value={group.id} onChange={event => {
           const race = groups.find(item => item.id === event.target.value);
-          if (race) { setCar('any'); select({ raceId: race.id, attempt: race.runs[0]?.key }); }
+          if (race) { setCar('auto'); setManual(''); select({ raceId: race.id, attempt: race.runs[0]?.key }); }
         }}>
           {groups.map(item => <option key={item.id} value={item.id}>{item.name}{item.runs.length ? ' · ' + item.runs.length : ''}</option>)}
         </select>
@@ -254,12 +269,20 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
       </label>
       <label className="race-field">Reference car
         <select value={selectedCar} disabled={!cars.length} onChange={event => setCar(event.target.value)}>
+          <option value="auto">Prefer matching setup</option>
           <option value="any">Any car</option>
           {cars.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
+      {compareMode === 'manual' && <label className="race-field">Reference attempt
+        <select value={reference?.key ?? ''} disabled={!manualOptions.length} onChange={event => setManual(event.target.value)}>
+          {!manualOptions.length && <option value="">No comparable attempt</option>}
+          {manualOptions.map(item => <option key={item.key} value={item.key}>{attemptLabel(item)}</option>)}
+        </select>
+      </label>}
       {run && <div className="race-selection-meta">
-        <strong>{carName(run)}</strong><span>{run.video ? 'Gameplay and telemetry' : 'Telemetry recorded'}</span>
+        <strong>{carName(run)}</strong>{classPI(run.car_class, run.performance_index) &&
+          <span className="eng-class-pi">{classPI(run.car_class, run.performance_index)}</span>}<span>{run.video ? 'Gameplay and telemetry' : 'Telemetry recorded'}</span>
         {run.comparable && !reference && <span role="status">{!matching ? 'Finding comparable finishes…' : compareMode === 'previous' && alternatives.length
           ? 'No earlier matching finish for this car filter.' : alternatives.length ? 'No matching finish for this car filter.'
             : 'A second matching finish is needed for comparison.'}</span>}
@@ -271,7 +294,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     </section>
     {unavailable && <p className="notice" role="status">That race or attempt is no longer available. Select an attempt to review it.</p>}
     {run && (drive ? <RaceReplay key={run.key} group={group} run={run} drive={drive} custom={custom} best={best} reference={reference}
-      compareMode={compareMode} state={state} fail={fail} />
+      compareMode={compareMode} state={state} fail={fail} openDrive={openDrive} revision={revision} />
       : <div className="card empty roomy"><Flag size={35} /><strong>
         {driveResult?.session === session ? 'Could not load race replay' : 'Loading race replay.'}
       </strong></div>)}

@@ -5,7 +5,7 @@ from itertools import pairwise
 from math import atan2, degrees, floor, hypot, isfinite
 from statistics import median
 
-VERSION = 1
+VERSION = 2
 STEP = 4.0
 CELL = 32.0
 GAP = 0.75
@@ -24,7 +24,7 @@ def make_route(samples):
     coordinates = []
     distances = []
     for sample in samples:
-        point = xy(sample)
+        point = (*xy(sample), sample.get('position_y_m', 0.))
         if not all(isfinite(v) for v in point):
             continue
         if not coordinates:
@@ -55,7 +55,8 @@ def make_route(samples):
 
 
 def geometry(samples):
-    route = make_route(samples)
+    smoothed = make_route(samples)
+    route = [(x, z) for x, z, _ in smoothed]
     distance = [0.]
     for (ax, az), (bx, bz) in pairwise(route):
         distance.append(distance[-1] + hypot(bx - ax, bz - az))
@@ -106,7 +107,7 @@ def geometry(samples):
         start = bend['end']
     if start < len(route) - 1:
         sectors.append(dict(start=start, end=len(route) - 1, corner=None))
-    return dict(route=route, distance=distance, corners=bends, sectors=sectors)
+    return dict(route=route, elevation=[y for _, _, y in smoothed], distance=distance, corners=bends, sectors=sectors)
 
 
 class TrackMatcher:
@@ -114,6 +115,7 @@ class TrackMatcher:
     def __init__(self, track):
         self.route = track['route']
         self.distance = track['distance']
+        self.elevation = track['elevation']
         self.grid = defaultdict(list)
         self.segments = []
         for i, ((ax, az), (bx, bz)) in enumerate(pairwise(self.route)):
@@ -161,7 +163,9 @@ class TrackMatcher:
                 heading = 1. if last_heading is None else (ux * last_heading[0] + uz * last_heading[1]) / length
                 if error > 35 or (heading < -.15 and step >= .5):
                     continue
-                score = error + 7 * (1 - heading) + .32 * abs(expected - position)
+                level = lerp(self.elevation[i], self.elevation[i + 1], weight)
+                elevation_error = abs(level - sample.get('position_y_m', 0.))
+                score = error + 7 * (1 - heading) + .32 * abs(expected - position) + .7 * elevation_error
                 result = score, position, error
                 if best is None or result < best:
                     best = result

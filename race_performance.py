@@ -1,14 +1,15 @@
 """Evidence, sector timing and compatible ghosts over a shared reference route."""
 from collections import Counter
 from itertools import pairwise
-from statistics import mean, median
+from statistics import mean
 
 
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
-PACKET_FIELDS = ('elapsed_seconds', 'current_race_time_s', 'race_position', 'position_x_m', 'position_y_m',
+PACKET_FIELDS = ('elapsed_seconds', 'current_race_time_s', 'current_lap_s', 'race_position', 'position_x_m', 'position_y_m',
                  'position_z_m', 'speed_mps', 'yaw_rad', 'brake', 'throttle', 'steering', 'gear', 'rpm',
                  'acceleration_x_mps2', 'acceleration_y_mps2', 'acceleration_z_mps2', 'collision_speed_delta_mps',
-                 'collision_mass', 'car_class', 'car_performance_index') + tuple(
+                 'collision_mass', 'car_class', 'car_performance_index', 'drivetrain', 'cylinders', 'car_group',
+                 'rpm_max', 'rpm_idle', 'power_w', 'torque_nm', 'boost_psi') + tuple(
     f'{field}_{wheel}' for field in ('tire_slip_ratio', 'tire_slip_angle', 'suspension_travel_m') for wheel in WHEELS)
 
 
@@ -17,10 +18,10 @@ def observations(run, packets):
     config = None
     initial_clock = None
     for packet in packets:
-        if not packet['race_position'] and packet['current_race_time_s'] == 0 and samples:
+        if not packet['race_position'] and not packet['current_lap_s'] and packet['current_race_time_s'] == 0 and samples:
             continue
         sample = {key: value for key, value in packet.items() if key not in (
-            'current_race_time_s', 'race_position', 'car_class', 'car_performance_index')}
+            'current_race_time_s', 'current_lap_s', 'race_position', 'car_class', 'car_performance_index')}
         if config is None:
             config = [run.car, packet['car_class'], packet['car_performance_index']]
             initial_clock = 0 if run.start_seen else packet['current_race_time_s']
@@ -32,6 +33,17 @@ def observations(run, packets):
     if samples and run.start_seen and samples[0]['elapsed_seconds'] > run.start_seconds:
         samples.insert(0, dict(samples[0], elapsed_seconds=run.start_seconds, clock=0.))
     return samples, config
+
+
+def vehicle_stats(samples):
+    if not samples:
+        return None
+    first = samples[0]
+    recorded_max = lambda key: max((sample.get(key, 0) for sample in samples), default=0)
+    return dict(drivetrain=first.get('drivetrain'), cylinders=first.get('cylinders'),
+                category=first.get('car_group'), redline=first.get('rpm_max'), idle=first.get('rpm_idle'),
+                peak_rpm=recorded_max('rpm'), peak_power=recorded_max('power_w'), peak_torque=recorded_max('torque_nm'),
+                peak_boost=recorded_max('boost_psi'), top_speed=recorded_max('speed_mps'))
 
 
 def split_measurements(track, aligned, start, end, apex=None, raw=()):
@@ -185,7 +197,8 @@ def driver_history(attempts):
             if any(s is None or not s['valid'] for s in splits):
                 continue
             best = min(splits, key=lambda split: split['seconds'])
-            for key, count in Counter(note['label'] for split in splits for note in clues(split, best)).items():
+            for key, count in Counter(note['label'] for split in splits if split['seconds'] - best['seconds'] > .08
+                                      for note in clues(split, best)).items():
                 repeated[key] += count
     return dict(count=len(valid), trends=trends, patterns=[dict(label=key, occurrences=value)
                 for key, value in repeated.most_common() if value >= 2])

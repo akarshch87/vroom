@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from contextlib import closing
 from functools import lru_cache
 from hashlib import sha256
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 import re
@@ -13,11 +13,11 @@ from dataclasses import replace
 from race_geometry import VERSION, TrackMatcher, geometry
 from race_history import same_course
 from race_models import MODEL_VERSION, extract_features, outliers, predict, train
-from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, theoretical, timing_rows)
+from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, theoretical, timing_rows, vehicle_stats)
 from telemetry import parse_packet
 
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 
 
 def signature(*parts):
@@ -54,7 +54,7 @@ class Engineer:
         ''')
         return db
 
-    @lru_cache(maxsize=24)
+    @lru_cache(maxsize=2)
     def packets(self, run):
         return observations(run, read_samples(self.source, run))
 
@@ -102,11 +102,11 @@ class Engineer:
             splits.append(split_measurements(track, aligned, a, b, corner['apex'] if corner else None, samples[low:high]))
         result = dict(key=run.key, date=run.started_at, session=run.session, config=config, elapsed=run.elapsed,
                       route=route, splits=splits, bounds=bounds, coverage=aligned['coverage'],
-                      valid=aligned['valid'] and config is not None)
+                      valid=aligned['valid'] and config is not None, vehicle=vehicle_stats(samples))
         db.execute('INSERT OR REPLACE INTO analysis VALUES (?, ?, ?, ?)', (key, track['id'], run.key, json.dumps(result)))
         return result
 
-    def models(self, db, track, attempts, current):
+    def models(self, db, track, attempts, current, allow_training):
         rows = list(extract_features(track, attempts))
         db.executemany('INSERT OR REPLACE INTO features VALUES (?, ?, ?, ?, ?)',
                        ((track['id'], MODEL_VERSION, row['attempt'], row['corner'], json.dumps(row)) for row in rows))
@@ -114,6 +114,10 @@ class Engineer:
         # Train from attempts preceding the selected run, never use that session as training data.
         key = signature(track['id'], MODEL_VERSION, ANALYSIS_VERSION, sorted({row['attempt'] for row in past}))
         cached = db.execute('SELECT payload FROM models WHERE id=?', (key,)).fetchone()
+        if not cached and not allow_training:
+            return dict(version=MODEL_VERSION, available=len(rows), rows=len(past),
+                        sessions=len({row['session'] for row in past}), status='training deferred during recording',
+                        validation=None, clusters=None, anomalies=[], predictions=[])
         model = json.loads(cached[0]) if cached else train(past)
         if not cached:
             db.execute('INSERT OR IGNORE INTO models VALUES (?, ?, ?)', (key, track['id'], json.dumps(model)))
@@ -132,7 +136,7 @@ class Engineer:
                     largest_effect=max(drivers, key=lambda key: abs(drivers[key])), start=row['start']))
         return result
 
-    def review(self, run, alternatives, reference, scope):
+    def review(self, run, alternatives, reference, scope, *, allow_training=True):
         with closing(self.connection()) as db, db:
             track = self.course(db, run, alternatives)
             if not track:
@@ -147,13 +151,14 @@ class Engineer:
             residual = finish - sum(s['delta'] for s in splits if s['delta'] is not None) if finish is not None else None
             ideal = theoretical(analyses, scope, current['config'])
             profile = driver_history(analyses)
-            models = self.models(db, track, analyses, current)
+            models = self.models(db, track, analyses, current, allow_training)
         active = current['route']
         previous = baseline['route'] if baseline else []
         curve = [a[0] - b[0] if a and b else None for a, b in zip(active, previous)]
         overview = dict(status=None, track=track, current=active, reference=previous, attempt=run.key,
                         comparison=baseline['key'] if baseline else None, config=current['config'],
                         reference_config=baseline['config'] if baseline else None,
+                        vehicle=current['vehicle'], reference_vehicle=baseline['vehicle'] if baseline else None,
                         coverage=current['coverage'], reference_coverage=baseline['coverage'] if baseline else None,
                         finish=finish, residual=residual, elapsed=current['elapsed'], curve=curve, splits=splits,
                         ideal=ideal, profile=profile, models=models)
@@ -188,12 +193,12 @@ def choose_topic(question):
     if numbered:
         return 'corner', int(numbered[1])
     for topic, words in (('ideal', ('theoretical', 'sector best', 'ideal', 'ghost')),
-                         ('history', ('history', 'progress', 'trend', 'recurring', 'repeat', 'mistake', 'pattern')),
+                         ('history', ('history', 'progress', 'trend', 'have i improved', 'recurring', 'repeat', 'mistake', 'pattern')),
                          ('gains', ('gain', 'strongest', 'improved', 'faster')),
                          ('telemetry', ('telemetry', 'brak', 'throttle', 'slip', 'steer', 'line'))):
         if any(word in text for word in words):
             return topic, None
-    if not question.strip() or any(word in text for word in ('lost', 'loss', 'slow', 'improv', 'why', 'debrief', 'focus')):
+    if not question.strip() or any(word in text for word in ('lose', 'lost', 'loss', 'slow', 'improv', 'why', 'debrief', 'focus')):
         return 'losses', None
     return 'help', None
 
@@ -215,7 +220,7 @@ def ollama_topic(question, corner_count, model):
         topic, corner = result['topic'], result['corner']
         if topic in schema['properties']['topic']['enum'] and (topic != 'corner' or type(corner) is int and 1 <= corner <= corner_count):
             return topic, corner
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
         return None
     finally:
         http.close()
@@ -269,9 +274,32 @@ def answer(review, question, model=None):
         evidence.append(dict(label=label, time=row['current']['start'], detail=gap, notes=row['evidence']))
     if evidence:
         text = f"Start with {evidence[0]['label'].lower()}. {evidence[0]['detail']}"
+        finish = review['finish']
+        if not question and finish is not None:
+            text = f"Finished {finish:+.2f} s against the reference. {text}"
         clue = evidence[0]['notes'][0]['label'] if evidence[0]['notes'] else None
         if clue:
             text += f' Review the telemetry for {clue.lower()}.'
+        if topic == 'corner':
+            row = selected[0]
+            current = row['current']
+            previous = row['reference']
+            question_text = question.casefold()
+            if 'brak' in question_text:
+                metric, label, units = 'brake_duration', 'time on brakes', 's'
+            elif 'throttle' in question_text:
+                metric, label, units = 'throttle_at', 'throttle pickup after entry', 'm'
+            elif 'slip' in question_text:
+                metric, label, units = 'slip_ratio', 'peak tire slip ratio', ''
+            else:
+                metric, label, units = 'exit_speed', 'exit speed', 'm/s'
+            value = current[metric]
+            if value is not None:
+                suffix = f' {units}' if units else ''
+                text += f' Recorded {label} was {value:.2f}{suffix}'
+                if previous and previous['valid'] and previous[metric] is not None:
+                    text += f", compared with {previous[metric]:.2f}{suffix} in the reference"
+                text += '.'
     return dict(text=text, evidence=evidence, provider='Ollama + measured telemetry' if local else 'On-device')
 
 

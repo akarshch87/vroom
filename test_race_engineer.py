@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, split_measurements, theoretical, timing_rows
+from race_performance import PACKET_FIELDS, split_measurements, theoretical, timing_rows, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -105,6 +105,18 @@ class GeometryTests(unittest.TestCase):
         self.assertTrue(all(run.comparable for run in next(iter(paired.values()))))
 
 
+class VehicleTests(unittest.TestCase):
+    def test_power_and_torque_are_observed_not_catalog_ratings(self):
+        rows = packets(line(0, 0, 120, 0, 3))
+        rows[0].update(rpm_max=8000, rpm_idle=900, drivetrain=2, cylinders=6, car_group=4)
+        rows[1].update(power_w=210_000, torque_nm=390, boost_psi=15)
+        rows[2].update(power_w=320_000, torque_nm=370, boost_psi=13, rpm=7480)
+        detail = vehicle_stats(rows)
+        self.assertEqual((detail['peak_power'], detail['peak_torque'], detail['peak_boost']), (320_000, 390, 15))
+        self.assertEqual((detail['drivetrain'], detail['cylinders'], detail['redline'], detail['peak_rpm']), (2, 6, 8000, 7480))
+        self.assertIsNone(vehicle_stats([]))
+
+
 class TheoryTests(unittest.TestCase):
     @staticmethod
     def attempt(key, speeds, times, config):
@@ -150,6 +162,8 @@ class PersistenceTests(unittest.TestCase):
             self.assertAlmostEqual(result['residual'], 0.)
             for item in result['debrief']['evidence']:
                 self.assertIn(item['time'], [row['current']['start'] for row in result['splits']])
+            self.assertTrue(answer(result, 'Where did I lose time?')['evidence'])
+            self.assertIn('aligned attempts', answer(result, 'How have I improved?')['text'])
             with patch('race_engineer.ollama_topic', return_value=('corner', 1)):
                 report = answer(result, 'Explain this corner', 'mock')
             row = next(row for row in result['splits'] if row['corner'] == 1)
@@ -162,6 +176,23 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse({r['session'] for r in a} & {r['session'] for r in b})
         self.assertLess(max(r['date'] for r in a), min(r['date'] for r in b))
         self.assertIsNone(train(rows)['model'])
+
+    def test_model_must_beat_per_corner_holdout_median(self):
+        rows = []
+        for session in range(30):
+            for corner in range(3):
+                speed = 18 + (session * 7 % 17)
+                rows.append(dict(session=str(session), date=f'{session:02d}', corner=corner, entry_speed=speed,
+                                 length=40 + 3 * corner, angle=42 + 4 * corner, pi=750, car_class=4,
+                                 seconds=7 + .2 * corner - .12 * speed, collision=False, vertical=2,
+                                 brake_peak=.3, brake_duration=.5, steering_peak=.4,
+                                 corrections=1, slip_ratio=.1, line_error=2))
+        fitted = train(rows)
+        self.assertEqual(fitted['status'], 'validated')
+        self.assertLess(fitted['validation']['model']['mae'], fitted['validation']['baseline']['mae'])
+        for row in rows:
+            row['seconds'] = 2 + row['corner']
+        self.assertEqual(train(rows)['status'], 'baseline retained')
 
 
 if __name__ == '__main__':
