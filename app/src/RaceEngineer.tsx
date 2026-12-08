@@ -473,7 +473,7 @@ function Debrief({ report, pick }: { report: RunDebrief; pick: (corner: number) 
         : <p className="eng-muted">Nothing. The ghost was quicker everywhere.</p>}</div>
       <div><h3>No you didn't!</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
         : <p className="eng-muted">Nothing to fix. Suspicious.</p>}</div>
-      <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>
+      <div><h3>Highlights</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>
     </div>
   </section>;
 }
