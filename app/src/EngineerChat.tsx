@@ -35,8 +35,8 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek }:
     setConversation({ key, turns: [...turns, answered] });
     setPending(false);
   }
-  return <section className="engineer eng-chat" aria-label="Race engineer">
-    <header className="eng-chat-head"><h2>Race engineer</h2>
+  return <section className="engineer eng-chat" aria-label="vroomie">
+    <header className="eng-chat-head"><h2 className="vroomie-name">vroomie<small>the vroom AI</small></h2>
       <span className="eng-ai-status" role="status"><span className={assistant?.active ? 'on' : ''} />
         {assistant ? assistant.active ? `${assistant.provider === 'ollama' ? 'Local AI' : 'Cloud AI'} · ${assistant.model}`
           : 'Built-in answers' : 'Checking…'}</span></header>
@@ -51,7 +51,7 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek }:
     {!turns.length && <div className="eng-suggestions">
       {suggestions.map(text => <button key={text} disabled={pending} onClick={() => void ask(text)}>{text}</button>)}</div>}
     <form onSubmit={event => { event.preventDefault(); void ask(question); }}><input value={question} maxLength={500}
-      placeholder={turns.length ? 'Ask a follow-up' : 'Ask about this race'} aria-label="Question for the race engineer"
+      placeholder={turns.length ? 'Ask a follow-up' : 'Ask vroomie about this race'} aria-label="Question for vroomie"
       onChange={event => setQuestion(event.target.value)} />
       <button disabled={pending || !question.trim()} className="eng-action">{pending ? 'Thinking…' : 'Ask'}</button></form>
     {turns.length > 0 && <button type="button" disabled={pending} className="eng-action eng-new-chat" onClick={() => setConversation(undefined)}>New chat</button>}

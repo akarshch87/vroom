@@ -53,7 +53,9 @@ h3 svg { color: var(--quiet); }
 .topbar { app-region: drag; height: 52px; display: flex; align-items: center; gap: 28px;
   padding: 0 150px 0 22px; border-bottom: 1px solid var(--line); background: #0c0d11; }
 .topbar button, .topbar nav { app-region: no-drag; }
-.wordmark { font: italic 700 25px/1 var(--display); letter-spacing: -.01em; }
+.wordmark { font: italic 700 25px/1 var(--display); letter-spacing: -.01em; background: none; border: 0; padding: 4px 2px; min-height: 0; color: inherit; cursor: pointer; }
+.wordmark:hover { color: var(--accent); }
+.wordmark.nav-active { color: #fff; }
 .topbar nav { display: flex; gap: 2px; align-self: stretch; }
 .topbar nav button { height: 100%; min-height: 0; border-radius: 0; background: none; color: var(--quiet); font-weight: 500; padding: 0 12px;
   border-bottom: 2px solid transparent; border-top: 2px solid transparent; }

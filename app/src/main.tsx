@@ -380,8 +380,9 @@ function App() {
   const days = groupByDay(filtered);
   return <>
     <header className="topbar">
-      <strong className="wordmark">vroom</strong>
-      <nav aria-label="vroom screens">{nav.map(name => <button key={name} type="button" className={page === name ? 'nav-active' : ''}
+      <button type="button" className={'wordmark' + (page === 'Drives' ? ' nav-active' : '')} title="Drives" aria-label="vroom, your drives"
+        aria-current={page === 'Drives' ? 'page' : undefined} onClick={() => navigate('Drives')}>vroom</button>
+      <nav aria-label="vroom screens">{nav.filter(name => name !== 'Drives').map(name => <button key={name} type="button" className={page === name ? 'nav-active' : ''}
         aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>{name}</button>)}</nav>
       <div className="topbar-status">
         <span className={'status ' + (state?.receiving ? 'online' : state?.receiver_error ? 'offline' : '')} title={`Data Out on 127.0.0.1:${state?.port ?? 5301}`}>

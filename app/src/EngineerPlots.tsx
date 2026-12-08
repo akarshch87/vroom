@@ -13,6 +13,13 @@ function coordinate(x: number, y: number, connected = false) {
   return `${connected ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`;
 }
 
+/** Time gap colours: grey when even, fading to green the further ahead and to red the further behind. No yellow in between. */
+export function gapColor(shade: number) {
+  const t = (shade - 15) / 15;
+  if (Math.abs(t) < .07) return 'hsl(0 0% 70%)';
+  return `hsl(${t > 0 ? 140 : 0} ${Math.round(25 + Math.abs(t) * 60)}% ${Math.round(70 - Math.abs(t) * 8)}%)`;
+}
+
 export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected }: { data: Analysis; cursor: number;
   corner?: Bend; mode: 'speed' | 'delta' | 'ideal'; select: (index: number) => void; marker: (bend: Bend) => void; ghostClock: number | null;
   /** Viewbox size; the course is fitted inside it. */
@@ -56,12 +63,22 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     const ghostLine = synthetic ? steps(0, synthetic.length - 1).map((i, j) =>
       coordinate(...project(synthetic[i][1], synthetic[i][2]), j > 0)).join('') : '';
     const timed = synthetic ? data.current.filter((point): point is Meter => point !== null) : [];
-    return { project, indices, line, reference: trace(data.reference), bands, synthetic, ghostLine, timed };
+    // The ghost's own points in time order, so its dot shows where the ghost was at the same race time as you.
+    const ghostTimed = data.reference.filter((point): point is Meter => point !== null);
+    return { project, indices, line, reference: trace(data.reference), bands, synthetic, ghostLine, timed, ghostTimed };
   }, [data, route, corner, mode, width, height, deltas]);
   const active = data.current[cursor];
   const reference = data.reference[cursor];
   let dot = active ? view.project(active[1], active[2]) : null;
   let ghost = reference && mode !== 'ideal' ? view.project(reference[1], reference[2]) : null;
+  if (active && mode !== 'ideal' && view.ghostTimed.length > 1) {
+    const frames = view.ghostTimed, t = active[0];
+    let low = 0, high = frames.length - 1;
+    while (high - low > 1) { const center = (low + high) >>> 1; if (frames[center][0] <= t) low = center; else high = center; }
+    const a = frames[low], b = frames[high];
+    const w = Math.max(0, Math.min(1, (t - a[0]) / Math.max(.001, b[0] - a[0])));
+    ghost = view.project(a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w);
+  }
   if (view.synthetic) {
     const points = view.synthetic;
     const t = ghostClock ?? active?.[0] ?? 0;
@@ -127,9 +144,9 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     if (Number.isFinite(distance)) select(index);
   }}>
     <path className="eng-course-bed" d={view.line} />
-    <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
-      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' && shade === 15 ? '#b7aebf' : `hsl(${shade * 4} 78% 64%)`} />)}
+      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' ? gapColor(shade) : `hsl(${shade * 4} 78% 64%)`} />)}
+    <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {deltas && corners.map((bend, index) => {
       const [x, y] = view.project(...route[bend.apex]);
       const [bx, by] = badges[index];
@@ -159,8 +176,9 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); marker(bend); } }}>
         <circle r="9" /><text textAnchor="middle" y=".35em">{bend.number}</text></g>;
     })}
-    {ghost && <circle cx={ghost[0]} cy={ghost[1]} r="5" className={mode === 'ideal' ? 'eng-ghost-ideal' : 'eng-ghost-dot'} />}
-    {dot && <circle cx={dot[0]} cy={dot[1]} r="5" className="eng-active-dot" />}
+    {dot && <circle cx={dot[0]} cy={dot[1]} r="6" className="eng-active-dot" />}
+    {ghost && <circle cx={ghost[0]} cy={ghost[1]} r={mode === 'ideal' ? 5 : 8} className={mode === 'ideal' ? 'eng-ghost-ideal' : 'eng-ghost-dot'} />}
+    {ghost && mode !== 'ideal' && <text className="eng-ghost-tag" x={ghost[0]} y={ghost[1] - 13} textAnchor="middle">ghost</text>}
   </svg>;
 }
 

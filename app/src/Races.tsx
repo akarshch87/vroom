@@ -35,7 +35,7 @@ function useWide() {
   }, []);
   return wide;
 }
-const panelNames = { map: 'Track map', corner: 'Corner details', traces: 'Traces', engineer: 'Race engineer', more: 'Sectors, best and profile' } as const;
+const panelNames = { map: 'Track map', corner: 'Corner details', traces: 'Traces', engineer: 'vroomie (AI chat)', more: 'Corner by corner, best and profile' } as const;
 
 function ViewMenu({ view, set, video }: { view: View; set: (next: View) => void; video: boolean }) {
   return <details className="view-menu">
@@ -121,8 +121,8 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
   </div>;
 }
 
-function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, best, state, fail, openDrive, select, revision, renamed }: {
-  group: Race; run: Run; drive?: Drive; custom: MapImage | null; reference?: Run; references?: Run[]; ghost: string; setGhost: (value: string) => void;
+function RaceReview({ group, run, drive, custom, reference, references, ghost, setGhost, ghostLabels, best, state, fail, openDrive, select, revision, renamed }: {
+  group: Race; run: Run; drive?: Drive; custom: MapImage | null; reference?: Run; references?: Run[]; ghost: string; setGhost: (value: string) => void; ghostLabels: { best: string; previous: string };
   best?: Run; state: State | null; fail: (error: unknown) => void; openDrive: (session: string, time: number) => void;
   select: (value: RaceSelection) => void; revision: number; renamed: () => void }) {
   const [naming, setNaming] = useState<string>();
@@ -209,8 +209,8 @@ function RaceReview({ group, run, drive, custom, reference, references, ghost, s
         <small>{shortDate.format(new Date(item.started_at))}{item.car !== run.car ? ' · ' + carName(item).replace(/^\d{4} /, '') : ''}</small>
       </button>)}</div>
       {(run.comparable || run.status === 'restarted') && <label className="ghost-select">Ghost<select value={ghost} disabled={!references?.length} onChange={event => setGhost(event.target.value)}>
-        <option value="best">Best finish</option>
-        <option value="previous">Previous finish</option>
+        <option value="best">{ghostLabels.best}</option>
+        <option value="previous">{ghostLabels.previous}</option>
         {(references ?? []).map(item => <option key={item.key} value={'run:' + item.key}>{attemptLabel(item)}</option>)}
       </select></label>}
       {reference && <button type="button" className="quiet" disabled={!comparison || !state?.ffmpeg || exportState?.state === 'running'}
@@ -269,6 +269,13 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const finished = group?.runs.filter(item => item.comparable && (!run?.comparable || !matching || item.key === run.key
     || matching.includes(item.key))) ?? [];
   const best = fastest(finished);
+  // Say exactly which finish each ghost choice is, so "best finish" on your best run isn't a mystery.
+  const bestGhost = run && chooseReference(run, alternatives, 'best', 'auto');
+  const previousGhost = run && chooseReference(run, alternatives, 'previous', 'auto');
+  const ghostLabels = {
+    best: bestGhost ? `Your ${run?.key === best?.key ? '2nd-best' : 'best'} finish · ${clock(bestGhost.elapsed, true)}` : 'Your best finish',
+    previous: previousGhost ? `Your previous finish · ${clock(previousGhost.elapsed, true)}` : 'Your previous finish',
+  };
 
   useEffect(() => {
     let active = true;
@@ -316,6 +323,6 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
     <HistoricalResults catalog={catalog} raceId={group.id} rows={historical} fail={fail} saved={setHistorical} />
   </div>;
   return <RaceReview key={run.key} group={group} run={run} drive={drive} custom={custom} reference={reference}
-    references={matching ? alternatives.filter(item => item.comparable) : undefined} ghost={ghost} setGhost={setGhost} best={best}
+    references={matching ? alternatives.filter(item => item.comparable) : undefined} ghost={ghost} setGhost={setGhost} ghostLabels={ghostLabels} best={best}
     state={state} fail={fail} openDrive={openDrive} select={select} revision={revision} renamed={() => setReload(value => value + 1)} />;
 }

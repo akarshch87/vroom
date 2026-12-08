@@ -100,10 +100,12 @@ export function runDebrief({ splits, deltas, finish, ghostFinish, topSpeed, idea
   let headline = '';
   if (finish != null && ghostFinish != null) {
     const gap = finish - ghostFinish;
-    headline = Math.abs(gap) < .005 ? 'Dead level with the ghost.' : `${fixed(gap, 2)} s ${gap < 0 ? 'faster' : 'slower'} than the ghost.`;
+    headline = Math.abs(gap) < .005 ? 'dead even with the ghost. spooky.'
+      : gap < 0 ? `yippee! ${fixed(gap, 2)} s faster than the ghost.` : `damn you suck. ${fixed(gap, 2)} s slower than the ghost.`;
   } else if (timed.length) {
     const sum = timed.reduce((total, item) => total + item.delta, 0);
-    headline = `${fixed(sum, 2)} s ${sum < 0 ? 'gained' : 'lost'} over the ${timed.length} corners you completed.`;
+    headline = sum < 0 ? `yippee! ${fixed(sum, 2)} s gained over the ${timed.length} corners you finished.`
+      : `damn you suck. ${fixed(sum, 2)} s lost over the ${timed.length} corners you finished.`;
   }
   if (timed.length) {
     const won = timed.filter(item => item.delta < 0).length;
