@@ -33,7 +33,7 @@ from video_library import VideoLibrary, find_ffmpeg
 
 DRIVE_ID = re.compile(r'^[0-9a-f]{32}$')
 OVERVIEW_SAMPLES = 60000
-ENGINEER_METHODS = frozenset(('raceEngineer',))
+ENGINEER_METHODS = frozenset(('raceEngineer', 'raceOverview'))
 # Language model calls can take many seconds. They get their own thread so reviews stay responsive,
 # and neither thread touches UDP ingestion, which runs on the recorder's receiver thread.
 AI_METHODS = frozenset(('raceEngineerAsk', 'engineerAi'))
@@ -342,6 +342,18 @@ class DesktopService:
                 self.last_review = key, self.engineer.review(run, alternatives, reference, scope, allow_training=train)
             return self.last_review[1]
 
+    def race_overview(self, attempt):
+        """Every finish and restart on the course of this attempt, for the race overview."""
+        for group in self.race_groups(self.completed()).values():
+            run = next((item for item in group if item.key == attempt), None)
+            if run is None:
+                continue
+            if not run.race_id:
+                return dict(status='This attempt isn\'t matched to a course yet.')
+            peers = [item for item in group if item.comparable or (item.status == 'restarted' and item.race_id)]
+            return self.engineer.overview(peers)
+        raise ValueError('Choose a recorded race.')
+
     def race_engineer_ask(self, attempt, reference, scope, question, history=None):
         return self.engineer_ai.ask(self.race_engineer(attempt, reference, scope), question, history or [])
 
@@ -530,7 +542,7 @@ class DesktopService:
         routes = {
             'state': self.state, 'sessions': self.sessions, 'drive': self.detail, 'drivePacked': self.packed_drive, 'driveWindow': self.replay_window,
             'record': self.record, 'video': self.toggle_video, 'races': self.races, 'compare': self.compare,
-            'raceEngineer': self.race_engineer, 'raceEngineerAsk': self.race_engineer_ask,
+            'raceEngineer': self.race_engineer, 'raceOverview': self.race_overview, 'raceEngineerAsk': self.race_engineer_ask,
             'engineerAi': lambda refresh=False: self.engineer_ai.status(bool(refresh)),
             'engineerAiSet': self.engineer_ai.save,
             'telemetry': lambda key, seconds: self.recorder.telemetry_at(drive_id(key), float(seconds)),

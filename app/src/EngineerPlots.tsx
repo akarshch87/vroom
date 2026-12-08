@@ -20,12 +20,14 @@ export function gapColor(shade: number) {
   return `hsl(${t > 0 ? 140 : 0} ${Math.round(25 + Math.abs(t) * 60)}% ${Math.round(70 - Math.abs(t) * 8)}%)`;
 }
 
-export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected }: { data: Analysis; cursor: number;
+export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected, labelOf }: { data: Analysis; cursor: number;
   corner?: Bend; mode: 'speed' | 'delta' | 'ideal'; select: (index: number) => void; marker: (bend: Bend) => void; ghostClock: number | null;
   /** Viewbox size; the course is fitted inside it. */
   size?: [number, number];
   /** When given, every corner is drawn as a label with its time gained or lost. */
-  deltas?: Map<number, number | null>; selected?: number }) {
+  deltas?: Map<number, number | null>; selected?: number;
+  /** How a corner's value is written on its label, and whether it reads as good or bad. Defaults to a signed time gap. */
+  labelOf?: (value: number) => { text: string; tone: 'gain' | 'loss' | '' } }) {
   const { route, corners } = data.track;
   const [width, height] = size;
   const view = useMemo(() => {
