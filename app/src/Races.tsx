@@ -70,14 +70,22 @@ export function chooseReference(attempt: Run, alternatives: Run[], mode: Compare
   return eligible.reduce<Run | undefined>((slowest, other) => !slowest || other.elapsed > slowest.elapsed ? other : slowest, undefined);
 }
 
+/** Finish times oldest to newest. Lower on the chart is faster, so improvement runs downhill. */
 function Trend({ runs }: { runs: Run[] }) {
   const times = runs.filter(run => run.comparable).sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at)).map(run => run.elapsed);
   if (times.length < 2) return <span className="muted">{times.length ? 'One finish' : 'No finishes'}</span>;
   const low = Math.min(...times), high = Math.max(...times), span = high - low || 1;
-  const points = times.map((value, i) => `${(i / (times.length - 1)) * 116 + 2},${((value - low) / span) * 24 + 3}`).join(' ');
-  const faster = times[times.length - 1] <= times[0];
-  return <svg className="race-trend" viewBox="0 0 120 30" role="img" aria-label={faster ? 'Finish times getting faster' : 'Finish times getting slower'}>
-    <polyline points={points} /></svg>;
+  const y = (value: number) => 3 + (value - low) / span * 24;
+  const coords = times.map((value, i) => [(i / (times.length - 1)) * 112 + 4, high === low ? 15 : 27 - (y(value) - 3)] as const);
+  const change = times[times.length - 1] - times[0];
+  const faster = change <= 0;
+  const [lastX, lastY] = coords[coords.length - 1];
+  return <span className="race-trend-cell" title={`${times.length} finishes, oldest to newest. Lower is faster.`}>
+    <svg className={'race-trend ' + (faster ? 'faster' : 'slower')} viewBox="0 0 120 30" role="img"
+      aria-label={`${faster ? 'Faster' : 'Slower'} by ${number(Math.abs(change), 1)} seconds from your first finish to your latest`}>
+      <polyline points={coords.map(([px, py]) => `${px},${py}`).join(' ')} /><circle cx={lastX} cy={lastY} r="2.6" /></svg>
+    <small className={faster ? 'gain' : 'loss'}>{delta(change)}</small>
+  </span>;
 }
 
 function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }: { groups: Race[]; historical: HistoricalTime[];

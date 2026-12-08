@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, X } from 'lucide-react';
 import { Replay } from './Replay';
-import { Cockpit } from './Telemetry';
+import { Cockpit, WheelDetails } from './Telemetry';
+import { LiveMenu, LiveStatGrid, useLiveLayout } from './LiveStats';
 import { Races } from './Races';
 import { Settings } from './Settings';
 import { call, clock, date, delta, displayName, drivingTime, number, raceDate, raceStatus,
@@ -159,6 +160,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
   const reference = useRef<{ run?: LapReference; index: number; last: number }>({ index: 0, last: 0 });
   const [history, setHistory] = useState<LapReference[]>([]);
   const [pace, setPace] = useState<number | null>(null);
+  const [layout, setLayout] = useLiveLayout();
   const point = state?.latest;
   useEffect(() => {
     let active = true;
@@ -193,10 +195,16 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
     match.index = index;
     setPace(closest < 45 ? lap - (path[index].race_time ?? path[index].t - path[0].t) : null);
   }, [point, history]);
+  const cockpit = layout.panels.filter((panel): panel is 'engine' | 'inputs' | 'grip' => panel === 'engine' || panel === 'inputs' || panel === 'grip');
   return <div className="live-page">
-    {!state?.receiving && <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div>}
-    <Cockpit sample={point} trail={trail} showSlip />
-    {state?.receiving && <section className="card pace-card">
+    <div className="live-head">
+      {!state?.receiving ? <div className="notice"><Activity size={18} /> Waiting for data on 127.0.0.1:{state?.port ?? 5301}</div> : <span />}
+      <LiveMenu layout={layout} set={setLayout} />
+    </div>
+    <Cockpit sample={point} trail={trail} showSlip show={cockpit} />
+    <LiveStatGrid sample={point} layout={layout} set={setLayout} />
+    {layout.panels.includes('tires') && <WheelDetails current={point ?? undefined} />}
+    {state?.receiving && layout.panels.includes('pace') && <section className="card pace-card">
       <div><h3>Best lap delta</h3><span className="muted">{reference.current.run?.car_name || 'Same car and route'}</span></div>
       <div className="pace-track">{pace !== null && <i style={{
         left: (pace < 0 ? 50 - Math.min(Math.abs(pace) * 12, 50) : 50) + '%',

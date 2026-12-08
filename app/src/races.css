@@ -14,8 +14,15 @@
 .race-name, .race-time { font: 600 21px/1.1 var(--display); color: #fff; }
 .race-name { text-transform: uppercase; }
 .race-time { font-variant-numeric: tabular-nums; }
-.race-trend { width: 120px; height: 30px; display: block; }
-.race-trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.race-trend { width: 84px; height: 26px; display: block; flex: none; }
+.race-trend polyline { fill: none; stroke: #8a8f9c; stroke-width: 1.6; stroke-linejoin: round; }
+.race-trend circle { fill: #8a8f9c; }
+.race-trend.faster polyline, .race-trend.faster circle { stroke: var(--mint); fill: var(--mint); }
+.race-trend.faster polyline { fill: none; }
+.race-trend-cell { display: inline-flex; align-items: center; gap: 8px; }
+.race-trend-cell small { font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap; }
+.race-trend-cell small.gain { color: var(--mint); }
+.race-trend-cell small.loss { color: #ff8a8a; }
 
 /* Race review */
 .race-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px 48px; flex-wrap: wrap; }
