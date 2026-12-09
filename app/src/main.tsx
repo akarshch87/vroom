@@ -135,7 +135,7 @@ function Garage({ fail }: { fail: (error: unknown) => void }) {
   return <><div className="garage-grid">
     {cars.map(car => <section className="card garage-card" key={car.car_ordinal}>
       <CarFront size={24} /><h2>{car.name}</h2>
-      <div className="mini-metrics"><span>Time driving <b>{drivingTime(car.driving_seconds ?? car.duration_seconds)}</b></span><span>Distance <b>{number(car.distance_miles, 1)} mi</b></span>
+      <div className="mini-metrics"><span title="Only the time the car was moving">Moving time <b>{drivingTime(car.driving_seconds ?? car.duration_seconds)}</b></span><span>Distance <b>{number(car.distance_miles, 1)} mi</b></span>
         <span>Top speed <b>{number(car.max_speed_mph)} mph</b></span></div>
       <button onClick={() => { setName(car.name); setEditing(car); }}>Edit car name</button>
     </section>)}
@@ -169,7 +169,7 @@ function Stats({ drives, active }: { drives: Session[]; active: number }) {
   const fastest = Math.max(0, ...drives.map(drive => drive.max_speed_mph));
   const cars = new Set(drives.flatMap(drive => drive.car_ordinal == null ? [] : [drive.car_ordinal])).size;
   return <div className="stat-grid">
-    {[['Time driving', drivingTime(totalDriving(drives) + active)], ['Distance', number(miles, 1) + ' mi'],
+    {[['Moving time', drivingTime(totalDriving(drives) + active)], ['Distance', number(miles, 1) + ' mi'],
       ['Top speed', number(fastest) + ' mph'], ['Cars driven', cars], ['Favorites', drives.filter(d => d.favorite).length]].map(([label, value]) =>
       <section className="card big-stat" key={label}><span>{label}</span><strong>{value}</strong></section>)}
   </div>;

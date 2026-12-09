@@ -78,7 +78,7 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
     if (entry != null && low != null && exit != null)
       add(`In at ${fixed(entry * MPH)} mph, down to ${fixed(low * MPH)}, back on the gas at ${fixed(exit * MPH)} mph.`, 1, 'neutral');
     const slip = num(you, 'slip_ratio');
-    if (slip != null && slip >= 1) add(`Tire slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
+    if (slip != null && slip >= 1) add(`Tire slip peaked at ${slip.toFixed(2)}, so a wheel spun or slid for a moment.`, 1, 'bad');
   }
   if (you.collision === true) add('Contact was detected in this corner.', 3, 'bad');
   const Who = who.charAt(0).toUpperCase() + who.slice(1);

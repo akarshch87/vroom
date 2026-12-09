@@ -277,7 +277,7 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
           const locks = field.label === 'Lockup';
           return <tr key={field.label}><th scope="row">{field.label}</th>{finish ? cell(finish) : <td><span className="eng-muted">—</span></td>}{cell(chosen.best)}
             {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : middle(field)}
-            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} total={chosen.n} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} />}</td></tr>;
+            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} total={chosen.n} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} show={value => field.show(value)} />}</td></tr>;
         })}</tbody>
       </table>}
     <div className="deep-chips">{stats.map(item => item && item.split.corner != null && <button type="button" key={item.split.number}
@@ -287,13 +287,15 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
 
 /** Every run at a glance, as a box and whisker: whiskers reach your lowest and highest value, the box holds the middle half
  * of your runs and the tick is the typical (middle) run. Fastest run through here green, slowest red, your best finish a pink ring. */
-function Strip({ values, total, best, worst, finish, unit }: { values: (number | null)[]; total: number; best: number | null; worst: number | null; finish: number | null; unit: string }) {
+function Strip({ values, total, best, worst, finish, unit, show }: { values: (number | null)[]; total: number; best: number | null; worst: number | null; finish: number | null; unit: string;
+  /** Writes a value the same way the table does ("76 m before", not "−76 m"). */
+  show?: (value: number) => string }) {
   const present = values.filter((v): v is number => v != null);
   if (present.length < 2) return <span className="eng-muted">—</span>;
   const low = Math.min(...present), high = Math.max(...present), span = high - low || 1;
   const x = (v: number) => 6 + (v - low) / span * 128;
   const places = unit === 's' || unit === '' ? 2 : 0;
-  const label = (v: number) => number(v, places) + (unit ? ' ' + unit : '');
+  const label = (v: number) => show ? show(v) : number(v, places) + (unit ? ' ' + unit : '');
   const q1 = quantile(present, .25), mid = quantile(present, .5), q3 = quantile(present, .75);
   return <span className="deep-strip-scale">
     <small>{label(low)}</small>

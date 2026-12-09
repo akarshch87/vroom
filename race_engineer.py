@@ -17,7 +17,7 @@ from telemetry import parse_packet
 
 IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
-ANALYSIS_VERSION = 9  # 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
+ANALYSIS_VERSION = 10  # 10: g-force peaks ignore one-packet spikes; stitched lap clock starts with yours. 9: 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):
@@ -345,13 +345,14 @@ def answer(review, question):
             elif 'slip' in question_text:
                 metric, label, units = 'slip_ratio', 'peak tire slip ratio', ''
             else:
-                metric, label, units = 'exit_speed', 'exit speed', 'm/s'
+                metric, label, units = 'exit_speed', 'exit speed', 'mph'
             value = current[metric]
+            scale = 2.236936 if units == 'mph' else 1
             if value is not None:
                 suffix = f' {units}' if units else ''
-                text += f' Recorded {label} was {value:.2f}{suffix}'
+                text += f' Recorded {label} was {value * scale:.2f}{suffix}'
                 if previous and previous['valid'] and previous[metric] is not None:
-                    text += f", compared with {previous[metric]:.2f}{suffix} in the reference"
+                    text += f", compared with {previous[metric] * scale:.2f}{suffix} in the reference"
                 text += '.'
     return dict(text=text, evidence=evidence, provider='Built-in answers')
 

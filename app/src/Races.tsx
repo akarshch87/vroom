@@ -167,7 +167,9 @@ function RaceReview({ driveFailed, retryDrive, scope, overview, group, run, driv
 
   const seek = (time: number, scroll = false) => {
     setRequested({ time });
-    if (scroll) top.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Bring the video (or the map, if there's no video) into view, so a clicked turn visibly does something.
+    if (scroll) (top.current?.querySelector('video') ?? top.current?.querySelector('.analysis-map') ?? top.current)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
 
   const exportState = state?.export;

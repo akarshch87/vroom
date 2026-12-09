@@ -129,6 +129,17 @@ def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP
     return None, False
 
 
+def steady_peak(values):
+    """The biggest reading that lasted at least two packets in a row.
+
+    A kerb strike or a bad packet can report one impossible spike (11 g); a real peak holds for a moment.
+    """
+    values = [abs(value) for value in values]
+    if len(values) < 2:
+        return values[0] if values else 0.
+    return max(min(left, right) for left, right in zip(values, values[1:]))
+
+
 def speed_at(points, distance, where, begin=0):
     """Speed at a track distance, read between the two recorded points around it."""
     for i in range(begin, len(points) - 1):
@@ -175,9 +186,9 @@ def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None
                 brake_at=brake_at, brake_carried=brake_carried, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
                 throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
-                slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),
-                longitudinal=max(abs(point['acceleration_z_mps2']) for point in raw),
-                vertical=max(abs(point['acceleration_y_mps2']) for point in raw), suspension=suspension,
+                slip_ratio=ratio, slip_angle=angle, lateral=steady_peak(point['acceleration_x_mps2'] for point in raw),
+                longitudinal=steady_peak(point['acceleration_z_mps2'] for point in raw),
+                vertical=steady_peak(point['acceleration_y_mps2'] for point in raw), suspension=suspension,
                 line_error=mean(point['line_error'] for point in points),
                 collision=any(point['collision_mass'] > 0 and abs(point['collision_speed_delta_mps']) >= 1 for point in raw),
                 lockup=locked(raw),
@@ -284,7 +295,9 @@ def stitched(analyses, ideal, current):
     by_key = {attempt['key']: attempt for attempt in analyses}
     route = [None] * len(current['route'])
     splits = []
-    offset = 0.
+    # Start the stitched lap's clock where yours starts, so the gap reads 0 at the start line.
+    first = current['bounds'][0][0] if current['bounds'] else 0
+    offset = current['route'][first][0] if current['route'] and current['route'][first] else 0.
     for i, source in enumerate(ideal['sectors']):
         attempt = by_key.get(source['key'])
         if attempt is None or not attempt['splits'][i]:
