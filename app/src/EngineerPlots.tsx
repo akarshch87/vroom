@@ -147,7 +147,7 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     };
     const edge = (x: number, y: number, bx: number, by: number): [number, number] =>
       [Math.max(bx - halfW, Math.min(bx + halfW, x)), Math.max(by - halfH, Math.min(by + halfH, y))];
-    return corners.map(bend => {
+    const spots = corners.map(bend => {
       const [x, y] = zp(view.project(...route[bend.apex]));
       if (x < 0 || x > width || y < 0 || y > height) return null;
       // Outside of the bend: from the middle of the chord through the apex.
@@ -174,6 +174,20 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       leads.push([x, y, ...edge(x, y, spot[0], spot[1])]);
       return spot;
     });
+    // Any two leader lines that still cross: swapping their labels always uncrosses them.
+    const apexes = corners.map(bend => zp(view.project(...route[bend.apex])));
+    for (let pass = 0; pass < 4; pass++) {
+      let swapped = false;
+      for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+        const a = spots[i], b = spots[j];
+        if (!a || !b) continue;
+        const [ax, ay] = apexes[i], [bx, by] = apexes[j];
+        if (Math.hypot(a[0] - ax, a[1] - ay) > 260 || Math.hypot(b[0] - bx, b[1] - by) > 260) continue;
+        if (cross(ax, ay, ...edge(ax, ay, a[0], a[1]), bx, by, ...edge(bx, by, b[0], b[1]))) { spots[i] = b; spots[j] = a; swapped = true; }
+      }
+      if (!swapped) break;
+    }
+    return spots;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, route, corners, deltas, width, height, zoom]);
   return <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '') + (zoom.k > 1 ? ' zoomed' : '')} aria-label="Interactive course map"
