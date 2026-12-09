@@ -1,4 +1,4 @@
-const { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 
 if (process.platform !== 'win32' || process.arch !== 'x64') {
@@ -22,9 +22,11 @@ if (!existsSync(join(release, 'vroom.exe')) || !existsSync(packagedVersion) ||
 }
 writeFileSync(join(shell, 'package.json'), JSON.stringify({ name: 'vroom', version: '0.2.0', main: 'main.cjs' }));
 for (const file of ['main.cjs', 'preload.cjs']) copyFileSync(join(appDir, file), join(shell, file));
+// Replace the screen files outright so old builds don't pile up.
+rmSync(join(shell, 'dist'), { recursive: true, force: true });
 cpSync(join(appDir, 'dist'), join(shell, 'dist'), { recursive: true });
 for (const file of [
-  'analysis_tools.py', 'car_catalog.json', 'clip_capture.py', 'desktop_service.py', 'fh6_tracks.json', 'garage.py', 'instance.py',
+  'analysis_tools.py', 'car_catalog.json', 'clip_capture.py', 'desktop_service.py', 'fh6_tracks.json', 'garage.py', 'instance.py', 'library.py',
   'memories.py', 'music.py', 'phone_view.py', 'phone_dashboard.html', 'race_export.py', 'race_history.py', 'race_geometry.py', 'race_performance.py', 'race_engineer.py', 'engineer_ai.py', 'race_models.py', 'recorder.py',
   'recording_storage.py', 'replay_map.py', 'spotify_link.py', 'startup.py', 'telemetry.py', 'video_library.py', 'vroom_icon.png'
 ]) copyFileSync(join(root, file), join(backend, file));

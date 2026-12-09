@@ -4,7 +4,8 @@ from math import isfinite, sqrt
 from statistics import mean, median, pstdev
 
 
-MODEL_VERSION = 1
+MODEL_VERSION = 2  # 2: learns from your earlier runs, not only from separate recordings
+MIN_RUNS = 8  # earlier runs on a course before the corner-time model switches on
 FEATURES = ('length', 'angle', 'car_class', 'pi', 'entry_speed')
 BEHAVIOR = ('brake_peak', 'brake_duration', 'steering_peak', 'corrections', 'slip_ratio', 'line_error')
 
@@ -23,13 +24,16 @@ def extract_features(track, attempts):
 
 
 def chronology(rows):
+    """Oldest 75% of runs to learn from, newest 25% to test on. A run's corners never end up on both sides."""
     dates = {}
     for row in rows:
-        dates[row['session']] = min(dates.get(row['session'], row['date']), row['date'])
-    sessions = sorted(dates.items(), key=lambda item: (item[1], item[0]))
-    boundary = max(1, int(len(sessions) * .75))
-    training = {session for session, _ in sessions[:boundary]}
-    return ([row for row in rows if row['session'] in training], [row for row in rows if row['session'] not in training])
+        run = row.get('attempt', row['session'])
+        dates[run] = min(dates.get(run, row['date']), row['date'])
+    runs = sorted(dates.items(), key=lambda item: (item[1], item[0]))
+    boundary = max(1, int(len(runs) * .75))
+    training = {run for run, _ in runs[:boundary]}
+    return ([row for row in rows if row.get('attempt', row['session']) in training],
+            [row for row in rows if row.get('attempt', row['session']) not in training])
 
 
 def vectors(rows, keys, centers=None, scales=None):
@@ -129,10 +133,10 @@ def outliers(training, analysis):
 
 def train(rows):
     train_rows, test_rows = chronology([row for row in rows if not row['collision'] and row['vertical'] < 15])
-    sessions = len({row['session'] for row in rows})
-    results = dict(version=MODEL_VERSION, rows=len(rows), sessions=sessions, tested=len(test_rows),
+    runs = len({row.get('attempt', row['session']) for row in rows})
+    results = dict(version=MODEL_VERSION, rows=len(rows), runs=runs, tested=len(test_rows),
                    status='insufficient data', model=None, validation=None, clusters=behavior_clusters(train_rows))
-    if len(train_rows) < 40 or len(test_rows) < 12 or sessions < 8 or len({row['corner'] for row in train_rows}) < 2:
+    if len(train_rows) < 40 or len(test_rows) < 12 or runs < MIN_RUNS or len({row['corner'] for row in train_rows}) < 2:
         return results
     model = ridge(train_rows)
     cohorts = defaultdict(list)

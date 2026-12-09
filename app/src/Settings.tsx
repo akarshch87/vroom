@@ -164,7 +164,7 @@ function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
   const local = draft.provider === 'auto' || draft.provider === 'ollama';
   const changed = status && (draft.provider !== status.settings.provider || draft.model !== status.settings.model
     || draft.base_url !== status.settings.base_url || draft.api_key !== '');
-  return <section className="card settings-panel"><h3><Bot size={18} /> vroomie, the vroom AI</h3>
+  return <section className="card settings-panel"><h3><Bot size={18} /> vroomie</h3>
     <p>Answers questions about your races. vroom measures every number itself; the AI only explains them.</p>
     <form className="engineer-ai-form" onSubmit={event => {
       event.preventDefault();

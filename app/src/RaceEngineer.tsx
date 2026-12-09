@@ -3,7 +3,10 @@ import { ArrowUpRight, ChevronRight, MapPin, Play, Pause } from 'lucide-react';
 import { call, classPI, clock, delta, number, raceDate, type Drive, type Run, type Sample } from './model';
 import { CourseMap, LapTraces, Traces, channelNames, channelOrder, traceSpans, type Channel } from './EngineerPlots';
 import { cornerObservations, runDebrief, type RunDebrief } from './insights';
-import { splitStats, type Overview, type OverviewRow } from './RaceOverview';
+import { forSetup, noticed, splitStats, type Overview, type OverviewRow } from './RaceOverview';
+import { Linked } from './links';
+import { oops, praise, word } from './words';
+import type { ReactNode } from 'react';
 import './engineer.css';
 
 export type Setup = [number, number, number];
@@ -25,21 +28,21 @@ export type Analysis = { status: null; track: { route: [number, number][]; dista
   splits: Split[]; debrief: Report; ideal: { raw: number; estimate: number | null; best: number; eligible: number;
     ghost: [number, number, number, number][]; sectors: Source[]; raw_sectors: Source[] } | null;
   profile: { trends: { config: Setup; count: number; best: number; first: number; latest: number }[];
-    patterns: { label: string; occurrences: number }[] };
-  models: { version: number; status: string; rows: number; sessions: number; available: number;
+    patterns: { label: string; occurrences: number; turns?: { corner: number; runs: number; slower: number }[] }[]; corners?: number };
+  models: { version: number; status: string; rows: number; runs: number; available: number; needed_runs?: number;
     validation: { count: number; model: { mae: number; rmse: number }; baseline: { mae: number; rmse: number } } | null;
     clusters: { score: number; clusters: { label: string; count: number }[] } | null;
     predictions: { corner: number; seconds: number; measured: number; start: number; largest_effect: string }[];
     anomalies: { corner: number; metric: string; value: number; median: number; start: number }[] } };
-export const title = (row: Split) => row.corner ? `Turn ${row.corner}` : `Straight ${row.number}`;
+export const title = (row: Split) => row.corner ? `T${row.corner}` : `S${row.number}`;
 const time = (seconds: number | null) => seconds == null ? '—' : clock(seconds, true);
 const setup = (value: Setup | null) => value ? classPI(value[1], value[2]) || 'PI unavailable' : 'Setup unavailable';
 const gap = (value: number | null) => <strong className={value == null || Math.abs(value) < .005 ? '' : value < 0 ? 'gain' : 'loss'}>
   {value == null ? '—' : delta(value)}</strong>;
 const seconds = (value: number) => `${number(value, 2)} s`;
 const groups: [string, string, string?][] = [
-  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Exit speed', 'mph'],
-  ['brake_at', 'Brake onset from entry', 'm'], ['brake_duration', 'Braking duration', 's'], ['brake_peak', 'Peak brake', '%'],
+  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Speed at end line', 'mph'], ['gas_speed', 'Exit speed (turn: back on gas, straight: end line)', 'mph'],
+  ['brake_at', 'Brake onset from entry (− = before)', 'm'], ['brake_duration', 'Braking duration', 's'], ['brake_peak', 'Peak brake', '%'],
   ['throttle_at', 'Throttle pickup from entry', 'm'], ['throttle_peak', 'Peak throttle', '%'], ['gear', 'Most used gear'],
   ['start_rpm', 'Entry RPM'], ['end_rpm', 'Exit RPM'], ['steering_peak', 'Peak steering', '%'], ['corrections', 'Steering reversals'],
   ['slip_ratio', 'Peak slip ratio'], ['slip_angle', 'Peak slip angle'], ['lateral', 'Peak lateral acceleration', 'm/s²'],
@@ -51,8 +54,12 @@ function measurement(value: number | boolean | null | undefined, unit = '') {
   if (typeof value === 'boolean') return value ? 'Observed' : 'None observed';
   return number(value * (unit === 'mph' ? 2.236936 : unit === '%' || unit === 'cm' ? 100 : 1), 2) + (unit ? ` ${unit}` : '');
 }
-export function Evidence({ report, seek }: { report: Report; seek: (time: number) => void }) {
-  return <div className="eng-debrief"><p>{report.text}</p>{report.evidence.length > 0 && <details open>
+export function Evidence({ report, seek, turnAt }: { report: Report; seek: (time: number) => void; turnAt?: (corner: number) => number | undefined }) {
+  const jump = (corner: number) => {
+    const time = report.evidence.find(item => item.label === 'T' + corner)?.time ?? turnAt?.(corner);
+    if (time != null) seek(time);
+  };
+  return <div className="eng-debrief"><p><Linked text={report.text} to={{ turn: jump }} /></p>{report.evidence.length > 0 && <details open>
     <summary>Supporting telemetry</summary>{report.evidence.map(item => <div key={item.label} className="eng-evidence">
       <button className="eng-row" onClick={() => seek(item.time)}><b>{item.label}</b><span>{item.detail}</span><ArrowUpRight size={14} /></button>
       {item.notes.map(note => <small key={note.label}>{note.label}{note.change != null ? ` · ${number(note.change, 2)} ${note.unit}` : ''} · {note.confidence} confidence</small>)}
@@ -75,8 +82,8 @@ function cornerRows(current: Metrics | null | undefined, reference: Metrics | nu
   const both = (read: (m: Metrics) => string) => [current ? read(current) : '—', reference ? read(reference) : '—'];
   return [
     ['Speed', now?.speed_mps == null ? '—' : number(now.speed_mps * 2.236936) + ' mph',
-      ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.exit_speed)].join(' · '))],
-    ['Brake', pedal(now?.brake), ...both(m => typeof m.brake_at === 'number' ? `on at ${metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
+      ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.gas_speed)].join(' · '))],
+    ['Brake', pedal(now?.brake), ...both(m => m.brake_carried === true ? 'carried from the turn before' : typeof m.brake_at === 'number' ? `on ${m.brake_at < -.5 ? metres(-m.brake_at) + ' before the turn' : 'at ' + metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
     ['Throttle', pedal(now?.throttle), ...both(m => typeof m.throttle_at === 'number' ? `back on at ${metres(m.throttle_at)}` : percent(m.throttle_peak))],
     ['Gear', now?.gear == null ? '—' : now.gear === 0 ? 'R' : String(now.gear), ...both(m => plain(m.gear))],
     ['RPM', now?.rpm == null ? '—' : number(now.rpm), ...both(m => `${plain(m.start_rpm)} → ${plain(m.end_rpm)}`)],
@@ -123,7 +130,7 @@ export function ownAnalysis(drive: Pick<Drive, 'points' | 'telemetry'>, range: {
     current, reference: points.map(() => null), curve: points.map(() => null), comparison: null, coverage: 1, finish: null, residual: null,
     elapsed: range.end - range.start, config: null, reference_config: null, vehicle: null, reference_vehicle: null, splits: [],
     debrief: { text: '', provider: '', evidence: [] }, ideal: null, profile: { trends: [], patterns: [] },
-    models: { version: 0, status: '', rows: 0, sessions: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
+    models: { version: 0, status: '', rows: 0, runs: 0, available: 0, validation: null, clusters: null, predictions: [], anomalies: [] } };
 }
 
 /** Top speed, ignoring the odd one-packet spike. */
@@ -132,8 +139,10 @@ function topSpeed(data: Analysis) {
   return speeds.length ? speeds[Math.floor((speeds.length - 1) * .998)] : null;
 }
 
-export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels, drive, range, bestCorners }: {
+export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttempt, revision, replayTime, now, panels, onAnalysis, telemetry, setChannels, drive, range, bestCorners, overview: everything, between, focus, onTurn }: {
   run: Run; reference?: Run; runs: Run[]; seek: (time: number, scroll?: boolean) => void;
+  /** Open another attempt of this race at a moment, e.g. the run your best corner came from. */
+  openAttempt?: (key: string, time: number) => void;
   openDrive: (session: string, time: number) => void; revision: number; replayTime: number; now?: Sample;
   panels: AnalysisPanels & { channels: Channel[] };
   onAnalysis?: (analysis: Analysis | undefined, scope: string, status?: string) => void;
@@ -144,6 +153,14 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
   drive?: Pick<Drive, 'points' | 'telemetry'>; range?: { start: number; end: number };
   /** Compare every corner with your fastest ever run through it, instead of one ghost. */
   bestCorners?: Overview | 'loading' | 'failed';
+  /** Every attempt on this course, so a single run can show your best and typical time at each turn. */
+  overview?: Overview;
+  /** Shown right under the map, e.g. the video and the all-runs deep dive. */
+  between?: ReactNode;
+  /** A turn picked somewhere else on the page (e.g. "T9" in a sentence): select it and jump there. */
+  focus?: { corner: number; at: number };
+  /** Told whenever the selected turn changes. */
+  onTurn?: (corner: number) => void;
 }) {
   const [scope, setScope] = useState('car');
   const [cursor, setCursor] = useState(0);
@@ -204,42 +221,70 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     return () => cancelAnimationFrame(handle);
   }, [playing, duration, section]);
   // Follow the replay: when the car enters a corner, that corner becomes the selected one.
-  const inside = data?.track.corners.find(bend => cursor >= bend.start && cursor <= bend.end)?.number;
+  // Back-to-back corners share their boundary point, so the later one wins: picking T14 at its start must not jump to T13.
+  const inside = data?.track.corners.filter(bend => cursor >= bend.start && cursor <= bend.end).pop()?.number;
   useEffect(() => { if (inside != null) setTurn(inside); }, [inside]);
+  useEffect(() => { onTurn?.(turn); }, [turn, onTurn]);
   // A restart has no finish, but every corner it fully drove can still be timed against the ghost.
   const partial = run.status === 'restarted';
   // "Your best ever at every corner": each corner is set against the fastest run you've ever had through it.
   // Only when both views split the track the same way; otherwise the corners wouldn't line up.
   const overview = typeof bestCorners === 'object' ? bestCorners : undefined;
   const bestMode = !!overview && !!data && (data.track as { id?: string }).id === overview.track.id;
+  // Only runs in this car, class and PI, and never one that hit something, so "your best" is a time you can match.
+  // Every attempt, from either source: also shown on a single run, next to that run's own time.
+  const history = overview ?? everything;
+  const sameTrack = !!history && !!data && (data.track as { id?: string }).id === history.track.id;
   const bestRuns = useMemo(() => {
-    const out = new Map<number, { row: OverviewRow; run: number }>();
-    if (!overview) return out;
-    for (const split of overview.splits) {
-      const stats = splitStats(split);
-      if (stats) out.set(split.number, { row: stats.best, run: overview.runs[stats.best.run].number });
+    const out = new Map<number, { row: OverviewRow; run: number; key: string; typical: number; n: number }>();
+    if (!history || !sameTrack || !data?.config) return out;
+    for (const split of forSetup(history, data.config).splits) {
+      const stats = splitStats({ ...split, rows: split.rows.filter(row => !row.collision) });
+      if (stats) out.set(split.number, { row: stats.best, run: history.runs[stats.best.run].number, key: history.runs[stats.best.run].key,
+        typical: stats.typical.seconds, n: stats.n });
     }
     return out;
-  }, [overview]);
+  }, [history, sameTrack, data?.config]);
+  // On All runs, "Here's what I noticed" (across every run) sits in the debrief's last column.
+  const notes = useMemo(() => {
+    if (!everything || !sameTrack || reference?.key !== 'ideal') return undefined;
+    const mine = forSetup(everything, data?.config);
+    return noticed(mine, mine.splits.map(splitStats));
+  }, [everything, sameTrack, reference?.key, data?.config]);
   const splits = useMemo(() => !data ? [] : !bestMode ? data.splits : data.splits.map(row => {
     const best = bestRuns.get(row.number);
     return { ...row, reference: best ? { ...best.row, valid: true } as unknown as Metrics : null,
       delta: best && row.current?.valid ? row.current.seconds - best.row.seconds : null };
   }), [data, bestMode, bestRuns]);
-  const who = bestMode ? 'your best' : 'the ghost';
+  // reference 'ideal' is your best section of every part of the track, stitched into one lap.
+  const stitched = reference?.key === 'ideal';
+  const who = bestMode ? 'your best' : stitched ? 'your best lap' : 'the ghost';
+  const ghostName = bestMode ? 'Best' : stitched ? 'Best lap' : reference ? 'Ghost' : '';
   const cornerDelta = (row: Split) => (bestMode || data?.finish != null || partial) && row.current?.valid ? row.delta : null;
   const deltas = useMemo(() => new Map(splits.filter(row => row.corner != null)
     .map(row => [row.corner!, cornerDelta(row)])), [splits, partial, bestMode]);
   const debrief = useMemo(() => data ? runDebrief({ splits, deltas, finish: run.comparable ? run.elapsed : null,
-    ghostFinish: run.comparable && reference && !bestMode ? reference.elapsed : null, topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who })
-    : null, [data, splits, deltas, reference, run, bestMode, who]);
+    ghostFinish: run.comparable && reference && !bestMode ? stitched ? data.ideal?.estimate ?? null : reference.elapsed : null,
+    topSpeed: topSpeed(data), ideal: data.ideal?.estimate ?? null, who, seed: run.key + '|' + (reference?.key ?? ''), limit: stitched ? Infinity : 3 })
+    : null, [data, splits, deltas, reference, run, bestMode, who, stitched]);
+  // A turn clicked elsewhere on the page: select it here and move the replay there.
+  useEffect(() => {
+    if (!focus || !data) return;
+    const bend = data.track.corners.find(item => item.number === focus.corner);
+    if (!bend) return;
+    setTurn(bend.number);
+    setCursor(bend.start);
+    const packet = data.current[bend.start];
+    if (packet) seek(packet[4]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, data]);
   if (!data) return <section className="engineer eng-loading" aria-live="polite"><h2>Analysis</h2>
     <p>{failure ?? 'Mapping saved telemetry…'}</p></section>;
 
   const corners = data.track.corners;
   const corner = corners.find(item => item.number === turn) ?? corners[0];
   const split = corner && splits.find(row => row.corner === corner.number);
-  const bestHere = bestMode && split ? bestRuns.get(split.number) : undefined;
+  const bestHere = split ? bestRuns.get(split.number) : undefined;
   const ideal = data.ideal;
   const point = (i: number) => {
     setCursor(i);
@@ -247,6 +292,8 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     if (packet) seek(packet[4]);
   };
   const marker = (bend: Bend) => { setTurn(bend.number); point(bend.start); };
+  const pickTurn = (number: number) => { const bend = corners.find(item => item.number === number); if (bend) marker(bend); };
+  const links = { turn: pickTurn };
   const step = (direction: number) => {
     const index = corners.findIndex(item => item.number === corner?.number);
     const next = corners[(index + direction + corners.length) % corners.length];
@@ -274,55 +321,61 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
     {bestCorners === 'loading' && <p className="eng-notice">Finding your best ever run through every corner…</p>}
     {bestCorners === 'failed' && <p className="eng-notice">Not enough data to find your best at every corner yet, so this compares with the ghost.</p>}
     {overview && !bestMode && modelled && <p className="eng-notice">This attempt doesn't line up with your other runs corner for corner, so this compares with the ghost.</p>}
-    {bestMode && <p className="eng-notice">Every corner is compared with your fastest ever run through it. The ghost on the map and traces is still your best finish.</p>}
-    {!solo && debrief && <Debrief report={debrief} pick={number => { const bend = corners.find(item => item.number === number); if (bend) marker(bend); }} />}
+    {bestMode && <p className="eng-notice">Every corner is compared with your fastest clean run through it in this car, class and PI. The ghost on the map and traces is still your best finish.</p>}
+    {!solo && debrief && <Debrief report={debrief} pick={pickTurn} seed={run.key + '|' + (reference?.key ?? '')} who={who} notes={notes}
+      openRun={number => { const item = history?.runs.find(other => other.number === number); if (item) openAttempt?.(item.key, item.start); }} />}
     {(panels.map || panels.corner) && <div className={'analysis-top' + (panels.map && panels.corner && corner ? '' : ' single')}>
       {panels.map && <div className="analysis-map">
         <div className="analysis-map-tools">
           <div className="eng-toggle"><button aria-pressed={mapMode === 'speed' || !data.comparison} onClick={() => setMapMode('speed')}>Speed</button>
             <button disabled={!data.comparison} aria-pressed={mapMode === 'delta' && !!data.comparison} onClick={() => setMapMode('delta')}>Time gap</button></div>
-          <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />Ghost</>}</span>
-          <button type="button" className="map-key-toggle" aria-expanded={keyOpen} onClick={() => setKeyOpen(!keyOpen)}>{keyOpen ? 'Hide key' : 'What do the colours mean?'}</button>
+          <span className="analysis-legend"><i className="you" />You{data.comparison && <><i className="ghost" />{stitched ? 'Best lap' : 'Ghost'}</>}</span>
+          <button type="button" className="map-key-toggle" aria-expanded={keyOpen} onClick={() => setKeyOpen(!keyOpen)}>{keyOpen ? 'Hide key' : 'What do the colors mean?'}</button>
         </div>
         {keyOpen && <MapKey mode={data.comparison ? mapMode : 'speed'} data={data} badges={deltas.size > 0 && [...deltas.values()].some(value => value != null)} />}
         <CourseMap data={data} cursor={cursor} mode={data.comparison ? mapMode : 'speed'} size={[880, 560]} deltas={deltas}
           selected={corner?.number} select={point} marker={marker} ghostClock={null} />
       </div>}
-      {panels.corner && corner && <aside className="corner-panel" aria-label={`Turn ${corner.number}`}>
+      {panels.corner && corner && <aside className="corner-panel" aria-label={`T${corner.number}`}>
         <div className="corner-head">
           <button type="button" aria-label="Previous corner" onClick={() => step(-1)}>‹</button>
-          <div><h3>Turn {corner.number}</h3><small>{corner.kind.charAt(0).toUpperCase() + corner.kind.slice(1)} · {number(Math.abs(corner.angle))}° · {corners.indexOf(corner) + 1} of {corners.length}</small></div>
-          {cornerGap != null && <div className="corner-gap"><strong className={cornerGap < 0 ? 'gain' : 'loss'}>{delta(cornerGap).replace(' s', '')}</strong><small>{bestMode ? 'vs your best' : 'vs ghost'}</small></div>}
+          <div><h3>T{corner.number}</h3><small>{corner.kind.charAt(0).toUpperCase() + corner.kind.slice(1)} · {number(Math.abs(corner.angle))}° · {corners.indexOf(corner) + 1} of {corners.length}</small></div>
+          {cornerGap != null && <div className="corner-gap"><strong className={cornerGap < 0 ? 'gain' : 'loss'}>{delta(cornerGap).replace(' s', '')}</strong><small>{bestMode ? 'vs your best' : stitched ? 'vs best lap' : 'vs ghost'}</small></div>}
           <button type="button" aria-label="Next corner" onClick={() => step(1)}>›</button>
         </div>
-        {bestHere && <p className="corner-best">Your best here: <b>{bestHere.row.seconds.toFixed(2)} s</b> in run {bestHere.run}. Here's what you did differently.</p>}
+        {bestHere && <p className="corner-best">{split?.current?.valid && !bestMode && <>This run <b>{split.current.seconds.toFixed(2)} s</b> · </>}
+          Your best <b>{bestHere.row.seconds.toFixed(2)} s</b> in {openAttempt && bestHere.key !== run.key
+          ? <button type="button" className="text-link" onClick={() => openAttempt(bestHere.key, bestHere.row.start)}>run {bestHere.run}</button>
+          : bestHere.key === run.key ? 'this run' : `run ${bestHere.run}`}{bestHere.n >= 3 && <> · typical <b>{bestHere.typical.toFixed(2)} s</b></>}</p>}
         {story.length > 0 ? <ul className="corner-story" aria-label="What stood out in this corner">{story.map(item =>
-          <li key={item.text} className={item.tone}>{item.text}</li>)}</ul>
+          <li key={item.text} className={item.tone}><Linked text={item.text} to={links} /></li>)}</ul>
           : note && <p className="corner-note">{note.label}{note.change != null ? ` (${number(note.change, 2)} ${note.unit})` : ''}.</p>}
         {split?.current ? <table className="corner-table">
-          <thead><tr><th /><th className="now">Now</th><th>You</th><th>{bestMode ? 'Best' : reference ? 'Ghost' : ''}</th></tr></thead>
+          <thead><tr><th /><th className="now">Now</th><th>You</th><th>{ghostName}</th></tr></thead>
           <tbody>{cornerRows(split.current, split.reference, now).map(([label, current, you, ghost]) =>
             <tr key={label}><th scope="row">{label}</th><td className="now">{current}</td><td>{you}</td><td>{compared ? ghost : ''}</td></tr>)}</tbody>
         </table> : <p className="eng-muted">No reliable telemetry for this corner.</p>}
-        {split?.current && <small className="corner-caption"><b>Speed = entry · slowest · exit, in mph</b></small>}
+        {split?.current && <small className="corner-caption"><b>Speed = entry · slowest · exit (back on gas), in mph</b></small>}
         {split?.current && <details className="corner-all"><summary>All measurements (for nerds)</summary>
-          <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>{bestMode ? 'Your best' : 'Ghost'}</th></tr></thead>
+          <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>{bestMode ? 'Your best' : stitched ? 'Best lap' : 'Ghost'}</th></tr></thead>
             <tbody>{groups.map(([key, label, unit]) => <tr key={key}><th scope="row">{label}</th><td>{measurement(split.current?.[key], unit)}</td>
               <td>{measurement(split.reference?.[key], unit)}</td></tr>)}</tbody></table></details>}
       </aside>}
     </div>}
+    {between}
     {panels.traces && <section className="analysis-traces" aria-label="Traces by distance">
-      <header><h2 className="rail-title">{data.comparison ? 'Traces · you vs ghost, by distance' : 'Traces · by distance'}</h2>
+      <header><h2 className="rail-title">{data.comparison ? stitched ? 'You vs your theoretical best lap' : 'You vs ghost' : 'Your traces'}
+        {stitched && <span className="not-ml" title="Built from your own fastest sections, not predicted by a model">not ML</span>}</h2>
         <div className="trace-zoom">
           <button type="button" className="quiet" aria-label="Show more track" disabled={zoom || span === 0}
             onClick={() => setSpan(wider)}>−</button>
-          <output>{zoom ? `Turn ${corner?.number}` : span ? `${number(span)} m` : 'Whole lap'}</output>
+          <output>{zoom ? `T${corner?.number}` : span ? `${number(span)} m` : 'Whole lap'}</output>
           <button type="button" className="quiet" aria-label="Zoom in" disabled={!zoom && narrower == null}
             onClick={() => setSpan(zoom ? span || traceSpans[2] : narrower ?? span)}>+</button>
           <div className="eng-toggle">
             <button aria-pressed={!zoom && span > 0} onClick={() => setSpan(span || traceSpans[2])}>Follow</button>
             <button aria-pressed={!zoom && span === 0} onClick={() => setSpan(0)}>Whole lap</button>
-            {corner && <button aria-pressed={zoom} onClick={() => setZoom(true)}>Turn {corner.number}</button>}
+            {corner && <button aria-pressed={zoom} onClick={() => setZoom(true)}>T{corner.number}</button>}
           </div>
         </div></header>
       <div className="trace-channels" role="group" aria-label="Trace channels">{channelOrder.map(channel => <label key={channel}>
@@ -331,39 +384,41 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, revision, 
             : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
       {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
         telemetry={telemetry} select={point} selectCorner={marker} setSpan={setSpan} />}
-      <p className="eng-muted">{data.comparison ? 'Solid is you, dashed is the ghost. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ' : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
+      <p className="eng-muted">{data.comparison ? `Solid is you, dashed is ${stitched ? 'your best section of every turn, stitched into one lap' : 'the ghost'}. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ` : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
     </section>}
     {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
-        <span>Corner by corner</span><small>Your time in every corner and straight, next to the ghost's</small></summary>{section === 'sectors' && <div>{rows(splits)}</div>}</details>
+        <span>Corner by corner</span><small>Your time in every corner and straight, next to {stitched ? 'your theoretical best lap' : "the ghost's"}</small></summary>{section === 'sectors' && <div>{rows(splits)}</div>}</details>
       <details open={section === 'ideal'}><summary onClick={event => { event.preventDefault(); toggle('ideal')(); }}>
-        <span>Theoretical best</span><small>{ideal?.estimate != null ? time(ideal.estimate) + ' if you stitched together your best corners from every attempt' : 'Needs a few clean finishes first'}</small></summary>
+        <span>Theoretical best <span className="not-ml">not ML</span></span><small>{ideal?.estimate != null ? time(ideal.estimate) + ': your fastest section of the track from every run, joined where the speeds match' : 'Needs a few clean finishes first'}</small></summary>
         {section === 'ideal' && <div className="eng-grid"><div>
-          <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> Synthetic ghost</span>
+          <div className="eng-map"><div className="eng-toolbar"><span><MapPin size={15} /> Theoretical best lap</span>
             <button className="eng-action" disabled={!ideal?.ghost.length} onClick={() => setPlaying(!playing)}>
               {playing ? <Pause size={14} /> : <Play size={14} />}{playing ? 'Pause' : 'Play ghost'}</button></div>
             <CourseMap data={data} cursor={cursor} mode="ideal" select={point} marker={marker} ghostClock={ghostClock} /></div>
           <Traces data={data} cursor={cursor} mode="pace" ideal select={point} /></div>
           <div className="eng-side"><label className="eng-select">Eligible vehicles<select value={scope} onChange={e => { setPlaying(false); setGhostClock(null); setScope(e.target.value); }}>
             <option value="car">Current car</option><option value="class">Current class</option><option value="all">All cars</option></select></label>
-            {ideal ? <><dl className="eng-total"><div><dt>Raw sector sum</dt><dd>{time(ideal.raw)}</dd></div>
-              <div><dt>Compatible synthetic time</dt><dd>{time(ideal.estimate)}</dd></div><div><dt>Best recorded</dt><dd>{time(ideal.best)}</dd></div></dl>
-              <p className="eng-muted">{ideal.eligible} eligible {ideal.eligible === 1 ? 'attempt' : 'attempts'}. Select a sector to open its source.</p>
+            {ideal ? <><dl className="eng-total"><div><dt>Theoretical best (sections that join up)</dt><dd>{time(ideal.estimate)}</dd></div>
+              <div><dt>Every fastest section added up</dt><dd>{time(ideal.raw)}</dd></div><div><dt>Your best finish</dt><dd>{time(ideal.best)}</dd></div></dl>
+              <p className="eng-muted">Plain arithmetic on your own times, not ML. From {ideal.eligible} {ideal.eligible === 1 ? 'run' : 'runs'}. Click a section to watch it.</p>
               {(ideal.sectors.length ? ideal.sectors : ideal.raw_sectors).map((source, i) => {
                 const attempt = runs.find(item => item.key === source.key);
+                const numbered = history?.runs.find(item => item.key === source.key)?.number;
+                const car = attempt ? attempt.car_name ?? (attempt.car == null ? 'Unknown car' : `Car ${attempt.car}`) : null;
                 return <button className="eng-row" key={i} onClick={() => openDrive(source.session, source.start)}><b>{title(data.splits[i])}</b>
-                  <span>{attempt ? raceDate(attempt.started_at) : setup(source.config)}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
+                  <span>{[numbered != null ? `Run ${numbered}` : null, car, setup(source.config)].filter(Boolean).join(' · ')}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
               })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</div></div>}</details>
       <details open={section === 'profile'}><summary onClick={event => { event.preventDefault(); toggle('profile')(); }}>
-        <span>Driver profile</span><small>Are you getting faster, and what do you keep doing</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} />}</details>
+        <span>Driver profile</span><small>Are you getting faster, what you keep doing, and the one ML model</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} pickTurn={pickTurn} />}</details>
       {data.vehicle && <details open={section === 'car'}><summary onClick={event => { event.preventDefault(); toggle('car')(); }}>
         <span>Car details</span><small>{setup(data.config)} · {number(data.coverage * 100)}% route coverage</small></summary>
-        {section === 'car' && <VehicleDetails data={data} reference={reference} />}</details>}
+        {section === 'car' && <VehicleDetails data={data} reference={stitched ? undefined : reference} />}</details>}
     </div>}
   </section>;
 }
 
-/** What the map's colours and corner labels mean, with the real numbers behind the ends of the scale. */
+/** What the map's colors and corner labels mean, with the real numbers behind the ends of the scale. */
 function MapKey({ mode, data, badges }: { mode: 'speed' | 'delta'; data: Analysis; badges: boolean }) {
   const speeds = data.current.flatMap(row => row ? [row[3]] : []);
   const gaps = data.curve.filter((value): value is number => value != null);
@@ -372,10 +427,10 @@ function MapKey({ mode, data, badges }: { mode: 'speed' | 'delta'; data: Analysi
   return <div className="map-key">
     {mode === 'speed' ? <>
       <span className="map-key-bar speed" /><span className="map-key-ends"><small>Slow</small><small>Fast · {number(top)} mph</small></span>
-      <p>Line colour is your speed, compared with your own top speed on this lap.</p>
+      <p>Line color is your speed, compared with your own top speed on this lap.</p>
     </> : <>
       <span className="map-key-bar gap" /><span className="map-key-ends"><small>Ahead {number(widest, 2)} s</small><small>Even</small><small>Behind {number(widest, 2)} s</small></span>
-      <p>Line colour is your running total against the ghost at that point: green ahead, grey even, red behind.</p>
+      <p>Line color is your running total against the ghost at that point: green ahead, grey even, red behind.</p>
     </>}
     {data.comparison && <p>Pink dot is you. The blue ring labelled ghost is where the ghost was at that same moment.</p>}
     {badges && <p>Corner labels: time gained (−, green) or lost (+, red) in that corner alone.</p>}
@@ -410,7 +465,17 @@ function VehicleDetails({ data, reference }: { data: Analysis; reference?: Run }
   </details>;
 }
 
-function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void }) {
+/** What an empty "took longer" list really means: checked and fine, or not switched on yet. */
+export function modelState(models: Analysis['models']) {
+  const needed = models.needed_runs ?? 8;
+  if (models.status === 'training deferred during recording') return 'Updates after you stop recording.';
+  if (models.status === 'validated') return 'Nothing out of the ordinary.';
+  if (models.status === 'baseline retained') return 'Switched off: it isn\'t predicting your corner times better than a simple average yet.';
+  if ((models.runs ?? 0) < needed) return `Not enough runs yet (${models.runs ?? 0} of ${needed} earlier runs on this course).`;
+  return 'Not enough clean corners yet to check it fairly.';
+}
+
+function Profile({ data, seek, pickTurn }: { data: Analysis; seek: (time: number) => void; pickTurn?: (corner: number) => void }) {
   const { profile, models } = data;
   return <div className="eng-grid eng-profile"><div><h3>Are you getting faster?</h3>
     {profile.trends.map(item => {
@@ -420,39 +485,54 @@ function Profile({ data, seek }: { data: Analysis; seek: (time: number) => void 
           {item.count > 1 ? (change < -.005 ? `, ${number(-change, 2)} s quicker.` : change > .005 ? `, ${number(change, 2)} s slower. Hm.` : ', exactly the same.') : '.'}</span></div>;
     })}
     {!profile.trends.length && <p className="eng-muted">Finish a recorded race and this fills in.</p>}
-    <h3>Things you keep doing</h3>{profile.patterns.map(item => <p key={item.label}>{item.label}, in {item.occurrences} {item.occurrences === 1 ? 'corner' : 'corners'}</p>)}
+    <h3>Things you keep doing</h3>
+    {profile.patterns.length > 0 && <p className="eng-muted">At each turn, your slower runs compared with your fastest clean run through that turn. Listed when most of the slower runs do it. Math, not ML.</p>}
+    {profile.patterns.map(item => <p key={item.label} className="habit"><b>{item.label} than your fastest run</b> at {item.occurrences}{profile.corners ? ` of ${profile.corners}` : ''} turns:{' '}
+      {(item.turns ?? []).map((turn, i) => <span key={turn.corner}>{i ? ', ' : ''}<button type="button" className="text-link" title={`${turn.runs} of ${turn.slower} slower runs`}
+        onClick={() => pickTurn?.(turn.corner)}>T{turn.corner}</button></span>)}</p>)}
     {!profile.patterns.length && <p className="eng-muted">Needs a few more finishes on this route before habits show up.</p>}</div>
-    <div><h3>Corners that took longer than usual</h3>
-      <p className="eng-muted">vroom learns how long each corner normally takes you. These ones were off. Click to jump there.</p>
-      {models.predictions.map(item => <button key={item.corner} className="eng-row" onClick={() => seek(item.start)}><b>Turn {item.corner}</b>
-        <span>Usually {seconds(item.seconds)}, this time {seconds(item.measured)}. Biggest difference: {item.largest_effect.replaceAll('_', ' ')}</span><ArrowUpRight size={14} /></button>)}
-      {models.anomalies.map(item => <button key={`${item.corner}-${item.metric}`} className="eng-row" onClick={() => seek(item.start)}><b>Turn {item.corner}</b>
+    <div><h3>Corners that took longer than usual <span className="not-ml is-ml" title="Machine learning: a small model trained on your earlier runs">ML</span></h3>
+      {models.predictions.map(item => <button key={item.corner} className="eng-row" onClick={() => seek(item.start)}><b>T{item.corner}</b>
+        <span>Expected about {seconds(item.seconds)}, took {seconds(item.measured)}.</span><ArrowUpRight size={14} /></button>)}
+      {models.anomalies.map(item => <button key={`${item.corner}-${item.metric}`} className="eng-row" onClick={() => seek(item.start)}><b>T{item.corner}</b>
         <span>Unusually high {item.metric.replaceAll('_', ' ')}: {number(item.value, 2)} (normally {number(item.median, 2)})</span><ArrowUpRight size={14} /></button>)}
-      {!models.predictions.length && !models.anomalies.length && <p className="eng-muted">Nothing out of the ordinary.</p>}
+      {!models.predictions.length && !models.anomalies.length && <p className="eng-muted">{modelState(models)}</p>}
+      {models.validation && <div className="ml-score" aria-label="How the ML is doing">
+        <p className="eng-muted">Tested on your {models.validation.count} newest corner times it hadn't seen:</p>
+        <dl>
+          <div className={models.status === 'validated' ? 'winner' : ''}><dt>ML guess</dt><dd>off by {seconds(models.validation.model.mae)} on average</dd></div>
+          <div className={models.status === 'validated' ? '' : 'winner'}><dt>Your typical time</dt><dd>off by {seconds(models.validation.baseline.mae)} on average</dd></div>
+        </dl>
+        <p className="eng-muted">Using: <b>{models.status === 'validated' ? 'the ML guess' : 'your typical time'}</b>. The ML switches on only when it's more accurate. Updates as you race more.</p>
+      </div>}
       <details className="corner-all"><summary>How the model is doing (for nerds)</summary>
-        <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.sessions} prior sessions</p>
+        <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.runs ?? 0} earlier runs</p>
         {models.validation && <table className="eng-table"><thead><tr><th>Holdout · {models.validation.count} corners</th><th>Model</th><th>Median</th></tr></thead>
           <tbody><tr><th>MAE</th><td>{seconds(models.validation.model.mae)}</td><td>{seconds(models.validation.baseline.mae)}</td></tr>
             <tr><th>RMSE</th><td>{seconds(models.validation.model.rmse)}</td><td>{seconds(models.validation.baseline.rmse)}</td></tr></tbody></table>}
-        {models.clusters && <><h4>Behavior clusters · silhouette {number(models.clusters.score, 2)}</h4>
+        {models.clusters && <><h4>Driving style groups <span className="not-ml is-ml">ML</span> · silhouette {number(models.clusters.score, 2)}</h4>
           {models.clusters.clusters.map((item, i) => <p key={i}>{item.label} · {item.count} corners</p>)}</>}
       </details>
     </div></div>;
 }
 
 /** The run in a nutshell: corners that went best, ones to work on, and a few highlights. Rule-based, from the measurements. */
-function Debrief({ report, pick }: { report: RunDebrief; pick: (corner: number) => void }) {
+function Debrief({ report, pick, seed, who, notes, openRun }: { report: RunDebrief; pick: (corner: number) => void; seed: string; who: string;
+  /** Across every run (All runs only). Replaces "Highlights" as the last column. */
+  notes?: string[]; openRun?: (number: number) => void }) {
   const corner = (item: RunDebrief['best'][number], tone: 'gain' | 'loss') => <li key={item.corner}>
-    <button type="button" onClick={() => pick(item.corner)}><b>Turn {item.corner}</b><strong className={tone}>{delta(item.delta).replace(' s', '')}</strong></button>
-    {item.why && <span>{item.why}</span>}</li>;
+    <button type="button" onClick={() => pick(item.corner)}><b>T{item.corner}</b><strong className={tone}>{delta(item.delta).replace(' s', '')}</strong></button>
+    {item.why && <span><Linked text={item.why} to={{ turn: pick }} /></span>}</li>;
   return <section className="run-debrief" aria-label="Run debrief">
-    <header><h2 className="rail-title">Run debrief</h2>{report.headline && <p>{report.headline}</p>}</header>
+    <header><h2 className="rail-title">Run debrief</h2>{report.headline && <p><Linked text={report.headline} to={{ turn: pick }} /></p>}</header>
     <div className="run-debrief-cols">
-      <div><h3>You did great!</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
-        : <p className="eng-muted">Nothing. The ghost was quicker everywhere.</p>}</div>
-      <div><h3>No you didn't!</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
+      <div><h3>{report.best.length ? word(praise, seed) : "Hmm."}</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
+        : <p className="eng-muted">Nothing. {who.charAt(0).toUpperCase() + who.slice(1)} was quicker everywhere.</p>}</div>
+      <div><h3>{word(oops, seed)}</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
         : <p className="eng-muted">Nothing to fix. Suspicious.</p>}</div>
-      <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}>{text}</li>)}</ul></div>
+      {notes ? <div><h3>Here's what vroom noticed</h3><ul className="run-debrief-facts">{[...notes, ...report.highlights].map(text =>
+        <li key={text}><Linked text={text} to={{ turn: pick, run: openRun }} /></li>)}</ul></div>
+      : <div><h3>&quot;Highlights&quot;</h3><ul className="run-debrief-facts">{report.highlights.map(text => <li key={text}><Linked text={text} to={{ turn: pick }} /></li>)}</ul></div>}
     </div>
   </section>;
 }

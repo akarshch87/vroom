@@ -10,12 +10,14 @@ from dataclasses import replace
 
 from race_geometry import VERSION, TrackMatcher, geometry
 from race_history import same_course
-from race_models import MODEL_VERSION, extract_features, outliers, predict, train
-from race_performance import (PACKET_FIELDS, driver_history, observations, split_measurements, theoretical, timing_rows, vehicle_stats)
+from race_models import MIN_RUNS, MODEL_VERSION, extract_features, outliers, predict, train
+from race_performance import (PACKET_FIELDS, driver_history, turn_progress, observations, split_measurements, stitched, theoretical, timing_rows, vehicle_stats)
 from telemetry import parse_packet
 
 
-ANALYSIS_VERSION = 5
+IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
+SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
+ANALYSIS_VERSION = 9  # 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):
@@ -108,7 +110,9 @@ class Engineer:
             corner = track['corners'][sector['corner'] - 1] if sector['corner'] else None
             low = bisect_left(time, route[a][4])
             high = bisect_right(time, route[b][4])
-            splits.append(split_measurements(track, aligned, a, b, corner['apex'] if corner else None, samples[low:high]))
+            # Braking for this turn can't start before the previous turn's tightest point.
+            floor = max((c['apex'] for c in track['corners'] if c['apex'] < a), default=None)
+            splits.append(split_measurements(track, aligned, a, b, corner['apex'] if corner else None, samples[low:high], floor))
         result = dict(key=run.key, date=run.started_at, session=run.session, config=config, elapsed=run.elapsed,
                       route=route, splits=splits, bounds=bounds, coverage=aligned['coverage'],
                       valid=aligned['valid'] and config is not None, vehicle=vehicle_stats(samples))
@@ -119,13 +123,14 @@ class Engineer:
         rows = list(extract_features(track, attempts))
         db.executemany('INSERT OR REPLACE INTO features VALUES (?, ?, ?, ?, ?)',
                        ((track['id'], MODEL_VERSION, row['attempt'], row['corner'], json.dumps(row)) for row in rows))
-        past = [row for row in rows if row['date'] < current['date'] and row['session'] != current['session']]
-        # Train from attempts preceding the selected run, never use that session as training data.
+        # Learn only from runs before the selected one, so it never sees the run it's judging.
+        past = [row for row in rows if row['date'] < current['date'] and row['attempt'] != current['key']]
         key = signature(track['id'], MODEL_VERSION, ANALYSIS_VERSION, sorted({row['attempt'] for row in past}))
         cached = db.execute('SELECT payload FROM models WHERE id=?', (key,)).fetchone()
         if not cached and not allow_training:
             return dict(version=MODEL_VERSION, available=len(rows), rows=len(past),
-                        sessions=len({row['session'] for row in past}), status='training deferred during recording',
+                        runs=len({row['attempt'] for row in past}), needed_runs=MIN_RUNS,
+                        status='training deferred during recording',
                         validation=None, clusters=None, anomalies=[], predictions=[])
         model = json.loads(cached[0]) if cached else train(past)
         if not cached:
@@ -136,11 +141,15 @@ class Engineer:
         result['anomalies'] = outliers(past, selected)
         supported = {(r['corner'], r['car_class'], r['pi']) for r in past}
         result['predictions'] = []
+        result['needed_runs'] = MIN_RUNS
         if model['model']:
             for row in selected:
                 if (row['corner'], row['car_class'], row['pi']) not in supported:
                     continue
                 seconds, drivers = predict(model['model'], row)
+                # Only corners that really took longer belong under "took longer than expected".
+                if row['seconds'] - seconds < SLOWER_BY:
+                    continue
                 result['predictions'].append(dict(corner=row['corner'], seconds=seconds, measured=row['seconds'],
                     largest_effect=max(drivers, key=lambda key: abs(drivers[key])), start=row['start']))
         return result
@@ -153,13 +162,16 @@ class Engineer:
             matcher = TrackMatcher(track)
             analyses = [self.analyze(db, track, matcher, attempt) for attempt in (run, *alternatives)]
             current = analyses[0]
-            baseline = next((attempt for attempt in analyses[1:] if attempt['key'] == reference), None)
+            ideal = theoretical(analyses, scope, current['config'])
+            # 'ideal' races your best section of every part of the track, stitched into one lap.
+            baseline = (stitched(analyses, ideal, current) if reference == IDEAL
+                        else next((attempt for attempt in analyses[1:] if attempt['key'] == reference), None))
             splits = list(timing_rows(track, current, baseline))
             valid = current['valid'] and baseline and baseline['valid']
             finish = current['elapsed'] - baseline['elapsed'] if valid else None
             residual = finish - sum(s['delta'] for s in splits if s['delta'] is not None) if finish is not None else None
-            ideal = theoretical(analyses, scope, current['config'])
-            profile = driver_history(analyses)
+            profile = driver_history(analyses, track)
+            profile['progress'] = turn_progress(analyses, track, current['config'])
             models = self.models(db, track, analyses, current, allow_training)
         active = current['route']
         previous = baseline['route'] if baseline else []
@@ -190,9 +202,9 @@ class Engineer:
                 return dict(status='A reference route needs an observed start and finish with enough telemetry.')
             matcher = TrackMatcher(track)
             analyses = [self.analyze(db, track, matcher, attempt) for attempt in attempts]
-        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'brake_at', 'throttle_at', 'slip_ratio',
+        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'gas_speed', 'brake_at', 'brake_carried', 'throttle_at', 'flat_out', 'slip_ratio',
                 'slip_angle', 'corrections', 'collision', 'lockup', 'start')
-        runs = [dict(key=run.key, number=i + 1, date=run.started_at, session=run.session, status=run.status,
+        runs = [dict(key=run.key, number=i + 1, date=run.started_at, session=run.session, status=run.status, car=run.car,
                      elapsed=run.elapsed if run.comparable else None, start=run.start_seconds, config=analysis['config'])
                 for i, (run, analysis) in enumerate(zip(attempts, analyses))]
         splits = []
@@ -237,11 +249,16 @@ def unknown_groups(attempts):
     return result
 
 
+def split_label(row):
+    """Corners are T1, T2...; the straights between them S1, S2... (numbered by split)."""
+    return f"T{row['corner']}" if row['corner'] else f"S{row['number']}"
+
+
 def choose_topic(question):
     text = question.casefold()
-    numbered = re.search(r'(?:turn|corner)\s*#?\s*(\d{1,4})', text)
+    numbered = re.search(r'(?:turn|corner)\s*#?\s*(\d{1,4})|\bt(\d{1,3})\b', text)
     if numbered:
-        return 'corner', int(numbered[1])
+        return 'corner', int(numbered[1] or numbered[2])
     for topic, words in (('ideal', ('theoretical', 'sector best', 'ideal', 'ghost')),
                          ('history', ('history', 'progress', 'trend', 'have i improved', 'recurring', 'repeat', 'mistake', 'pattern')),
                          ('gains', ('gain', 'strongest', 'improved', 'faster')),
@@ -266,15 +283,22 @@ def answer(review, question):
     text = ''
     if topic == 'corner':
         selected = [r for r in rows if r['corner'] == number]
-        text = f'Turn {number} has no usable telemetry in this attempt.'
+        text = f'T{number} has no usable telemetry in this attempt.'
     elif topic == 'history':
         profile = review['profile']
         trend = next((item for item in profile['trends'] if item['config'] == review['config']), None)
         text = (f"This setup has {trend['count']} aligned attempts. First to latest: {trend['first']:.2f} s to {trend['latest']:.2f} s."
                 if trend else f"{profile['count']} aligned finishes for this route.")
+        progress = profile.get('progress')
+        gains = sorted((t for t in (progress or {}).get('turns', []) if t['first_to_best_s'] is not None and t['first_to_best_s'] < -.02),
+                       key=lambda t: t['first_to_best_s'])[:4]
+        if gains:
+            text += ' Biggest gains from your first run to your best: ' + ', '.join(
+                f"T{t['turn']} {t['first_to_best_s']:+.2f} s" for t in gains) + '.'
         if profile['patterns']:
             pattern = profile['patterns'][0]
-            text += f" {pattern['label']} appeared in {pattern['occurrences']} split comparisons."
+            turns = ', '.join(f"T{turn['corner']}" for turn in pattern.get('turns', [])[:6])
+            text += f" Habit: {pattern['label'].lower()} than your fastest run, at {pattern['occurrences']} turns ({turns})."
         else:
             text += ' More comparable attempts are needed to identify a recurring pattern.'
     elif topic == 'ideal':
@@ -295,11 +319,11 @@ def answer(review, question):
         text = 'Ask about time loss, a numbered turn, telemetry, the theoretical best, or your race history.'
     evidence = []
     for row in selected:
-        label = f"Turn {row['corner']}" if row['corner'] else f"Straight {row['number']}"
+        label = split_label(row)
         gap = f"{row['delta']:+.2f} s relative to the selected attempt." if row['delta'] is not None else f"{row['current']['seconds']:.2f} s recorded."
         evidence.append(dict(label=label, time=row['current']['start'], detail=gap, notes=row['evidence']))
     if evidence:
-        text = f"Start with {evidence[0]['label'].lower()}. {evidence[0]['detail']}"
+        text = f"Start with {evidence[0]['label']}. {evidence[0]['detail']}"
         finish = review['finish']
         if not question and finish is not None:
             text = f"Finished {finish:+.2f} s against the reference. {text}"

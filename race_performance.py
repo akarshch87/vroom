@@ -59,7 +59,87 @@ def locked(raw, threshold=-2., hold=.2):
     return False
 
 
-def split_measurements(track, aligned, start, end, apex=None, raw=()):
+PICKUP = .75
+PICKUP_REACH = 150.
+BRAKE = .08
+BRAKE_REACH = 150.  # Braking for a corner usually starts before its start line, so look this far back.
+BRAKE_GAP = 20.  # Brake releases shorter than this (in metres) count as one braking zone.
+
+
+def brake_onset(points, distance, start, apex, floor=None, threshold=BRAKE, reach=BRAKE_REACH, gap=BRAKE_GAP):
+    """Where the main braking for this turn began, in metres from its start line (negative means before it).
+
+    Looks from reach metres before the start (but never past floor, the previous turn's tightest point) up to
+    the apex, joins short releases into one zone, and takes the zone with the most braking in it.
+    Returns (onset, carried): carried means the only braking was already on where the search begins, so it
+    began in the turn before and there's no onset for this turn.
+    """
+    low = start
+    while low > 0 and (floor is None or low - 1 > floor) and points[low - 1] is not None \
+            and distance[start] - distance[low - 1] <= reach:
+        low -= 1
+    zones = []  # [onset distance, release distance, amount of braking, starts at the search edge]
+    for i in range(low, apex + 1):
+        point = points[i]
+        if point is None:
+            continue
+        on = point['brake'] >= threshold
+        previous = points[i - 1] if i > low else None
+        was = previous is not None and previous['brake'] >= threshold
+        if on and not was:
+            onset = distance[i]
+            if previous is not None and previous['brake'] < threshold:
+                onset = distance[i - 1] + (distance[i] - distance[i - 1]) * (threshold - previous['brake']) / (point['brake'] - previous['brake'])
+            if zones and zones[-1][1] is not None and onset - zones[-1][1] < gap:
+                zones[-1][1] = None
+            else:
+                zones.append([onset, None, 0., i == low])
+        elif was and not on and zones:
+            zones[-1][1] = distance[i]
+        if on and zones and i > low and points[i - 1] is not None:
+            zones[-1][2] += point['brake'] * (distance[i] - distance[i - 1])
+    if not zones:
+        return None, False
+    own = [zone for zone in zones if not zone[3]]  # A zone already on at the search edge began in the turn before.
+    if not own:
+        return None, True
+    return max(own, key=lambda zone: zone[2])[0] - distance[start], False
+
+
+def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP_REACH):
+    """Where you got back to 75% throttle after your biggest lift in this corner, as a track distance.
+
+    The pickup often comes before the apex or just after the corner's end, so it is searched for from
+    the lowest throttle in the corner up to reach metres past the end. Returns (distance, flat_out):
+    flat_out means you never dropped below 75% in the corner, so there was nothing to pick back up.
+    """
+    segment = points[start:end + 1]
+    if not segment or any(point is None for point in segment):
+        return None, False
+    lowest = min(range(len(segment)), key=lambda k: segment[k]['throttle'])
+    if segment[lowest]['throttle'] >= threshold:
+        return None, True
+    limit = distance[end] + reach
+    j = start + lowest
+    while j + 1 < len(points) and points[j + 1] is not None and distance[j] <= limit:
+        left, right = points[j], points[j + 1]
+        if left['throttle'] < threshold <= right['throttle']:
+            return distance[j] + (distance[j + 1] - distance[j]) * (threshold - left['throttle']) / (right['throttle'] - left['throttle']), False
+        j += 1
+    return None, False
+
+
+def speed_at(points, distance, where, begin=0):
+    """Speed at a track distance, read between the two recorded points around it."""
+    for i in range(begin, len(points) - 1):
+        left, right = points[i], points[i + 1]
+        if left is not None and right is not None and distance[i] <= where <= distance[i + 1]:
+            share = 0. if distance[i + 1] == distance[i] else (where - distance[i]) / (distance[i + 1] - distance[i])
+            return left['speed_mps'] + (right['speed_mps'] - left['speed_mps']) * share
+    return None
+
+
+def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None):
     segment = aligned['points'][start:end + 1]
     if not segment or any(row is None for row in segment):
         return None
@@ -75,17 +155,14 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
     angle = max(abs(point[f'tire_slip_angle_{wheel}']) for point in raw for wheel in WHEELS)
     suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
                      min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
-    brake_at, throttle_at = None, None
+    straight = apex is None
     apex = end if apex is None else apex
-    for i, (left, right) in enumerate(pairwise(points), start + 1):
-        for field, threshold in (('brake', .08), ('throttle', .75)):
-            if left[field] < threshold <= right[field]:
-                position = distance[i - 1] + (distance[i] - distance[i - 1]) * (
-                    threshold - left[field]) / (right[field] - left[field])
-                if field == 'brake' and i <= apex and brake_at is None:
-                    brake_at = position - a
-                if field == 'throttle' and i >= apex and throttle_at is None:
-                    throttle_at = position - a
+    brake_at, brake_carried = brake_onset(aligned['points'], distance, start, apex, floor)
+    throttle_at, flat_out = throttle_pickup(aligned['points'], distance, start, end)
+    # Exit speed is your speed where you got back on the gas: the end line can fall before you stop slowing down.
+    # On a straight (no apex) the gas comes back inside the next turn, so exit speed there is the end-line speed.
+    gas_speed = speed[-1] if flat_out or straight else None if throttle_at is None else speed_at(aligned['points'], distance, throttle_at, start)
+    throttle_at = None if throttle_at is None else throttle_at - a
     braking = sum(max(0., right['clock'] - left['clock']) for left, right in pairwise(raw)
                   if (left['brake'] + right['brake']) / 2 >= .08)
     corrections = sum(1 for a, b, c in zip(points, points[1:], points[2:])
@@ -93,10 +170,10 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
                       and min(abs(b['steering'] - a['steering']), abs(c['steering'] - b['steering'])) >= .10)
     first, last = points[0], points[-1]
     return dict(valid=valid, start=first['elapsed_seconds'], end=last['elapsed_seconds'], seconds=times[-1] - times[0],
-                entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1],
+                entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1], gas_speed=gas_speed,
                 start_rpm=first['rpm'], end_rpm=last['rpm'], gear=Counter(point['gear'] for point in raw).most_common(1)[0][0],
-                brake_at=brake_at, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
-                throttle_at=throttle_at, throttle_peak=max(point['throttle'] for point in raw),
+                brake_at=brake_at, brake_carried=brake_carried, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
+                throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
                 slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),
                 longitudinal=max(abs(point['acceleration_z_mps2']) for point in raw),
@@ -196,23 +273,93 @@ def theoretical(attempts, scope, current):
                 sectors=sources(chosen), ghost=ghost, eligible=len(options))
 
 
-def driver_history(attempts):
+def stitched(analyses, ideal, current):
+    """Your best section of every part of the track, joined into one lap you can race against.
+
+    Each part comes from the attempt theoretical() chose for it, with its race clock shifted so
+    the parts follow on from each other. The result looks like any other analysed attempt.
+    """
+    if not ideal or ideal['estimate'] is None or len(ideal['sectors']) != len(current['bounds']):
+        return None
+    by_key = {attempt['key']: attempt for attempt in analyses}
+    route = [None] * len(current['route'])
+    splits = []
+    offset = 0.
+    for i, source in enumerate(ideal['sectors']):
+        attempt = by_key.get(source['key'])
+        if attempt is None or not attempt['splits'][i]:
+            return None
+        start, end = attempt['bounds'][i]
+        origin = attempt['route'][start]
+        if origin is None:
+            return None
+        for k in range(start, min(end, len(route) - 1) + 1):
+            point = attempt['route'][k]
+            if point is not None and (k > start or route[k] is None):
+                route[k] = [offset + point[0] - origin[0], *point[1:]]
+        splits.append(attempt['splits'][i])
+        offset += attempt['splits'][i]['seconds']
+    return dict(key='ideal', date=current['date'], session=None, config=current['config'], elapsed=ideal['estimate'],
+                route=route, splits=splits, bounds=current['bounds'], coverage=1., valid=True, vehicle=None)
+
+
+def turn_progress(attempts, track, config):
+    """How each turn's time changed across your runs in one car setup: first vs best, first vs latest,
+    and your earliest third of runs vs your most recent third (medians). Clean, aligned runs only."""
+    runs = sorted((a for a in attempts if a['valid'] and a['config'] == config), key=lambda a: a['date'])
+    if len(runs) < 2:
+        return None
+    best = min(runs, key=lambda a: a['elapsed'])
+    third = max(1, len(runs) // 3)
+    def seconds(attempt, i):
+        split = attempt['splits'][i]
+        return split['seconds'] if split and split['valid'] and not split.get('collision') else None
+    def middle(values):
+        values = sorted(v for v in values if v is not None)
+        return values[len(values) // 2] if values else None
+    turns = []
+    for i, sector in enumerate(track['sectors']):
+        if not sector['corner']:
+            continue
+        first, latest, fastest = seconds(runs[0], i), seconds(runs[-1], i), seconds(best, i)
+        early, recent = middle(seconds(a, i) for a in runs[:third]), middle(seconds(a, i) for a in runs[-third:])
+        change = lambda a, b: round(b - a, 3) if a is not None and b is not None else None
+        turns.append(dict(turn=sector['corner'], first_s=first, best_run_s=fastest, latest_s=latest, early_median_s=early, recent_median_s=recent,
+                          first_to_best_s=change(first, fastest), first_to_latest_s=change(first, latest), early_to_recent_s=change(early, recent)))
+    return dict(runs=len(runs), runs_per_third=third, first_run=dict(date=runs[0]['date'], time_s=runs[0]['elapsed']),
+                best_run=dict(date=best['date'], time_s=best['elapsed']), latest_run=dict(date=runs[-1]['date'], time_s=runs[-1]['elapsed']),
+                turns=turns)
+
+
+def driver_history(attempts, track=None):
     valid = sorted((a for a in attempts if a['valid']), key=lambda a: a['date'])
     cohorts = {}
     for attempt in valid:
         cohorts.setdefault(tuple(attempt['config']), []).append(attempt)
     trends = [dict(config=list(config), count=len(runs), best=min(a['elapsed'] for a in runs),
                    first=runs[0]['elapsed'], latest=runs[-1]['elapsed']) for config, runs in cohorts.items()]
-    repeated = Counter()
+    # A habit: at a turn, most of your slower runs differ from your fastest run there in the same way.
+    sectors = track['sectors'] if track else None
+    habits = {}
     for runs in cohorts.values():
         if len(runs) < 3:
             continue
-        for splits in zip(*(run['splits'] for run in runs)):
-            if any(s is None or not s['valid'] for s in splits):
+        for i, splits in enumerate(zip(*(run['splits'] for run in runs))):
+            corner = sectors[i]['corner'] if sectors else None
+            if sectors and not corner:
+                continue  # straights aren't turns
+            clean = [s for s in splits if s is not None and s['valid'] and not s.get('collision')]
+            if len(clean) < 3:
                 continue
-            best = min(splits, key=lambda split: split['seconds'])
-            for key, count in Counter(note['label'] for split in splits if split['seconds'] - best['seconds'] > .08
-                                      for note in clues(split, best)).items():
-                repeated[key] += count
-    return dict(count=len(valid), trends=trends, patterns=[dict(label=key, occurrences=value)
-                for key, value in repeated.most_common() if value >= 2])
+            best = min(clean, key=lambda split: split['seconds'])
+            slower = [s for s in clean if s['seconds'] - best['seconds'] > .08]
+            if len(slower) < 2:
+                continue
+            for key, hits in Counter(note['label'] for split in slower for note in {n['label']: n for n in clues(split, best)}.values()).items():
+                if hits * 2 >= len(slower):
+                    habits.setdefault(key, []).append(dict(corner=corner if corner else i + 1, runs=hits, slower=len(slower)))
+    # Something at nearly every turn (like a lower minimum speed on a slower run) says nothing, so it's left out.
+    corners = len([s for s in sectors if s['corner']]) if sectors else 0
+    patterns = sorted((dict(label=key, occurrences=len(turns), turns=turns) for key, turns in habits.items()
+                       if not corners or len(turns) < .75 * corners), key=lambda item: -item['occurrences'])
+    return dict(count=len(valid), trends=trends, patterns=patterns, corners=len([s for s in (sectors or []) if s['corner']]))

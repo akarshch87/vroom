@@ -12,7 +12,7 @@ from race_engineer import Engineer
 from test_race_engineer import arc, as_run, line, packets
 
 
-def build_review(directory):
+def build_review(directory, overview=False):
     route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
     a, b = packets(route, 26), packets(route, 23)
     one, two = as_run(a), as_run(b, 'b' * 32)
@@ -20,7 +20,10 @@ def build_review(directory):
         pass
     engine = Engineer(directory)
     with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
-        return engine.review(one, [two], two.key, 'car')
+        review = engine.review(one, [two], two.key, 'car')
+        if overview:
+            review = dict(review, view='all', overview=engine.overview([one, two]))
+        return review
 
 
 class Fake:
@@ -61,11 +64,25 @@ class GroundingTests(unittest.TestCase):
         found = [(token, value) for token, value, _ in numbers_in('Lap 1:23.45, lost +0.42 s at Turn 3, S1 class, 3rd gear, 1,200 rpm')]
         self.assertEqual(found, [('1:23.45', 83.45), ('+0.42', .42), ('3', 3.), ('1,200', 1200.)])
 
-    def test_rounding_and_sign_are_allowed_but_invented_values_are_not(self):
+    def test_rounding_is_allowed_but_invented_values_are_not(self):
         sources = [dict(delta_s=.4237, exit=81.66), 'race 83.452']
-        self.assertEqual(ungrounded('You lost 0.42 s, gained back -0.4 s, exit 82 mph, finished 1:23.45', sources), [])
+        self.assertEqual(ungrounded('You lost 0.42 s, exit 82 mph, finished 1:23.45', sources), [])
         self.assertEqual(ungrounded('You lost 0.47 s and braked 12 m late', sources), ['0.47', '12'])
         self.assertEqual(ungrounded('Turn 2 and two others', []), [])
+        self.assertEqual(ungrounded('You lost 3 s there', []), ['3'])
+
+    def test_gained_versus_lost_must_match_the_sign(self):
+        sources = [dict(splits=[dict(split='T3', delta_s=.42), dict(split='T7', delta_s=-.31)])]
+        self.assertEqual(ungrounded('You lost 0.42 s at T3. You gained 0.31 s at Turn 7.', sources), [])
+        self.assertEqual(ungrounded('You gained 0.42 s at T3.', sources), ['0.42'])
+        self.assertEqual(ungrounded('T7 was 0.31 s slower.', sources), ['0.31'])
+        self.assertEqual(ungrounded('T3: +0.42 s. T7: -0.31 s.', sources), [])
+        self.assertEqual(ungrounded('T3: -0.42 s.', sources), ['-0.42'])
+
+    def test_a_gap_must_belong_to_the_turn_it_is_written_next_to(self):
+        sources = [dict(splits=[dict(split='T3', delta_s=.42), dict(split='T7', delta_s=.31)])]
+        self.assertEqual(ungrounded('You lost 0.31 s at T3.', sources), ['0.31'])
+        self.assertEqual(ungrounded('You lost 0.31 s at T7 and 0.42 s at T3.', sources), [])
 
 
 class AssistantTests(unittest.TestCase):
@@ -92,7 +109,27 @@ class AssistantTests(unittest.TestCase):
         self.assertIn('error', tools.call('corner_detail', dict(turn=99)))
         self.assertIn('error', tools.call('delete_everything', {}))
         detail = tools.call('corner_detail', dict(turn=1))
-        self.assertTrue(detail['attempt']['exit speed'].endswith('mph'))
+        self.assertTrue(detail['attempt']['speed at the split end line'].endswith('mph'))
+
+    def test_all_runs_view_lists_every_run_by_split(self):
+        review = build_review(self.directory, overview=True)
+        tools = Toolbox(review)
+        self.assertEqual(tools.view, 'all')
+        self.assertIn('run 1', tools.call('race_overview', {})['comparison'])
+        result = tools.call('all_runs_by_split', dict(split='T1'))
+        row = result['splits'][0]
+        self.assertEqual(row['split'], 'T1')
+        self.assertEqual(row['runs_measured'], 2)
+        self.assertLessEqual(row['fastest_s'], row['slowest_s'])
+        self.assertTrue(row['fastest_run'].startswith('run '))
+        self.assertIn('error', tools.call('all_runs_by_split', dict(split='T99')))
+        self.assertIn('error', Toolbox(self.review).call('all_runs_by_split', {}))
+        side = tools.call('section_runs', dict(split='T1'))['runs']
+        self.assertTrue(side and all(item['run'].startswith('run ') for item in side))
+        self.assertTrue(side[0]['entry_speed'].endswith('mph'))
+        picked = tools.call('section_runs', dict(split='T1', runs=[2, 1]))['runs']
+        self.assertEqual([item['run'].split()[1] for item in picked], ['2', '1'])
+        self.assertIn('error', tools.call('section_runs', dict(split='S99')))
 
     def test_grounded_answer_with_replay_links(self):
         delta = round(self.row['delta'], 2)
@@ -100,12 +137,12 @@ class AssistantTests(unittest.TestCase):
         result = self.run_with(fake)
         self.assertTrue(result['grounded'])
         self.assertEqual(result['provider'], 'Ollama · qwen3:8b')
-        self.assertEqual(result['evidence'][0]['label'], 'Turn 1')
+        self.assertEqual(result['evidence'][0]['label'], 'T1')
         self.assertEqual(result['evidence'][0]['time'], self.row['current']['start'])
         url, payload, _ = fake.requests[1]
         self.assertTrue(url.endswith('/api/chat'))
         self.assertEqual(payload['messages'][-1]['role'], 'tool')
-        self.assertEqual(json.loads(payload['messages'][-1]['content'])['splits'][0]['split'], 'Turn 1')
+        self.assertEqual(json.loads(payload['messages'][-1]['content'])['splits'][0]['split'], 'T1')
 
     def test_invented_number_is_corrected_or_never_shown(self):
         delta = round(self.row['delta'], 2)

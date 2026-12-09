@@ -45,8 +45,25 @@ Rules:
 - Times are seconds. Positive delta_s means slower than the reference, negative means faster.
 - Clue confidence comes from the tools. Present low-confidence clues as things to check, not causes.
 - Forza only reports what is listed in the tools. Do not mention tire wear, fuel, weather, track names or opponents unless a tool reports them.
-- Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "Turn N" and straights as "Straight N".
-- If the data cannot answer the question, say what is missing (for example, choose a reference attempt)."""
+- Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "TN" (for example T3) and straights as "SN" (for example S2), exactly as the tools name them.
+- Say "gained" or "faster" only for a negative delta and "lost" or "slower" only for a positive one. Put each gap in the same sentence as the turn it belongs to.
+- Be specific: name the turns and give their numbers. For "how did I improve" questions, call turn_progress and name the turns that changed most, not just the overall time.
+- If the data cannot answer the question, say what is missing (for example, choose a reference attempt).
+- S and T labels are different places: S14 is a straight, T14 is a turn. Stay on exactly the label the driver named.
+- A clue's difference_vs_reference is how much it differs, not the value itself: write "40.54 mph lower minimum speed", never "a lower minimum speed of 40.54 mph".
+- Never write tool field names such as delta_s or attempt_s. Say it in words, for example "you lost 0.33 s".
+- For "what went wrong" or "why" questions, don't list every measurement. Lead with the two or three biggest differences and say what they mean for the time, for example "you came in 5 mph slower and slid more, so you scrubbed off speed".
+- Always say which comparison your numbers come from (for example "your best finish vs your theoretical best lap", or "run 12 vs run 9")."""
+
+VIEW_PROMPTS = {
+    'all': """The driver is on the All runs view, which covers every run on this course. The attempt is their best finish and the
+reference is their theoretical best lap: their best sections stitched into one lap. For any question about best, typical or slowest
+times in a section, "my best run", or comparing runs, call all_runs_by_split; it lists each section's fastest, typical and slowest
+times with the run they came from. The single fastest time in a section is not always in the theoretical best lap, and the tool says why.
+To compare any runs in one section (for example the best finish against the run with the fastest time there), call section_runs.""",
+    'one': """The driver is on the One run view, looking at one run against the ghost they picked. Answer about this run against that
+ghost (race_overview names both). Use all_runs_by_split or section_runs only when they ask how this run compares with their other runs.""",
+}
 
 
 def _round(value, digits=2):
@@ -73,13 +90,21 @@ def _setup(config):
 
 
 def _label(row):
-    return f"Turn {row['corner']}" if row['corner'] else f"Straight {row['number']}"
+    return f"T{row['corner']}" if row['corner'] else f"S{row['number']}"
+
+
+def _label_pattern(label):
+    """T3 also matches "Turn 3" and "turn #3"; S2 also matches "Straight 2"."""
+    kind, number = label[0], label[1:]
+    word = 'turn|corner' if kind == 'T' else 'straight'
+    return rf'\b(?:{kind}{number}|(?:{word})\s*#?\s*{number})\b'
 
 
 METRICS = (
     # key, label, unit, multiplier
     ('entry_speed', 'entry speed', 'mph', MPH), ('min_speed', 'minimum speed', 'mph', MPH),
-    ('exit_speed', 'exit speed', 'mph', MPH), ('brake_at', 'brake onset after split start', 'm', 1),
+    ('exit_speed', 'speed at the split end line', 'mph', MPH), ('gas_speed', 'exit speed', 'mph', MPH),
+    ('brake_at', 'brake onset from split start (negative = before the start line)', 'm', 1),
     ('brake_duration', 'time on brakes', 's', 1), ('brake_peak', 'peak brake', '%', 100),
     ('throttle_at', 'throttle pickup (75%) after split start', 'm', 1), ('throttle_peak', 'peak throttle', '%', 100),
     ('gear', 'most used gear', '', 1), ('start_rpm', 'entry rpm', 'rpm', 1), ('end_rpm', 'exit rpm', 'rpm', 1),
@@ -112,7 +137,7 @@ def _measure(metrics):
 def _clue(note):
     unit, scale = CLUE_UNITS.get(note.get('metric'), (note['unit'], 1))
     change = note.get('change')
-    return dict(finding=note['label'], change=f'{_round(change * scale)} {unit}'.strip() if change is not None else None,
+    return dict(finding=note['label'], difference_vs_reference=f'{_round(change * scale)} {unit}'.strip() if change is not None else None,
                 confidence=note['confidence'])
 
 
@@ -137,6 +162,25 @@ class Toolbox:
         self.review = review
         self.splits = review['splits']
         self.seen = []  # split labels returned to the model, for replay links
+        self.view = review.get('view', 'one')
+        self.overview = review.get('overview')
+        self.runs = {run['key']: run for run in (self.overview or {}).get('runs', [])}
+
+    def _who(self, key):
+        """A run as the driver sees it in the app: "run 12 (car)"."""
+        run = self.runs.get(key)
+        if run is None:
+            return None
+        return f"run {run['number']}" + (f" ({run['car']})" if run.get('car') else '')
+
+    def comparison(self):
+        r = self.review
+        attempt = self._who(r['attempt']) or 'this run'
+        if r.get('comparison') == 'ideal':
+            return f'your best finish, {attempt}, vs your theoretical best lap (your best sections stitched into one lap)'
+        if r.get('comparison'):
+            return f"{attempt} vs the ghost, {self._who(r['comparison']) or 'another run'}"
+        return f'{attempt}, with no ghost selected'
 
     def _note(self, rows):
         for row in rows:
@@ -152,13 +196,24 @@ class Toolbox:
          {'turn': {'type': 'integer', 'minimum': 1}}),
         ('theoretical_best', 'Best recorded time, raw sum of best sectors, and the compatible synthetic ghost time with which attempts each sector came from.', {}),
         ('driver_history', 'Progress on this route by car setup (first, latest, best times) and recurring telemetry patterns across attempts.', {}),
+        ('turn_progress', 'How you improved turn by turn across your runs in this car setup. compare="first_vs_best" (your first run vs your fastest), '
+         '"first_vs_latest", or "early_vs_recent" (median of your earliest third of runs vs your most recent third). Turns sorted by biggest gain first; '
+         'negative delta_s means faster now. Use this for any "how did I improve / where did I get faster" question.',
+         {'compare': {'type': 'string', 'enum': ['first_vs_best', 'first_vs_latest', 'early_vs_recent']}}),
+        ('all_runs_by_split', 'Every run on this course, section by section: fastest, typical (median) and slowest time with the run each came from, '
+         'your best finish\'s time, and the time used in your theoretical best lap and which run it came from. Optional split ("T3" or "S14") for one section.',
+         {'split': {'type': 'string'}}),
+        ('section_runs', 'Measurements of chosen runs in one section, side by side: time, entry, slowest and exit speed, brake point and '
+         'throttle pickup. runs is a list of run numbers as the app shows them (for example [42, 22]); leave it out for your best finish, '
+         'the fastest run here and the run used in the theoretical best lap. Use this to compare any two runs.',
+         {'split': {'type': 'string'}, 'runs': {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}, 'maxItems': 6}}),
         ('driving_models', 'Status and holdout validation of the local per-corner time model, model expectations for this attempt, and anomalous corners.', {}),
     ]
 
     def specs(self):
         for name, description, properties in self.SPECS:
             yield name, description, dict(type='object', properties=properties, additionalProperties=False,
-                                          **({'required': ['turn']} if name == 'corner_detail' else {}))
+                                          **({'required': ['turn']} if name == 'corner_detail' else {'required': ['split']} if name == 'section_runs' else {}))
 
     def call(self, name, arguments):
         method = getattr(self, 'tool_' + name, None) if name in {spec[0] for spec in self.SPECS} else None
@@ -184,7 +239,8 @@ class Toolbox:
         if r.get('residual') is not None and abs(r['residual']) > .05:
             notes.append(f"{_round(abs(r['residual']))} s of the finish gap falls in splits with incomplete telemetry.")
         ideal = r.get('ideal')
-        return dict(race_time_s=_round(r['elapsed'], 3), race_time=_clock(r['elapsed']),
+        return dict(view='All runs' if self.view == 'all' else 'One run', comparison=self.comparison(),
+                    race_time_s=_round(r['elapsed'], 3), race_time=_clock(r['elapsed']),
                     gap_to_reference_s=_round(r.get('finish'), 3), reference_selected=bool(r.get('comparison')),
                     route_coverage_pct=_round(r['coverage'] * 100, 1), car_setup=_setup(r.get('config')),
                     reference_setup=_setup(r.get('reference_config')), turns=len(r['track']['corners']),
@@ -215,7 +271,7 @@ class Toolbox:
         corners = self.review['track']['corners']
         bend = next((item for item in corners if item['number'] == turn), None)
         if bend is None:
-            return dict(error=f'Turn {turn} does not exist. This route has {len(corners)} detected turns.')
+            return dict(error=f'T{turn} does not exist. This route has {len(corners)} detected turns.')
         row = next((row for row in self.splits if row['corner'] == turn), None)
         if row is None:
             return dict(turn=turn, note='No split covers this turn.')
@@ -232,7 +288,8 @@ class Toolbox:
                     compatible_synthetic=_clock(ideal['estimate']), eligible_attempts=ideal['eligible'],
                     explanation='The raw sum may join sectors with mismatched speed or rpm. The compatible synthetic time only joins sectors that hand over plausibly.',
                     sectors=[dict(split=_label(self.splits[i]) if i < len(self.splits) else f'Split {i + 1}',
-                                  seconds=_round(source['seconds'], 3), from_this_attempt=source['key'] == self.review['attempt'])
+                                  seconds=_round(source['seconds'], 3), from_this_attempt=source['key'] == self.review['attempt'],
+                                  from_run=self._who(source['key']))
                              for i, source in enumerate(sources)])
 
     def tool_driver_history(self):
@@ -242,16 +299,117 @@ class Toolbox:
             dict(setup=_setup(item['config']), current_setup=item['config'] == current, attempts=item['count'],
                  best_s=_round(item['best'], 3), first_s=_round(item['first'], 3), latest_s=_round(item['latest'], 3))
             for item in profile['trends']], recurring_patterns=[
-            dict(pattern=item['label'], split_comparisons=item['occurrences']) for item in profile['patterns']])
+            dict(pattern=item['label'] + ' than your fastest run through that turn', turn_count=item['occurrences'],
+                 turns=[dict(turn=t['corner'], slower_runs_showing_it=t['runs'], slower_runs=t['slower']) for t in item.get('turns', [])])
+            for item in profile['patterns']])
+
+    def tool_turn_progress(self, compare='first_vs_best'):
+        progress = self.review['profile'].get('progress')
+        if not progress:
+            return dict(error='Needs at least two clean runs in this car setup.')
+        field, before, after = {'first_vs_best': ('first_to_best_s', 'first_s', 'best_run_s'),
+                                'first_vs_latest': ('first_to_latest_s', 'first_s', 'latest_s'),
+                                'early_vs_recent': ('early_to_recent_s', 'early_median_s', 'recent_median_s')}[compare]
+        rows = sorted((t for t in progress['turns'] if t[field] is not None), key=lambda t: t[field])
+        return dict(compare=compare, runs_compared=progress['runs'], runs_in_each_third=progress['runs_per_third'] if compare == 'early_vs_recent' else None,
+                    first_run_time=_clock(progress['first_run']['time_s']), best_run_time=_clock(progress['best_run']['time_s']),
+                    latest_run_time=_clock(progress['latest_run']['time_s']),
+                    turns=[dict(split=f"T{t['turn']}", before_s=_round(t[before], 2), after_s=_round(t[after], 2), delta_s=_round(t[field], 2),
+                                direction='faster' if t[field] < 0 else 'slower' if t[field] > 0 else 'same') for t in rows],
+                    faster_turns=sum(1 for t in rows if t[field] < 0), slower_turns=sum(1 for t in rows if t[field] > 0))
+
+    def tool_all_runs_by_split(self, split=None):
+        overview = self.overview
+        if not overview:
+            return dict(error='The list of every run on this course is not available.')
+        runs = overview['runs']
+        ideal = self.review.get('ideal') or {}
+        sources = ideal.get('sectors') or []
+        best = overview.get('best')
+        wanted = str(split).strip().upper().replace(' ', '') if split else None
+        result = []
+        for i, item in enumerate(overview['splits']):
+            label = f"T{item['corner']}" if item['corner'] else f"S{item['number']}"
+            if wanted and label != wanted:
+                continue
+            rows = sorted((row for row in item['rows'] if row.get('seconds') is not None), key=lambda row: row['seconds'])
+            if not rows:
+                result.append(dict(split=label, note='no run has clean telemetry here'))
+                continue
+            who = lambda row: self._who(runs[row['run']]['key'])
+            middle = rows[len(rows) // 2]
+            finish = next((row for row in rows if runs[row['run']]['key'] == best), None)
+            entry = dict(split=label, runs_measured=len(rows),
+                         fastest_s=_round(rows[0]['seconds'], 3), fastest_run=who(rows[0]),
+                         typical_s=_round(middle['seconds'], 3), typical_run=who(middle),
+                         slowest_s=_round(rows[-1]['seconds'], 3), slowest_run=who(rows[-1]),
+                         best_finish_s=_round(finish['seconds'], 3) if finish else None,
+                         best_finish_run=self._who(best) if best else None)
+            source = sources[i] if i < len(sources) else None
+            if source:
+                entry.update(theoretical_best_s=_round(source['seconds'], 3), theoretical_best_run=self._who(source['key']))
+                if source['key'] != runs[rows[0]['run']]['key']:
+                    entry['why_fastest_not_used'] = ('The theoretical best lap only joins sections where your speed and engine revs match at '
+                                                     'the seams. The fastest time here did not match the sections around it, and using it '
+                                                     'would have made the whole lap slower.')
+            result.append(entry)
+            if i < len(self.splits):
+                self._note([self.splits[i]])
+        if wanted and not result:
+            return dict(error=f'{split} is not a section of this course.')
+        return dict(comparison=self.comparison(), total_runs=len(runs), splits=result)
+
+    def tool_section_runs(self, split, runs=None):
+        overview = self.overview
+        if not overview:
+            return dict(error='The list of every run on this course is not available.')
+        wanted = str(split).strip().upper().replace(' ', '')
+        index = next((i for i, item in enumerate(overview['splits'])
+                      if (f"T{item['corner']}" if item['corner'] else f"S{item['number']}") == wanted), None)
+        if index is None:
+            return dict(error=f'{split} is not a section of this course.')
+        item, every = overview['splits'][index], overview['runs']
+        rows = {every[row['run']]['number']: row for row in item['rows'] if row.get('seconds') is not None}
+        if runs:
+            numbers = [int(number) for number in runs]
+        else:
+            numbers = []
+            best = next((run['number'] for run in every if run['key'] == overview.get('best')), None)
+            fastest = min(rows, key=lambda number: rows[number]['seconds']) if rows else None
+            sources = (self.review.get('ideal') or {}).get('sectors') or []
+            source = sources[index]['key'] if index < len(sources) and sources[index] else None
+            stitched = next((run['number'] for run in every if run['key'] == source), None)
+            for number in (best, fastest, stitched):
+                if number is not None and number not in numbers:
+                    numbers.append(number)
+        result = []
+        for number in numbers:
+            row = rows.get(number)
+            if row is None:
+                result.append(dict(run=f'run {number}', note='no clean telemetry for this run here'))
+                continue
+            run = every[row['run']]
+            brake = row.get('brake_at')
+            result.append(dict(run=self._who(run['key']), time_s=_round(row['seconds'], 3),
+                               entry_speed=f"{_round(row['entry_speed'] * MPH, 1)} mph",
+                               slowest_speed=f"{_round(row['min_speed'] * MPH, 1)} mph",
+                               exit_speed=f"{_round(row['gas_speed'] * MPH, 1)} mph" if row.get('gas_speed') is not None else None,
+                               brake_point='carried from the section before' if row.get('brake_carried') else
+                               None if brake is None else f'{_round(abs(brake), 1)} m ' + ('before the start' if brake < 0 else 'after the start'),
+                               throttle_pickup='never lifted' if row.get('flat_out') else
+                               None if row.get('throttle_at') is None else f"{_round(row['throttle_at'], 1)} m after the start",
+                               peak_tire_slip=_round(row.get('slip_ratio'))))
+        if index < len(self.splits):
+            self._note([self.splits[index]])
+        return dict(split=wanted, runs=result)
 
     def tool_driving_models(self):
         models = self.review['models']
         validation = models.get('validation')
-        return dict(status=models['status'], prior_observations=models['rows'], prior_sessions=models['sessions'],
+        return dict(status=models['status'], prior_observations=models['rows'], prior_runs=models.get('runs', 0),
                     holdout=dict(corners=validation['count'], model_mae_s=_round(validation['model']['mae'], 3),
                                  median_baseline_mae_s=_round(validation['baseline']['mae'], 3)) if validation else None,
-                    expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3),
-                                       largest_factor=item['largest_effect'].replace('_', ' ')) for item in models['predictions']],
+                    expectations=[dict(turn=item['corner'], expected_s=_round(item['seconds'], 3), measured_s=_round(item['measured'], 3)) for item in models['predictions']],
                     anomalies=[dict(turn=item['corner'], metric=item['metric'].replace('_', ' '), value=_round(item['value']),
                                     usual=_round(item['median'])) for item in models['anomalies']])
 
@@ -262,17 +420,17 @@ NUMBER = re.compile(r'(?<![\w.])[-+−]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])[
 ORDINAL = re.compile(r'^(st|nd|rd|th)\b')
 
 
-def numbers_in(text):
-    """Yield (token, value, decimals) for each number a reader would take as a figure."""
+def _scan(text):
+    """Yield (token, value, decimals, end) for each number a reader would take as a figure."""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
-        yield str(text), float(text), None
+        yield str(text), float(text), None, None
         return
     text = str(text)
     covered = []
     for match in CLOCK.finditer(text):
         covered.append(match.span())
         seconds = int(match[1]) * 60 + float(match[2])
-        yield match[0], seconds, len(match[2].split('.')[1]) if '.' in match[2] else 0
+        yield match[0], seconds, len(match[2].split('.')[1]) if '.' in match[2] else 0, match.end()
     for match in NUMBER.finditer(text):
         if any(a <= match.start() < b for a, b in covered):
             continue
@@ -281,7 +439,13 @@ def numbers_in(text):
             continue
         cleaned = token.replace(',', '').replace('−', '-')
         decimals = len(cleaned.split('.')[1]) if '.' in cleaned else 0
-        yield token, float(cleaned), decimals
+        yield token, float(cleaned), decimals, match.end()
+
+
+def numbers_in(text):
+    """Yield (token, value, decimals) for each number a reader would take as a figure."""
+    for token, value, decimals, _ in _scan(text):
+        yield token, value, decimals
 
 
 def _collect(value, into):
@@ -297,18 +461,87 @@ def _collect(value, into):
         into.update(number for _, number, _ in numbers_in(value))
 
 
+GAIN_WORDS = re.compile(r'\b(?:gain(?:ed|s|ing)?|faster|quicker|ahead|made up|picked up|saved|better by)\b', re.I)
+LOSS_WORDS = re.compile(r'\b(?:lost|lose|loses|losing|loss|slower|behind|cost|costs|costing|bled|dropped|gave up|gave away|worse by)\b', re.I)
+SPLIT_NAME = re.compile(r'\b(?:([TS])(\d{1,3})|(turn|corner|straight)\s*#?\s*(\d{1,3}))\b', re.I)
+SENTENCES = re.compile(r'(?<=[.!?;])\s+|\n+')
+# A unit right after a small whole number means it is a measurement, not a count like "2 corners".
+UNIT_AFTER = re.compile(r'\s*(?:s\b|sec|second|mph|km|kph|m\b|metre|meter|%|rpm|g\b)', re.I)
+
+
+def _gaps(value, into, label=None):
+    """Signed time gaps in tool results, as (split label or None, seconds). Positive means slower."""
+    if isinstance(value, dict):
+        label = value.get('split', label) if isinstance(value.get('split', label), str) else label
+        for key in ('delta_s', 'gap_to_reference_s'):
+            gap = value.get(key)
+            if isinstance(gap, (int, float)) and not isinstance(gap, bool) and abs(gap) >= .005:
+                into.append((label if key == 'delta_s' else None, float(gap)))
+        for item in value.values():
+            _gaps(item, into, label)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _gaps(item, into, label)
+
+
+def _named_splits(sentence):
+    names = set()
+    for match in SPLIT_NAME.finditer(sentence):
+        if match[1]:
+            names.add(match[1].upper() + match[2])
+        else:
+            names.add(('S' if match[3].lower() == 'straight' else 'T') + match[4])
+    return names
+
+
+def _direction(token, sentence):
+    """+1 when the sentence says slower or lost, -1 for faster or gained, 0 when it doesn't say."""
+    if token[0] == '+':
+        return 1
+    if token[0] in '-−':
+        return -1
+    gain, loss = bool(GAIN_WORDS.search(sentence)), bool(LOSS_WORDS.search(sentence))
+    return 1 if loss and not gain else -1 if gain and not loss else 0
+
+
 def ungrounded(text, sources):
-    """Numbers in text that no source states (allowing the reader's rounding and a dropped sign)."""
+    """Numbers in text that the measurements don't back up.
+
+    A number must appear in a tool result (allowing the reader's rounding). A time gap must also go
+    the right way: "gained 0.42 s" is wrong when the measurement says 0.42 s lost. And a gap written
+    next to a turn must be that turn's gap, not another turn's.
+    """
     known = set()
     for source in sources:
         _collect(source, known)
-    known.update(range(0, 6))  # counting words like "two corners" written as digits
+    gaps = []
+    for source in sources:
+        _gaps(source, gaps)
     missing = []
-    for token, value, decimals in numbers_in(text):
-        candidates = (value, abs(value), -value)
-        tolerance = .5 * 10 ** -decimals + 1e-9 if decimals is not None else 1e-9
-        if not any(abs(abs(known_value) - abs(candidate)) <= tolerance for candidate in candidates for known_value in known):
-            missing.append(token)
+    for sentence in SENTENCES.split(str(text)):
+        names = _named_splits(sentence)
+        labels = [match.span() for match in SPLIT_NAME.finditer(sentence)]
+        for token, value, decimals, end in _scan(sentence):
+            if any(a <= end - len(token) < b for a, b in labels):
+                continue  # The 7 in "Turn 7" names a corner, it isn't a measurement.
+            tolerance = .5 * 10 ** -decimals + 1e-9 if decimals is not None else 1e-9
+            close = lambda measured: abs(abs(measured) - abs(value)) <= tolerance
+            counting = decimals == 0 and value in range(0, 6) and not UNIT_AFTER.match(sentence[end:end + 8])
+            if not counting and not any(close(measured) for measured in known):
+                missing.append(token)
+                continue
+            matches = [(label, gap) for label, gap in gaps if close(gap)]
+            if not matches or counting:
+                continue
+            if names:
+                matches = [(label, gap) for label, gap in matches if label is None or label in names]
+                other = [measured for measured in known if all(abs(abs(measured) - abs(gap)) > 1e-9 for _, gap in gaps)]
+                if not matches and not any(close(measured) for measured in other):
+                    missing.append(token)  # That gap belongs to a different turn.
+                    continue
+            claimed = _direction(token, sentence)
+            if matches and claimed and not any((gap > 0) == (claimed > 0) for _, gap in matches):
+                missing.append(token)  # Gained versus lost the wrong way round.
     return missing
 
 
@@ -605,7 +838,8 @@ class EngineerAI:
             return fallback(review, question, choice.get('message'))
         toolbox = Toolbox(review)
         chat = self.client(choice, list(toolbox.specs()))
-        chat.start(SYSTEM_PROMPT, turns + [('user', question)])
+        chat.start(SYSTEM_PROMPT + '\n\n' + VIEW_PROMPTS[toolbox.view if toolbox.view in VIEW_PROMPTS else 'one'],
+                   turns + [('user', question)])
         sources = [question] + [text for _, text in turns]
         label = f"{chat.label} · {choice['model']}"
         used = []
@@ -663,7 +897,7 @@ def evidence(toolbox, text):
     """Replay links for the splits the answer mentions, in the order mentioned."""
     found = []
     for label, row in toolbox.seen:
-        match = re.search(r'\b' + re.escape(label) + r'\b', text, re.I)
+        match = re.search(_label_pattern(label), text, re.I)
         if match:
             found.append((match.start(), label, row))
     items = []

@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, locked, split_measurements, theoretical, timing_rows, vehicle_stats
+from race_performance import PACKET_FIELDS, brake_onset, locked, speed_at, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -130,6 +130,35 @@ class VehicleTests(unittest.TestCase):
         self.assertIsNone(vehicle_stats([]))
 
 
+class BrakeOnsetTests(unittest.TestCase):
+    distance = [i * 10. for i in range(40)]
+
+    def onset(self, brakes, floor=None):
+        return brake_onset([dict(brake=b) for b in brakes], self.distance, 15, 20, floor)
+
+    def test_braking_before_the_start_line_is_found(self):
+        self.assertEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27)[1], False)
+        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27)[0], -109.2)
+
+    def test_short_release_joins_the_zone_and_the_main_zone_wins(self):
+        # A short tap well before, then a long zone with one short release: the long zone is the brake point.
+        self.assertAlmostEqual(self.onset([0] * 3 + [1] * 2 + [0] * 6 + [1] * 2 + [0] + [1] * 3 + [0] * 23)[0], -49.2)
+
+    def test_a_tap_mid_turn_does_not_hide_the_main_braking(self):
+        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 4 + [1] + [0] * 22)[0], -109.2)
+
+    def test_search_stops_at_the_previous_turn(self):
+        # Still braking from the turn before where the search stops: carried, no brake point of its own.
+        self.assertEqual(self.onset([1] * 14 + [0] * 26, floor=8), (None, True))
+
+    def test_no_brake(self):
+        self.assertEqual(self.onset([0] * 40), (None, False))
+
+    def test_speed_at_reads_between_points(self):
+        points = [dict(speed_mps=float(i)) for i in range(5)]
+        self.assertAlmostEqual(speed_at(points, [0., 10., 20., 30., 40.], 25.), 2.5)
+
+
 class TheoryTests(unittest.TestCase):
     @staticmethod
     def attempt(key, speeds, times, config):
@@ -151,6 +180,34 @@ class TheoryTests(unittest.TestCase):
         self.assertEqual((result['raw'], result['estimate'], result['best']), (4, 5, 6))
         self.assertEqual([s['key'] for s in result['sectors']], ['a', 'c'])
         self.assertEqual([p[0] for p in result['ghost']], [0, 2, 5])
+
+    def test_turn_progress_and_vroomie_tool(self):
+        runs = [self.attempt(key, [30, 30, 30], times, [1, 2, 750]) for key, times in (('a', [4, 5]), ('b', [3, 5.2]), ('c', [3.5, 4.4]))]
+        for i, attempt in enumerate(runs):
+            attempt['date'] = f'2026-01-0{i + 1}'
+        track = dict(sectors=[dict(corner=1), dict(corner=2)])
+        progress = turn_progress(runs, track, [1, 2, 750])
+        self.assertEqual(progress['runs'], 3)
+        t1, t2 = progress['turns']
+        self.assertEqual((t1['first_s'], t1['best_run_s'], t1['first_to_best_s']), (4, 3.5, -.5))  # best run overall is c
+        self.assertEqual(t2['first_to_latest_s'], -.6)
+        from engineer_ai import Toolbox
+        result = Toolbox(dict(splits=[], profile=dict(progress=progress))).call('turn_progress', {'compare': 'first_vs_latest'})
+        self.assertEqual([row['split'] for row in result['turns']], ['T2', 'T1'])
+        self.assertEqual(result['faster_turns'], 2)
+
+    def test_stitched_lap_joins_the_chosen_parts(self):
+        a = self.attempt('a', [30, 30, 30], [2, 5], [1, 2, 750])
+        c = self.attempt('c', [29, 29, 29], [4, 3], [1, 2, 750])
+        for attempt in (a, c):
+            attempt['date'] = '2026-01-01'
+        ideal = theoretical([a, c], 'car', a['config'])
+        lap = stitched([a, c], ideal, a)
+        self.assertEqual(lap['elapsed'], 5)
+        self.assertEqual([point[0] for point in lap['route']], [0, 2, 5])
+        self.assertEqual([split['seconds'] for split in lap['splits']], [2, 3])
+        self.assertEqual(lap['route'][2][3], 29)  # the second part's own telemetry
+        self.assertIsNone(stitched([a, c], None, a))
 
 
 class PersistenceTests(unittest.TestCase):
@@ -181,6 +238,11 @@ class PersistenceTests(unittest.TestCase):
             row = next(row for row in result['splits'] if row['corner'] == 1)
             self.assertIn(f"{row['delta']:+.2f} s", report['text'])
             self.assertEqual(result['models']['status'], 'insufficient data')
+            with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
+                best = engine.review(one, [two], 'ideal', 'car')
+            self.assertEqual(best['comparison'], 'ideal')
+            self.assertAlmostEqual(best['finish'], one.elapsed - best['ideal']['estimate'])
+            self.assertTrue(any(point for point in best['reference']))
 
     def test_overview_lists_every_attempt_per_corner(self):
         route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
@@ -205,10 +267,11 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(locked([point(t / 20, .8, -3. if t % 2 else 0.) for t in range(10)]))  # Flickers, not held.
         self.assertFalse(locked([point(t / 20, .0, -3.) for t in range(10)]))  # No brake.
 
-    def test_model_split_has_no_session_leakage(self):
-        rows = [dict(session=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]
+    def test_model_split_has_no_run_leakage(self):
+        rows = [dict(session='one recording', attempt=str(i // 2), date=f'{i // 2:02d}', collision=False, vertical=0) for i in range(12)]
         a, b = chronology(rows)
-        self.assertFalse({r['session'] for r in a} & {r['session'] for r in b})
+        self.assertTrue(a and b)  # one long recording still splits, by run
+        self.assertFalse({r['attempt'] for r in a} & {r['attempt'] for r in b})
         self.assertLess(max(r['date'] for r in a), min(r['date'] for r in b))
         self.assertIsNone(train(rows)['model'])
 
@@ -217,7 +280,7 @@ class PersistenceTests(unittest.TestCase):
         for session in range(30):
             for corner in range(3):
                 speed = 18 + (session * 7 % 17)
-                rows.append(dict(session=str(session), date=f'{session:02d}', corner=corner, entry_speed=speed,
+                rows.append(dict(session='one recording', attempt=str(session), date=f'{session:02d}', corner=corner, entry_speed=speed,
                                  length=40 + 3 * corner, angle=42 + 4 * corner, pi=750, car_class=4,
                                  seconds=7 + .2 * corner - .12 * speed, collision=False, vertical=2,
                                  brake_peak=.3, brake_duration=.5, steering_peak=.4,

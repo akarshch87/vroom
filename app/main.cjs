@@ -47,7 +47,8 @@ function startWorker() {
     ], { windowsHide: true, env, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.on('error', () => {});
     child.stderr.resume();
-    const startup = setTimeout(() => rejectReady(new Error('vroom could not start its recorder.')), 15000);
+    // Generous: the first start after an update may copy the drive library to its own folder.
+    const startup = setTimeout(() => rejectReady(new Error('vroom could not start its recorder.')), 120000);
     const stop = error => {
       retryAfter = Date.now() + 4000;
       clearTimeout(startup);

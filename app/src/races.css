@@ -128,6 +128,8 @@
 .run-debrief li { display: grid; gap: 3px; font-size: 13px; line-height: 1.4; color: #c9cdd6; }
 .run-debrief li button { justify-self: start; justify-content: flex-start; width: auto; min-height: 0; display: flex; gap: 10px; align-items: baseline; padding: 0; background: none; border: 0; color: #eceef3; font: inherit; cursor: pointer; text-align: left; }
 .run-debrief li button:hover b { text-decoration: underline; }
+/* Turn and run names inside a sentence stay inline, whatever the list item's own button style is. */
+.linked-text button.text-link, .run-debrief li button.text-link { display: inline; width: auto; color: var(--accent); text-decoration: underline; }
 .run-debrief li strong.gain { color: var(--mint); }
 .run-debrief li strong.loss { color: #ff8a8a; }
 .run-debrief-facts li { padding-left: 14px; position: relative; }
@@ -264,6 +266,7 @@
 .overview-empty { margin-top: 18px; }
 .overview-top { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr); gap: 16px; }
 @container (max-width: 760px) { .overview-top { grid-template-columns: 1fr; } }
+.overview-top.single { grid-template-columns: 1fr; }
 .overview-theory, .overview-notes { background: #101217; border-radius: 10px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; }
 .overview-theory > strong { font: 700 40px var(--display); color: #eceef3; line-height: 1; }
 .overview-theory p { margin: 0; color: var(--secondary); font-size: 14px; line-height: 1.45; }
@@ -295,6 +298,8 @@
 .deep-table td button:hover { background: var(--control-hover); }
 .deep-table td button small { color: var(--faint); font-size: 11px; }
 .deep-count { color: var(--secondary); }
+.deep-strip-scale { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.deep-strip-scale small { color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
 .deep-strip { width: 140px; height: 16px; display: block; }
 .deep-strip line { stroke: #2c2e38; stroke-width: 1.5; }
 .deep-strip circle { fill: #8b91a0; opacity: .75; }
@@ -306,3 +311,31 @@
 .deep-chips button.thin { color: var(--faint); }
 .corner-best { margin: 0 0 8px; font-size: 13px; color: var(--secondary); }
 .corner-best b { color: #eceef3; }
+/* One race page: "All runs" and "One run" share the header; the switch changes only what's below. */
+.scope-switch { display: flex; gap: 2px; padding: 3px; margin-left: auto; align-self: center; border-radius: 10px; background: var(--control); border: 1px solid var(--selection-border); }
+.scope-switch button { min-height: 0; padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet); font-weight: 600; font-size: 13px; }
+.scope-switch button:hover { color: #fff; background: var(--control-hover); }
+.scope-switch button[aria-pressed=true] { background: var(--accent); color: #14060d; }
+.race-all:not(.side) .race-video .video-shell { height: auto; aspect-ratio: 16 / 9; max-height: 72vh; }
+.race-all .overview { margin-top: 4px; }
+.not-ml { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--selection-border); color: var(--quiet); font: 500 11px/1.5 inherit; letter-spacing: .02em; text-transform: none; vertical-align: middle; }
+.deep-strip rect.box { fill: #2a2d38; stroke: #4a4e5c; stroke-width: 1; }
+.deep-strip line.whisker { stroke: #4a4e5c; }
+.deep-strip line.median { stroke: #c9ccd6; stroke-width: 1.5; }
+.deep-strip circle.finish { fill: none; opacity: 1; stroke: var(--accent); stroke-width: 1.6; }
+.deep-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--quiet); font-size: 11.5px; }
+.deep-key i { display: inline-block; margin-left: 8px; }
+.deep-key i.box { width: 16px; height: 9px; border-radius: 2px; background: #2a2d38; border: 1px solid #4a4e5c; }
+.deep-key i.tick { width: 2px; height: 11px; background: #c9ccd6; }
+.deep-key i.dot { width: 8px; height: 8px; border-radius: 50%; }
+.deep-key i.dot.best { background: var(--mint); } .deep-key i.dot.worst { background: #ff8a8a; } .deep-key i.dot.finish { background: none; border: 1.6px solid var(--accent); }
+.not-ml.is-ml { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ml-score { margin: 6px 0 10px; }
+.ml-score dl { display: grid; gap: 4px; margin: 6px 0; }
+.ml-score dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 8px; background: var(--control); }
+.ml-score dt { color: var(--quiet); }
+.ml-score dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ml-score .winner { outline: 1px solid color-mix(in srgb, var(--mint) 50%, transparent); }
+.ml-score .winner dt::after { content: ' · more accurate'; color: var(--mint); }
+.deep-table thead th small { display: block; color: var(--faint); font-weight: 400; font-size: 11px; }
+.deep-strip-scale .deep-of { color: var(--faint); margin-left: 4px; }
