@@ -544,7 +544,7 @@ function Debrief({ report, pick, seed, who, notes, openRun }: { report: RunDebri
   return <section className="run-debrief" aria-label="Run debrief">
     <header><h2 className="rail-title">Run debrief</h2>{report.headline && <p><Linked text={report.headline} to={{ turn: pick }} /></p>}</header>
     <div className="run-debrief-cols">
-      <div><h3>{report.best.length ? word(praise, seed) : "Hmm."}</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
+      <div><h3>{report.best.length ? word(praise, seed) : "hmm."}</h3>{report.best.length ? <ul>{report.best.map(item => corner(item, 'gain'))}</ul>
         : <p className="eng-muted">Nothing. {who.charAt(0).toUpperCase() + who.slice(1)} was quicker everywhere.</p>}</div>
       <div><h3>{word(oops, seed)}</h3>{report.improve.length ? <ul>{report.improve.map(item => corner(item, 'loss'))}</ul>
         : <p className="eng-muted">Nothing to fix. Suspicious.</p>}</div>

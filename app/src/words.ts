@@ -1,6 +1,6 @@
 // vroom's mood words. Picked at random per run, but the same run always gets the same word, so it doesn't flicker.
-export const praise = ['Yippee!', 'Wowzers!', 'Zoinks!', 'Woohoo!', 'Holy moly!', 'Hot diggity!', 'Yahoo!', 'Jeepers!', 'Golly!', 'Wheee!'];
-export const oops = ['Damn.', 'Fuck.', 'Shucks.'];
+export const praise = ['yippee!', 'wowzers!', 'zoinks!', 'woohoo!', 'holy moly!', 'hot diggity!', 'yahoo!', 'jeepers!', 'golly!', 'wheee!'];
+export const oops = ['damn.', 'fuck.', 'shucks.'];
 
 /** One word from the list for this seed (usually the run's key). */
 export function word(list: string[], seed: string) {

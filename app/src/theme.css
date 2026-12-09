@@ -10,7 +10,7 @@
   --ink: #16140f;
   --rule: #d9d2c3;
   --serif: 'Fraunces', Georgia, serif;
-  --display: 'Archivo', 'Segoe UI', sans-serif;
+  --display: 'Fraunces', Georgia, serif;
   --accent: #e0357c;
   --accent-hover: #c42a6a;
   --quiet: #6b665c;
@@ -121,3 +121,18 @@ html.drift-mode .page-header h1, html.drift-mode .race-head h1 { color: var(--ac
 .race-row:hover .race-name { color: var(--accent); }
 .race-row .race-time { letter-spacing: -.02em; }
 .wordmark:hover { background: none; }
+
+/* Fancy everywhere: labels, headings and every big number in the serif */
+.engineer h2, .eng-chat-head h2, .race-row-head, .race-figures span, .rail-title, .view-options legend, .corner-table thead th,
+.drive-list h2, .big-stat span, .panel-heading, .eng-section-title {
+  font-family: var(--serif) !important; font-style: italic; font-weight: 500; text-transform: none !important;
+  letter-spacing: 0 !important; font-size: 14px; }
+.rail-title { font-size: 15px !important; color: var(--quiet); }
+.big-stat strong, .race-figures strong, .live-stat > strong, .readouts strong, .video-hud strong { font-weight: 600; letter-spacing: -.02em; }
+.attempt-chips b, .race-time { font-weight: 600; }
+.topbar nav button, .topbar-status button, .status { font-family: var(--serif); font-size: 15px; }
+.topbar nav button.nav-active { font-style: italic; }
+.drive-item b { font-family: var(--serif); font-weight: 600; font-size: 15px; }
+.live-stat > span, .live-stat small, .settings-row b, label > b { font-family: var(--serif); }
+h1, h2, h3, h4, legend, summary { font-family: var(--serif); }
+code, time, output { font-family: var(--serif); font-weight: 600; font-size: 13px; }
