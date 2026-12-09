@@ -129,7 +129,7 @@ def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP
     return None, False
 
 
-def steady_peak(points, key, hold=.1):
+def steady_peak(points, key, hold=.3):
     """The biggest reading that held for at least `hold` seconds.
 
     A kerb strike or a bad packet can report an impossible spike (11 g) for a packet or two; a real peak lasts.
@@ -303,9 +303,7 @@ def stitched(analyses, ideal, current):
     by_key = {attempt['key']: attempt for attempt in analyses}
     route = [None] * len(current['route'])
     splits = []
-    # Start the stitched lap's clock where yours starts, so the gap reads 0 at the start line.
-    first = current['bounds'][0][0] if current['bounds'] else 0
-    offset = current['route'][first][0] if current['route'] and current['route'][first] else 0.
+    offset = 0.
     for i, source in enumerate(ideal['sectors']):
         attempt = by_key.get(source['key'])
         if attempt is None or not attempt['splits'][i]:
@@ -320,6 +318,11 @@ def stitched(analyses, ideal, current):
                 route[k] = [offset + point[0] - origin[0], *point[1:]]
         splits.append(attempt['splits'][i])
         offset += attempt['splits'][i]['seconds']
+    # Line the two clocks up at the first point both laps recorded, so the gap reads 0 where the comparison starts.
+    shared = next((k for k, (mine, best) in enumerate(zip(current['route'], route)) if mine and best), None)
+    if shared is not None:
+        shift = current['route'][shared][0] - route[shared][0]
+        route = [None if point is None else [point[0] + shift, *point[1:]] for point in route]
     return dict(key='ideal', date=current['date'], session=None, config=current['config'], elapsed=ideal['estimate'],
                 route=route, splits=splits, bounds=current['bounds'], coverage=1., valid=True, vehicle=None)
 

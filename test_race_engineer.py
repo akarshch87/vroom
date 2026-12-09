@@ -155,8 +155,9 @@ class BrakeOnsetTests(unittest.TestCase):
         self.assertEqual(self.onset([0] * 40), (None, False))
 
     def test_one_packet_spikes_are_not_peaks(self):
-        points = [dict(clock=i / 60, g=v) for i, v in enumerate([20, 22, 110, 24, 25, 26, 25, 24, 23, 22, 60, 61, 21, 20])]
-        self.assertEqual(steady_peak(points, 'g'), 23)  # held for 0.1 s; the 110 and 60s were blips
+        # Old drives save about 5 readings a second: a two-reading jolt (11.1 g then 5.1 g) must not count.
+        points = [dict(clock=i / 5, g=v) for i, v in enumerate([2.5, 3.0, 3.4, 11.1, 5.11, 2.5, 2.8, 2.6])]
+        self.assertEqual(steady_peak(points, 'g'), 3.4)
 
     def test_speed_at_reads_between_points(self):
         points = [dict(speed_mps=float(i)) for i in range(5)]
