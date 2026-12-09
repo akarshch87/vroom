@@ -201,9 +201,14 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
       return segment;
     }).join('');
   };
+  // The theoretical best's ghost clock starts at 0, yours at the race clock: line them up at the first shared point,
+  // so the gap reads 0 at the start line. Against the stitched lap itself, the backend's gap already does this.
+  const ghostStart = data.current.findIndex((row, i) => row != null && data.ideal?.ghost[i] != null);
+  const ghostShift = ideal && ghostStart >= 0 ? data.current[ghostStart]![0] - data.ideal!.ghost[ghostStart][0] : 0;
   const gap = (i: number) => {
+    if (ideal && data.comparison === 'ideal') return data.curve[i] ?? null;
     const ghost = data.ideal?.ghost[i], current = data.current[i];
-    return ideal && ghost && current ? current[0] - ghost[0] : data.curve[i] ?? null;
+    return ideal && ghost && current ? current[0] - ghost[0] - ghostShift : data.curve[i] ?? null;
   };
   const max = Math.max(1, ...indices.map(i => Math.max(data.current[i]?.[3] ?? 0, data.reference[i]?.[3] ?? 0)));
   const extent = Math.max(.1, ...indices.map(i => Math.abs(gap(i) ?? 0)));

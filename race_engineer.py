@@ -17,7 +17,7 @@ from telemetry import parse_packet
 
 IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
-ANALYSIS_VERSION = 10  # 10: g-force peaks ignore one-packet spikes; stitched lap clock starts with yours. 9: 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
+ANALYSIS_VERSION = 11  # 11: g peaks must hold 0.1 s. 10: 10: g-force peaks ignore one-packet spikes; stitched lap clock starts with yours. 9: 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):

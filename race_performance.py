@@ -129,15 +129,23 @@ def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP
     return None, False
 
 
-def steady_peak(values):
-    """The biggest reading that lasted at least two packets in a row.
+def steady_peak(points, key, hold=.1):
+    """The biggest reading that held for at least `hold` seconds.
 
-    A kerb strike or a bad packet can report one impossible spike (11 g); a real peak holds for a moment.
+    A kerb strike or a bad packet can report an impossible spike (11 g) for a packet or two; a real peak lasts.
     """
-    values = [abs(value) for value in values]
-    if len(values) < 2:
-        return values[0] if values else 0.
-    return max(min(left, right) for left, right in zip(values, values[1:]))
+    values = [(point['clock'], abs(point[key])) for point in points]
+    if not values:
+        return 0.
+    best, j = 0., 0
+    for i, (time, _) in enumerate(values):
+        j = max(j, i)
+        while j + 1 < len(values) and values[j][0] - time < hold:
+            j += 1
+        if values[j][0] - time < hold:
+            break  # Not enough recording left to hold for that long.
+        best = max(best, min(value for _, value in values[i:j + 1]))
+    return best if best else max(value for _, value in values)
 
 
 def speed_at(points, distance, where, begin=0):
@@ -186,9 +194,9 @@ def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None
                 brake_at=brake_at, brake_carried=brake_carried, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
                 throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
-                slip_ratio=ratio, slip_angle=angle, lateral=steady_peak(point['acceleration_x_mps2'] for point in raw),
-                longitudinal=steady_peak(point['acceleration_z_mps2'] for point in raw),
-                vertical=steady_peak(point['acceleration_y_mps2'] for point in raw), suspension=suspension,
+                slip_ratio=ratio, slip_angle=angle, lateral=steady_peak(raw, 'acceleration_x_mps2'),
+                longitudinal=steady_peak(raw, 'acceleration_z_mps2'),
+                vertical=steady_peak(raw, 'acceleration_y_mps2'), suspension=suspension,
                 line_error=mean(point['line_error'] for point in points),
                 collision=any(point['collision_mass'] > 0 and abs(point['collision_speed_delta_mps']) >= 1 for point in raw),
                 lockup=locked(raw),

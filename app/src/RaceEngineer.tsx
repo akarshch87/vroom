@@ -263,7 +263,9 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
   }), [data, bestMode, bestRuns]);
   // reference 'ideal' is your best section of every part of the track, stitched into one lap.
   const stitched = reference?.key === 'ideal';
-  const onlyFinish = !!data?.ideal?.sectors.length && data.ideal.sectors.every(source => source.key === run.key);
+  // One finish (or no best lap could be built): there's nothing to compare this run with yet.
+  const onlyFinish = !!data && (data.ideal?.sectors.length ? data.ideal.sectors.every(source => source.key === run.key)
+    : true) || !!data && data.splits.every(row => row.delta == null);
   const who = bestMode ? 'your best' : stitched ? 'your best lap' : 'the ghost';
   const ghostName = bestMode ? 'Best' : stitched ? 'Best lap' : reference ? 'Ghost' : '';
   const cornerDelta = (row: Split) => (bestMode || data?.finish != null || partial) && row.current?.valid ? row.delta : null;
