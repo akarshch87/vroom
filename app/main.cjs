@@ -157,9 +157,9 @@ function openWindow() {
   }
   window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 870, minHeight: 630, show: false,
-    backgroundColor: '#101319', title: 'vroom',
+    backgroundColor: '#f4f1ea', title: 'vroom',
     icon: join(backend, 'vroom_icon.png'),
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#101319', symbolColor: '#e5e9ef', height: 40 },
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#f4f1ea', symbolColor: '#16140f', height: 50 },
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

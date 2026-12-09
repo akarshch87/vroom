@@ -1,0 +1,317 @@
+/* vroom "Magazine" theme: cream paper, serif headlines, narrow grotesk for words and numbers.
+   Loaded after every other stylesheet. Fonts: Fraunces and Archivo, SIL Open Font License (see THIRD_PARTY_NOTICES.md). */
+@font-face { font-family: 'Fraunces'; src: url(./fonts/Fraunces.ttf) format('truetype'); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Fraunces'; src: url(./fonts/Fraunces-Italic.ttf) format('truetype'); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: 'Archivo'; src: url(./fonts/Archivo.ttf) format('truetype'); font-weight: 100 900; font-stretch: 62% 125%; font-display: block; }
+
+:root {
+  --paper: #f4f1ea;
+  --sheet: #faf8f3;
+  --ink: #16140f;
+  --rule: #d9d2c3;
+  --serif: 'Fraunces', Georgia, serif;
+  --display: 'Fraunces', Georgia, serif;
+  --accent: #e0357c;
+  --accent-hover: #c42a6a;
+  --quiet: #6b665c;
+  --faint: #9a9385;
+  --line: #e2dccf;
+  --panel: var(--sheet);
+  --control: #ebe6db;
+  --control-hover: #e2dccf;
+  --selection: #ebe5d8;
+  --rad: 6px;
+  font-family: 'Archivo', 'Segoe UI', sans-serif;
+  font-stretch: 90%;
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+::selection { background: #e0357c33; }
+body { -webkit-font-smoothing: antialiased; }
+* { scrollbar-color: #cfc8b8 transparent; }
+
+/* Paper and rules instead of dark boxes */
+.workspace, .topbar, .video-shell { background: var(--paper); }
+.card { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--rad); }
+.topbar { border-bottom: 2px solid var(--ink); }
+dialog { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 24px 60px #2a221433; }
+dialog::backdrop { background: #16140f55; }
+
+/* Headlines are set like a magazine */
+.wordmark { font: italic 800 27px/1 var(--serif); letter-spacing: -.03em; position: relative; }
+.page-header h1, .race-head h1 { font: italic 600 clamp(36px, 4vw, 60px)/0.98 var(--serif); text-transform: none; letter-spacing: -.025em; }
+.garage-card h2 { font: italic 600 26px/1.05 var(--serif); text-transform: none; letter-spacing: -.01em; }
+h3, .panel-heading h3 { font-family: var(--serif); font-weight: 600; font-size: 17px; letter-spacing: -.005em; color: var(--ink); }
+.panel-heading h3 { font-size: 16px; }
+.eng-chat-head h2.vroomie-name { font: italic 700 26px/1 var(--serif); letter-spacing: -.02em; color: var(--ink); }
+.corner-head h3 { font: italic 600 32px/1 var(--serif); text-transform: none; }
+.page-header p, .race-head p { color: var(--quiet); }
+
+/* Buttons: pills, pink only for the main action */
+button { border-radius: 999px; }
+button.primary { background: var(--accent); color: #fff; }
+button.primary:hover { background: var(--accent-hover); }
+.topbar nav button { position: relative; border-bottom-color: transparent !important; color: var(--quiet); }
+.topbar nav button.nav-active { color: var(--ink); }
+.topbar nav button::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -2px; height: 2px; background: var(--accent);
+  transform: scaleX(0); transform-origin: left; transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+.topbar nav button:hover::after { transform: scaleX(.5); }
+.topbar nav button.nav-active::after { transform: scaleX(1); }
+.topbar nav button:hover { color: var(--ink); }
+input:not([type=range], [type=checkbox]), textarea, select { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; }
+
+/* ---------- Personality ---------- */
+/* Hover touches on icons */
+.icon-button svg, button svg { transition: transform .35s cubic-bezier(.3,1.6,.5,1); }
+.topbar-status .icon-button[aria-label="Settings"]:hover svg { transform: rotate(120deg); }
+button[aria-label="Restart replay"]:hover svg { transform: rotate(-300deg); transition-duration: .6s; }
+button[aria-label="Show favorites only"]:hover svg { transform: scale(1.3) rotate(72deg); }
+button[aria-label^="Zoom in"]:hover svg, button[aria-label^="Zoom into"]:hover svg { transform: scale(1.35); }
+button[aria-label^="Zoom out"]:hover svg { transform: scale(.75); }
+button.primary:hover svg { transform: translateX(3px); }
+button:hover .rec-dot { animation: rec-pulse .9s ease-in-out infinite; }
+button.danger-quiet:hover, button.danger:hover { animation: nope .4s ease-in-out; }
+.pb-badge { display: inline-block; transition: transform .3s cubic-bezier(.3,1.6,.5,1); }
+.pb-badge:hover { transform: rotate(-4deg) scale(1.08); }
+.wordmark:hover { color: var(--accent); transform: skewX(-6deg); transition: transform .25s; }
+@keyframes rec-pulse { 50% { transform: scale(1.6); box-shadow: 0 0 0 4px #e0357c33; } }
+@keyframes nope { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
+
+/* Margin note shown on hover */
+.margin-note { position: fixed; z-index: 1000; max-width: 250px; padding: 6px 11px 7px; pointer-events: none;
+  font: italic 500 14px/1.3 var(--serif); color: var(--ink); background: #fffdf8; border: 1px solid var(--rule);
+  box-shadow: 0 8px 24px #2a22141f; border-radius: 3px; opacity: 0; transform: translateY(4px) rotate(var(--tilt, 0deg));
+  transition: opacity .15s, transform .2s cubic-bezier(.2,.8,.2,1); }
+.margin-note::before { content: '\201C'; color: var(--accent); font-weight: 800; margin-right: 2px; }
+.margin-note.shown { opacity: 1; transform: translateY(0) rotate(var(--tilt, 0deg)); }
+
+/* Easter eggs */
+.egg-toast { position: fixed; z-index: 1001; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 18px;
+  font: italic 600 17px/1.2 var(--serif); color: var(--paper); background: var(--ink); border-radius: 999px;
+  box-shadow: 0 12px 32px #2a221440; transition: opacity .5s, transform .5s; }
+.egg-toast.gone { opacity: 0; transform: translate(-50%, 10px); }
+.egg-car { position: fixed; z-index: 1002; top: 14px; left: -80px; color: var(--accent); animation: egg-drive 2s cubic-bezier(.5,0,.6,1) forwards; }
+@keyframes egg-drive { to { left: calc(100vw + 80px); } }
+.topbar.revving { animation: rev .9s ease-out; }
+@keyframes rev { 10%, 30%, 50%, 70% { transform: translateX(-2px) translateY(1px); } 20%, 40%, 60% { transform: translateX(2px) translateY(-1px); } }
+html.drift-mode #root { transform: skewX(-2deg); transition: transform .6s cubic-bezier(.3,1.4,.5,1); }
+html.drift-mode .page-header h1, html.drift-mode .race-head h1 { color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html.drift-mode #root { transform: none; }
+}
+
+/* Race page details */
+.run-debrief, .deep-dive { border: 1px solid var(--line); border-radius: var(--rad); }
+.run-debrief h3, .run-debrief strong:first-child { font-family: var(--serif); }
+.analysis-more summary { font: 600 19px/1.2 var(--serif); letter-spacing: -.01em; }
+.analysis-more summary::after { content: '+'; font: 400 22px/1 var(--serif); color: var(--accent); transition: transform .25s; }
+.analysis-more[open] summary::after { transform: rotate(45deg); }
+.analysis-more summary small { font-family: 'Archivo', sans-serif; margin-left: auto; }
+.race-figures strong, .race-figures b { letter-spacing: -.02em; }
+.run-debrief-cols h3 { font: italic 600 24px/1.1 var(--serif); letter-spacing: -.015em; margin-bottom: 6px; }
+.run-debrief header p { font-family: var(--serif); font-weight: 500; font-style: italic; }
+.rail-title { font-family: 'Archivo', sans-serif; letter-spacing: .14em !important; }
+.race-row .race-name { font: italic 600 24px/1.1 var(--serif); text-transform: none; letter-spacing: -.015em; }
+.race-row:hover .race-name { color: var(--accent); }
+.race-row .race-time { letter-spacing: -.02em; }
+.wordmark:hover { background: none; }
+
+/* Fancy everywhere: labels, headings and every big number in the serif */
+.engineer h2, .eng-chat-head h2, .race-row-head, .race-figures span, .rail-title, .view-options legend, .corner-table thead th,
+.drive-list h2, .big-stat span, .panel-heading, .eng-section-title {
+  font-family: var(--serif) !important; font-style: italic; font-weight: 500; text-transform: none !important;
+  letter-spacing: 0 !important; font-size: 14px; }
+.rail-title { font-size: 15px !important; color: var(--quiet); }
+.big-stat strong, .race-figures strong, .live-stat > strong, .readouts strong, .video-hud strong { font-weight: 600; letter-spacing: -.02em; }
+.attempt-chips b, .race-time { font-weight: 600; }
+.topbar nav button, .topbar-status button, .status { font-family: var(--serif); font-size: 15px; }
+.topbar nav button.nav-active { font-style: italic; }
+.drive-item b { font-family: var(--serif); font-weight: 600; font-size: 15px; }
+.live-stat > span, .live-stat small, .settings-row b, label > b { font-family: var(--serif); }
+h1, h2, h3, h4, legend, summary { font-family: var(--serif); }
+code, time, output { font-family: var(--serif); font-weight: 600; font-size: 13px; }
+
+/* ---------- Colours on cream ----------
+   The old look used cool greys (#e2ded7, #e9e6e1, #d3cdc2...). On cream they read as dirty grey blocks,
+   so every surface is moved onto the warm paper family. Pink is only for the main action, "you" and "now";
+   green for gains, red for losses, a dark amber for notes. */
+:root { --mint: #0f9a57; --amber: #9a5b06; --selection-border: var(--rule); --control-ink: var(--ink); }
+.gain { color: var(--mint); }
+.loss, .warning { color: #d33b3b; }
+button.primary { color: #fff; }
+.notice { background: var(--sheet); border: 1px solid var(--line); color: var(--ink); }
+dialog { box-shadow: 0 24px 60px #2a221433; }
+.empty strong { color: var(--ink); }
+
+/* Notes in amber, dark enough to read on paper */
+.engineer .eng-notice, .analysis .eng-notice { color: var(--amber); }
+.moment-markers > button.moment-pin::after, .key-diamond { background: var(--amber); }
+.moment-group summary, .key-count { background: var(--amber); color: #fff; font-family: 'Archivo', sans-serif; }
+.gameplay-panel button.gameplay-panel-grip { background: var(--control); color: var(--ink); }
+.gameplay-panel button.gameplay-panel-size { background: var(--rule); }
+.slip-value { background: #faf8f3cc; }
+.drive-moments button svg { color: var(--amber); }
+.eng-course-reference.synthetic { stroke: #b36b00; }
+.eng-ghost-ideal { fill: #b36b00; }
+
+/* Segmented controls and toggles: ink when chosen, paper text */
+.scope-switch, .engineer .eng-toggle, .eng-toggle { background: var(--control); border: 1px solid var(--line); }
+.scope-switch button[aria-pressed=true], .engineer .eng-toggle button[aria-pressed=true], .eng-toggle button[aria-pressed=true],
+.trace-tools button.active, .chips button.active:not(.slip-color) { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.trace-tools button.active span, .chips button.active:not(.slip-color) b { color: var(--paper); }
+.scope-switch button[aria-pressed=true]:hover, .eng-toggle button[aria-pressed=true]:hover { background: #2c2820; color: var(--paper); }
+.attempt-chips button { background: var(--sheet); border: 1px solid var(--line); }
+.attempt-chips button:hover { background: var(--control); }
+.attempt-chips button[aria-pressed=true], .pb-badge { background: var(--accent); border-color: var(--accent); color: #fff !important; }
+.attempt-chips button[aria-pressed=true] small { color: #ffe3ef; }
+.deep-chips button { background: var(--sheet); }
+.map-key-toggle { background: var(--sheet); border-color: var(--rule); color: var(--ink); }
+
+/* Race analysis panel on paper */
+.engineer { background: var(--sheet); border: 1px solid var(--line); color: var(--ink); }
+.engineer .eng-map, .engineer .eng-course, .eng-map, .eng-course { background: var(--paper); }
+.engineer .eng-chart svg, .eng-chart svg { background: var(--paper); border-color: var(--line); }
+.eng-chart svg line { stroke: var(--line); }
+.engineer .eng-course-bed, .eng-course-bed { stroke: #2b2721cc; }
+.eng-summary div { background: var(--sheet); }
+.eng-map-foot { border-top-color: var(--line); }
+.engineer .eng-suggestions button, .engineer .eng-action, .eng-action, .eng-suggestions button { background: var(--sheet); border: 1px solid var(--rule); color: var(--ink); }
+.engineer .eng-suggestions button:hover, .engineer .eng-action:hover:not(:disabled) { background: var(--control); }
+.eng-select select, .eng-question input, .eng-chat form input { background: var(--sheet); border: 1px solid var(--rule); color: var(--ink); }
+.engineer .eng-asked, .eng-asked { background: var(--control); color: var(--ink); }
+.engineer .eng-class-pi, .eng-class-pi { background: var(--control); color: var(--ink) !important; }
+.eng-marker circle { fill: var(--sheet); }
+.eng-active-dot, .eng-ghost-dot, .eng-ghost-ideal { stroke: var(--paper); }
+.eng-lane .eng-zero { stroke: var(--rule); }
+
+/* Map turn badges: paper cards with an ink edge */
+.eng-badge rect { fill: var(--sheet); stroke: #16140f55; }
+.eng-badge:hover rect { stroke: var(--ink); }
+/* Badge text is placed for a narrow face: keep it condensed so "T10" and "+0.06" never collide */
+.eng-badge .eng-badge-turn, .eng-badge .eng-badge-delta { font: 700 12px 'Archivo', sans-serif; font-stretch: 72%; }
+.eng-badge .eng-badge-turn { fill: var(--ink); }
+.eng-badge .eng-badge-delta { fill: var(--quiet); }
+.eng-badge.selected rect { fill: var(--ink); stroke: var(--ink); }
+.eng-badge.selected .eng-badge-turn { fill: var(--paper); }
+.eng-badge.selected.gain .eng-badge-delta { fill: #4fd08f; }
+.eng-badge.selected.loss .eng-badge-delta { fill: #ff8a8a; }
+.eng-badge-lead line { stroke: var(--quiet); }
+.eng-badge-lead circle { fill: var(--ink); stroke: var(--paper); }
+.eng-ghost-tag { stroke: var(--paper); font-family: var(--serif); }
+
+/* Deep dive box plots */
+.deep-strip rect.box, .deep-key i.box { fill: #e6dcc6; background: #e6dcc6; stroke: #a8996f; border-color: #a8996f; }
+
+/* Races list: everything in the row set like a magazine table */
+.race-row { color: var(--ink); }
+.race-row > span[role=cell]:nth-child(n+3) { font-family: var(--serif); font-size: 15px; }
+.race-row > span[role=cell]:nth-child(3), .race-row > span[role=cell]:nth-child(6) { color: var(--quiet); font-style: italic; }
+.race-row > span[role=cell]:nth-child(4) { font-weight: 600; font-size: 17px; }
+.race-trend polyline { stroke-width: 2; stroke: var(--quiet); }
+.race-trend circle { fill: var(--quiet); }
+.race-trend.faster polyline { stroke: var(--mint); }
+.race-trend.faster circle { fill: var(--mint); }
+.race-trend.slower polyline { stroke: #d33b3b; }
+.race-trend.slower circle { fill: #d33b3b; }
+.race-trend-cell small { font: 600 14px var(--serif); }
+.race-history-panel.card { background: none; border: 0; border-top: 2px solid var(--ink); border-radius: 0; padding: 14px 0 0; }
+.race-history-panel > summary { font: italic 600 20px/1.2 var(--serif); }
+.history-rows > div { padding: 8px 0; }
+
+/* Telemetry odds and ends still on the old grey */
+.slip-tile small, .slip-caption { color: var(--ink); }
+:root { --inner: #f1ece1; --faint: #857e70; }
+.interactive-trace .trace-scope { background-color: var(--paper); border-color: var(--line);
+  background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px), linear-gradient(0deg, var(--line) 1px, transparent 1px); }
+.scope { background: repeating-linear-gradient(0deg, var(--paper) 0 26px, var(--line) 26px 27px); }
+.recording-hud { background: #faf8f3f0; border-color: var(--line); box-shadow: 0 2px 12px #2a22140f; }
+.recording-tools, .recording-full-transport, .recording-status { background: #faf8f3f0; border-color: var(--rule); }
+.recording-tools button:hover { background: var(--control); }
+.gameplay-panel, .replay-layout-options, .moment-options { background: #faf8f3f5; border-color: var(--rule); box-shadow: 0 8px 22px #2a22141f; }
+.replay-layout-menu summary, .timeline-key dl { background: var(--sheet); border-color: var(--rule); }
+.slip-color, .wheels > .slip-color, .chips button.active.slip-color {
+  background: #ece5d6; background-color: color-mix(in oklab, color-mix(in oklab, #ece5d6, #e7a9c4 var(--slip-rise)), #c42a6a var(--slip-hot)); }
+.timeline input { background: linear-gradient(90deg, var(--accent) var(--progress), var(--rule) var(--progress)); }
+.shift-strip i { background: var(--rule); }
+.volume { background: #faf8f3e0; }
+/* Route map: lighter backdrop, and legends on a real paper chip (the old "var(--paper)e0" was invalid CSS, so they had no background) */
+.map-image { filter: brightness(.97) saturate(.7) sepia(.08); }
+.route-map { background-color: var(--paper); }
+.map-tools button, .map-legend, .map-ghost-legend { background: #f4f1eae8; color: var(--ink); }
+.map-credit { background: #f4f1eae8; }
+
+/* Hover word animations (personality.ts sets data-morph) */
+button[data-morph] { color: transparent !important; position: relative; }
+button[data-morph]::before { content: attr(data-morph); position: absolute; left: 0; right: auto; top: 50%; transform: translateY(-50%);
+  padding: inherit; white-space: nowrap; color: var(--ink); pointer-events: none; z-index: 2; background: var(--paper); }
+.topbar nav button[data-morph]::before { padding: 0 12px; font-style: italic; color: var(--accent); }
+.wordmark[data-morph]::before { color: var(--accent); padding: 4px 2px; }
+.topbar-status button[data-morph]::before { color: var(--accent); }
+.wordmark[data-morph] { z-index: 5; }
+.wordmark[data-morph]::before { background: var(--paper); padding: 4px 2px; }
+.topbar nav button[data-morph] { z-index: 4; }
+.topbar-status button[data-morph]::before { font-size: 18px; font-style: italic; font-weight: 700; }
+button[data-morph] { background: none !important; }
+button.primary[data-morph] { background: var(--accent) !important; }
+button.primary[data-morph]::before { background: var(--accent); color: #fff; font-style: italic; font-weight: 700; border-radius: 999px; }
+.scope-switch button[data-morph]::before, .drive-tools button[data-morph]::before, .trace-tools button[data-morph]::before { font-style: italic; color: var(--accent); background: transparent; }
+
+.topbar nav button, .topbar-status button, .scope-switch button, .drive-tools button, .trace-tools button { transition: opacity .2s ease, filter .2s ease, transform .2s ease; }
+.morph-covered { opacity: 0 !important; filter: blur(3px); transform: translateX(6px); pointer-events: none; }
+
+/* ---- Sweep: no typewriter or system fonts left, no grey boxes (matches the Races page) ---- */
+:root { --control: #f0ebe1; --control-hover: #ebe5d8; --quiet: #5f5a50; --faint: #80796c; }
+/* Typewriter and system fonts out: numbers in Archivo with even widths, big numbers in Fraunces */
+code, time, output, .trace-axis, .section-heading span, .video-hud span, .tach span, .gauge-rpm span,
+.trace-controls .chips button b, .trace-footer b, .trace-tools button span, .slip-caption, .slip-tile small,
+.readouts strong small, .eng-chat-head h2, .recording-hud-extra, .recording-hud-extra b, .slip-value,
+.eng-chat-head h2.vroomie-name small {
+  font-family: 'Archivo', sans-serif; font-stretch: 90%; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.tach strong, .tach b, .gauge-rpm, .mini-metrics b, .wheels strong, .stat-pills b, .garage-card b, .live-stat > strong {
+  font-family: var(--serif); font-variant-numeric: lining-nums tabular-nums; letter-spacing: -.01em; }
+/* Telemetry traces: chips like the race page's attempt chips */
+.trace-controls .chips button { color: var(--quiet); font-weight: 500; }
+.trace-controls .chips button.active:not(.slip-color) { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.trace-controls .chips button.active:not(.slip-color) b { color: var(--paper); font-weight: 600; }
+.trace-controls .chips button b { font-size: 12px; font-weight: 500; margin-left: 4px; }
+.trace-axis, .trace-footer { color: var(--quiet); font-size: 12px; }
+.trace-footer b { font-weight: 600; color: var(--ink); }
+/* Readout under the traces: a ruled table, like the turn table on the race page */
+.recording-hud { background: var(--sheet); border: 1px solid var(--line); box-shadow: none; padding: 14px 16px; }
+.recording-hud-inputs .meter > div:first-child { font-size: 13px; }
+.recording-hud-inputs .meter span { color: var(--quiet); }
+.recording-hud-inputs .meter b, .recording-hud-inputs .meter strong { font-weight: 600; color: var(--ink); }
+.recording-hud-inputs .meter-track { background: var(--line); }
+.recording-hud-extra { gap: 0 28px; margin-top: 12px; font-size: 13px; color: var(--quiet); }
+.recording-hud-extra span { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.recording-hud-extra b { font-weight: 600; color: var(--ink); }
+.slip-caption { font: italic 600 15px/1.2 var(--serif); color: var(--ink); margin: 6px 0 2px; }
+.recording-slip { gap: 8px; }
+.slip-tile { padding: 10px 12px; }
+.slip-tile small { font-size: 12px; font-weight: 500; color: var(--quiet); }
+.slip-value, .slip-tile .slip-value, .grip-card .slip-tile .slip-value { background: none; font: 600 22px/1 var(--serif); color: var(--ink); justify-self: end; }
+.slip-color, .wheels > .slip-color, .chips button.active.slip-color {
+  background-color: color-mix(in oklab, color-mix(in oklab, var(--sheet), #f1b9cf var(--slip-rise)), #d84a83 var(--slip-hot)); }
+/* Leftovers */
+.empty strong { font: italic 600 20px/1.2 var(--serif); }
+.attempt-chips { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 36px; }
+/* Race map zoom */
+.eng-zoom-layer path { vector-effect: non-scaling-stroke; }
+.eng-course.zoomed { cursor: grab; }
+.eng-course.zoomed:active { cursor: grabbing; }
+.eng-zoom-button { cursor: pointer; }
+.eng-zoom-button rect { fill: var(--sheet); stroke: var(--line); }
+.eng-zoom-button:hover rect { stroke: var(--ink); }
+.eng-zoom-button text { font: 600 16px 'Archivo', sans-serif; fill: var(--ink); pointer-events: none; }
+.eng-zoom-button:focus, .eng-badge:focus { outline: none; }
+.eng-zoom-button:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+.eng-zoom-button text.small { font-size: 12px; }
+/* Inner tiles: paper sheets with a hairline, no grey fill */
+:root { --inner: var(--sheet); }
+.readouts strong small { font-size: 12px; color: var(--quiet); }
+/* Tire slip: wheel name and number together, left-aligned in their own box */
+.slip-tile { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+.slip-value, .slip-tile .slip-value, .grip-card .slip-tile .slip-value { justify-self: start; align-self: flex-start; }

@@ -17,7 +17,7 @@ from telemetry import parse_packet
 
 IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
-ANALYSIS_VERSION = 9  # 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
+ANALYSIS_VERSION = 12  # 12: g peaks must hold 0.3 s (old drives save ~5 readings a second). 11: 0.1 s. 10: 10: g-force peaks ignore one-packet spikes; stitched lap clock starts with yours. 9: 9: straights use the end-line speed as exit speed. 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):
@@ -182,6 +182,7 @@ class Engineer:
                         vehicle=current['vehicle'], reference_vehicle=baseline['vehicle'] if baseline else None,
                         coverage=current['coverage'], reference_coverage=baseline['coverage'] if baseline else None,
                         finish=finish, residual=residual, elapsed=current['elapsed'], curve=curve, splits=splits,
+                        current_valid=bool(current['valid']), reference_valid=bool(baseline and baseline['valid']),
                         ideal=ideal, profile=profile, models=models)
         overview['debrief'] = answer(overview, '')
         return overview
@@ -327,6 +328,8 @@ def answer(review, question):
         finish = review['finish']
         if not question and finish is not None:
             text = f"Finished {finish:+.2f} s against the reference. {text}"
+        elif finish is None and review.get('comparison'):
+            text += ' (No finish gap: only the splits both runs completed are compared.)'
         clue = evidence[0]['notes'][0]['label'] if evidence[0]['notes'] else None
         if clue:
             text += f' Review the telemetry for {clue.lower()}.'
@@ -342,13 +345,14 @@ def answer(review, question):
             elif 'slip' in question_text:
                 metric, label, units = 'slip_ratio', 'peak tire slip ratio', ''
             else:
-                metric, label, units = 'exit_speed', 'exit speed', 'm/s'
+                metric, label, units = 'exit_speed', 'exit speed', 'mph'
             value = current[metric]
+            scale = 2.236936 if units == 'mph' else 1
             if value is not None:
                 suffix = f' {units}' if units else ''
-                text += f' Recorded {label} was {value:.2f}{suffix}'
+                text += f' Recorded {label} was {value * scale:.2f}{suffix}'
                 if previous and previous['valid'] and previous[metric] is not None:
-                    text += f", compared with {previous[metric]:.2f}{suffix} in the reference"
+                    text += f", compared with {previous[metric] * scale:.2f}{suffix} in the reference"
                 text += '.'
     return dict(text=text, evidence=evidence, provider='Built-in answers')
 

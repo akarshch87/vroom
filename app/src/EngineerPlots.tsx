@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { delta, number, type Sample } from './model';
 import { wheels } from './Telemetry';
 import type { Analysis, Bend, Meter } from './RaceEngineer';
@@ -16,8 +16,8 @@ function coordinate(x: number, y: number, connected = false) {
 /** Time gap colours: grey when even, fading to green the further ahead and to red the further behind. No yellow in between. */
 export function gapColor(shade: number) {
   const t = (shade - 15) / 15;
-  if (Math.abs(t) < .07) return 'hsl(0 0% 70%)';
-  return `hsl(${t > 0 ? 140 : 0} ${Math.round(25 + Math.abs(t) * 60)}% ${Math.round(70 - Math.abs(t) * 8)}%)`;
+  if (Math.abs(t) < .07) return 'hsl(40 6% 55%)';
+  return `hsl(${t > 0 ? 145 : 355} ${Math.round(35 + Math.abs(t) * 50)}% ${Math.round(48 - Math.abs(t) * 8)}%)`;
 }
 
 export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected, labelOf }: { data: Analysis; cursor: number;
@@ -102,39 +102,98 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       dot = view.project(a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w);
     }
   }
+  // Zoom and drag: the course is scaled and moved; labels and dots are laid out again at the new scale so they stay sharp.
+  const [zoom, setZoom] = useState({ k: 1, x: 0, y: 0 });
+  useEffect(() => setZoom({ k: 1, x: 0, y: 0 }), [data, corner]);
+  const fit = (k: number, x: number, y: number) => k <= 1.001 ? { k: 1, x: 0, y: 0 }
+    : { k, x: Math.min(0, Math.max(width * (1 - k), x)), y: Math.min(0, Math.max(height * (1 - k), y)) };
+  const zoomBy = (factor: number, px = width / 2, py = height / 2) => setZoom(z => {
+    const k = Math.max(1, Math.min(8, z.k * factor));
+    return fit(k, px - (px - z.x) * (k / z.k), py - (py - z.y) * (k / z.k));
+  });
+  const zp = ([x, y]: [number, number]): [number, number] => [x * zoom.k + zoom.x, y * zoom.k + zoom.y];
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drag = useRef<{ cx: number; cy: number; x: number; y: number; moved: boolean } | null>(null);
+  const toSvg = (clientX: number, clientY: number) => {
+    const matrix = svgRef.current?.getScreenCTM();
+    return matrix ? new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse()) : null;
+  };
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const wheel = (event: WheelEvent) => {
+      const point = toSvg(event.clientX, event.clientY);
+      if (!point) return;
+      event.preventDefault();
+      zoomBy(Math.exp(-event.deltaY * .0018), point.x, point.y);
+    };
+    svg.addEventListener('wheel', wheel, { passive: false });
+    return () => svg.removeEventListener('wheel', wheel);
+  });
   const badges = useMemo(() => {
     if (!deltas) return [];
-    // Each label sits right beside its own corner, on whichever side is free of the track and of other labels,
-    // with a short leader line back to the apex.
-    const track = view.indices.map(i => view.project(...route[i]));
-    const placed: [number, number][] = [];
+    // Each label goes on the outside of its own bend, as close as it fits, without covering the track,
+    // another label, or crossing another label's leader line. Turns that are off screen while zoomed get no label.
+    const track = view.indices.filter((_, j) => j % 2 === 0).map(i => zp(view.project(...route[i])));
+    const placed: [number, number][] = [], leads: [number, number, number, number][] = [];
     const halfW = 31, halfH = 13;
     const clear = (bx: number, by: number) => bx - halfW >= 4 && bx + halfW <= width - 4 && by - halfH >= 30 && by + halfH <= height - 4
-      && !placed.some(([ox, oy]) => Math.abs(ox - bx) < 2 * halfW + 4 && Math.abs(oy - by) < 2 * halfH + 3);
+      && !placed.some(([ox, oy]) => Math.abs(ox - bx) < 2 * halfW + 6 && Math.abs(oy - by) < 2 * halfH + 4);
     const overTrack = (bx: number, by: number) => track.reduce((count, [tx, ty]) =>
-      count + (Math.abs(tx - bx) < halfW + 5 && Math.abs(ty - by) < halfH + 5 ? 1 : 0), 0);
+      count + (Math.abs(tx - bx) < halfW + 6 && Math.abs(ty - by) < halfH + 6 ? 1 : 0), 0);
+    const cross = (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => {
+      const s = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+      return s(a, b, c, d, e, f) * s(a, b, c, d, g, h) < 0 && s(e, f, g, h, a, b) * s(e, f, g, h, c, d) < 0;
+    };
+    const edge = (x: number, y: number, bx: number, by: number): [number, number] =>
+      [Math.max(bx - halfW, Math.min(bx + halfW, x)), Math.max(by - halfH, Math.min(by + halfH, y))];
     return corners.map(bend => {
-      const [x, y] = view.project(...route[bend.apex]);
+      const [x, y] = zp(view.project(...route[bend.apex]));
+      if (x < 0 || x > width || y < 0 || y > height) return null;
+      // Outside of the bend: from the middle of the chord through the apex.
+      const before = zp(view.project(...route[Math.max(0, bend.apex - 12)])), after = zp(view.project(...route[Math.min(route.length - 1, bend.apex + 12)]));
+      let ox = x - (before[0] + after[0]) / 2, oy = y - (before[1] + after[1]) / 2;
+      const norm = Math.hypot(ox, oy) || 1; ox /= norm; oy /= norm;
       let best: [number, number] | null = null, bestScore = Infinity;
-      for (const reach of [34, 46, 60, 76, 94, 116, 140]) {
-        for (let k = 0; k < 16; k++) {
-          const angle = k / 16 * Math.PI * 2;
-          const bx = x + Math.cos(angle) * reach * 1.5, by = y + Math.sin(angle) * reach * .8;
+      for (const reach of [30, 42, 56, 72, 90, 112, 136, 164]) {
+        for (let k = 0; k < 24; k++) {
+          const angle = k / 24 * Math.PI * 2, dx = Math.cos(angle), dy = Math.sin(angle);
+          const bx = x + dx * reach * 1.5, by = y + dy * reach * .85;
           if (!clear(bx, by)) continue;
-          const score = reach + overTrack(bx, by) * 40;
+          const [ex, ey] = edge(x, y, bx, by);
+          let crossings = leads.filter(([a, b, c, d]) => cross(a, b, c, d, x, y, ex, ey)).length;
+          crossings += placed.filter(([px, py]) => cross(x, y, ex, ey, px - halfW, py, px + halfW, py) || cross(x, y, ex, ey, px, py - halfH, px, py + halfH)).length;
+          let overRoad = 0;
+          for (let t = 1; t < track.length; t++) if (cross(x + (ex - x) * .15, y + (ey - y) * .15, ex, ey, ...track[t - 1], ...track[t])) overRoad++;
+          const score = reach + overTrack(bx, by) * 40 + crossings * 400 + overRoad * 70 + (1 - (dx * ox + dy * oy)) * 22;
           if (score < bestScore) { bestScore = score; best = [bx, by]; }
         }
-        if (best && bestScore <= reach + 1) break;
       }
       const spot = best ?? [Math.max(halfW + 4, Math.min(width - halfW - 4, x)), Math.max(30 + halfH, Math.min(height - halfH - 4, y - 30))] as [number, number];
       placed.push(spot);
+      leads.push([x, y, ...edge(x, y, spot[0], spot[1])]);
       return spot;
     });
-  }, [view, route, corners, deltas, width, height]);
-  return <svg viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '')} aria-label="Interactive course map" onClick={event => {
-    const matrix = event.currentTarget.getScreenCTM();
-    if (!matrix) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, route, corners, deltas, width, height, zoom]);
+  return <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className={'eng-course' + (deltas ? ' eng-course-wide' : '') + (zoom.k > 1 ? ' zoomed' : '')} aria-label="Interactive course map"
+    onPointerDown={event => { if (event.button === 0) drag.current = { cx: event.clientX, cy: event.clientY, x: zoom.x, y: zoom.y, moved: false }; }}
+    onPointerMove={event => {
+      const d = drag.current;
+      if (!d || !(event.buttons & 1) || zoom.k <= 1) return;
+      const a = toSvg(d.cx, d.cy), b = toSvg(event.clientX, event.clientY);
+      if (!a || !b) return;
+      if (!d.moved && Math.hypot(b.x - a.x, b.y - a.y) < 4) return;
+      d.moved = true;
+      setZoom(z => fit(z.k, d.x + b.x - a.x, d.y + b.y - a.y));
+    }}
+    onPointerUp={() => { setTimeout(() => { drag.current = null; }, 0); }}
+    onDoubleClick={() => setZoom({ k: 1, x: 0, y: 0 })}
+    onClickCapture={event => { if (drag.current?.moved) { event.stopPropagation(); event.preventDefault(); } }}
+    onClick={event => {
+    const raw = toSvg(event.clientX, event.clientY);
+    if (!raw) return;
+    const point = { x: (raw.x - zoom.x) / zoom.k, y: (raw.y - zoom.y) / zoom.k };
     let index = 0, distance = Infinity;
     for (const i of view.indices) {
       const row = data.current[i];
@@ -145,20 +204,29 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     }
     if (Number.isFinite(distance)) select(index);
   }}>
+    <g className="eng-zoom-layer" transform={`translate(${zoom.x} ${zoom.y}) scale(${zoom.k})`}>
     <path className="eng-course-bed" d={view.line} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
-      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' ? gapColor(shade) : `hsl(${shade * 4} 78% 64%)`} />)}
+      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' ? gapColor(shade) : `hsl(${shade * 4} 72% 42%)`} />)}
     <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
+    </g>
     {deltas && corners.map((bend, index) => {
-      const [x, y] = view.project(...route[bend.apex]);
-      const [bx, by] = badges[index];
+      const [x, y] = zp(view.project(...route[bend.apex]));
+      const spot = badges[index];
+      if (!spot) return null;
+      const [bx, by] = spot;
       // Leader line from the apex to the nearest edge of its label.
       const ex = Math.max(bx - 31, Math.min(bx + 31, x)), ey = Math.max(by - 12, Math.min(by + 12, y));
       return <g key={'lead' + bend.number} className="eng-badge-lead"><line x1={x} y1={y} x2={ex} y2={ey} /><circle cx={x} cy={y} r="3" /></g>;
     })}
+    {dot && <circle cx={zp(dot)[0]} cy={zp(dot)[1]} r="6" className="eng-active-dot" />}
+    {ghost && <circle cx={zp(ghost)[0]} cy={zp(ghost)[1]} r={mode === 'ideal' ? 5 : 8} className={mode === 'ideal' ? 'eng-ghost-ideal' : 'eng-ghost-dot'} />}
+    {ghost && mode !== 'ideal' && <text className="eng-ghost-tag" x={zp(ghost)[0]} y={zp(ghost)[1] - 13} textAnchor="middle">{data.comparison === 'ideal' ? 'best lap' : 'ghost'}</text>}
     {deltas && corners.map((bend, index) => {
-      const [x, y] = view.project(...route[bend.apex]);
-      const [bx, by] = badges[index];
+      const [x, y] = zp(view.project(...route[bend.apex]));
+      const spot = badges[index];
+      if (!spot) return null;
+      const [bx, by] = spot;
       const value = deltas.get(bend.number);
       const shown = value == null ? null : labelOf ? labelOf(value) : { text: (value < 0 ? '−' : '+') + Math.abs(value).toFixed(2), tone: value < 0 ? 'gain' : 'loss' };
       const label = shown?.text ?? '';
@@ -173,15 +241,20 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
       </g>;
     })}
     {!deltas && corners.filter(item => !corner || item.number === corner.number).map(bend => {
-      const [x, y] = view.project(...route[bend.apex]);
+      const [x, y] = zp(view.project(...route[bend.apex]));
       return <g key={bend.number} className="eng-marker" role="button" tabIndex={0} aria-label={`Turn ${bend.number}`}
         transform={`translate(${x} ${y - 14})`} onClick={event => { event.stopPropagation(); marker(bend); }}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); marker(bend); } }}>
         <circle r="9" /><text textAnchor="middle" y=".35em">{bend.number}</text></g>;
     })}
-    {dot && <circle cx={dot[0]} cy={dot[1]} r="6" className="eng-active-dot" />}
-    {ghost && <circle cx={ghost[0]} cy={ghost[1]} r={mode === 'ideal' ? 5 : 8} className={mode === 'ideal' ? 'eng-ghost-ideal' : 'eng-ghost-dot'} />}
-    {ghost && mode !== 'ideal' && <text className="eng-ghost-tag" x={ghost[0]} y={ghost[1] - 13} textAnchor="middle">{data.comparison === 'ideal' ? 'best lap' : 'ghost'}</text>}
+    <g className="eng-zoom-tools" onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
+      {([['+', () => zoomBy(1.5)], ['−', () => zoomBy(1 / 1.5)], ...(zoom.k > 1 ? [['reset', () => setZoom({ k: 1, x: 0, y: 0 })]] : [])] as [string, () => void][]).map(([text, act], i) =>
+        <g key={text} role="button" tabIndex={0} aria-label={text === '+' ? 'Zoom in' : text === '−' ? 'Zoom out' : 'Reset zoom'} className="eng-zoom-button"
+          transform={`translate(${width - 46} ${height - 48 - i * 40})`} onClick={act}
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); act(); } }}>
+          <rect x={text === 'reset' ? -18 : 0} width={text === 'reset' ? 54 : 36} height="34" rx="17" />
+          <text x={text === 'reset' ? 9 : 18} y="22" textAnchor="middle" className={text === 'reset' ? 'small' : undefined}>{text}</text></g>)}
+    </g>
   </svg>;
 }
 
@@ -201,9 +274,14 @@ export function Traces({ data, cursor, corner, mode, ideal, select }: { data: An
       return segment;
     }).join('');
   };
+  // The theoretical best's ghost clock starts at 0, yours at the race clock: line them up at the first shared point,
+  // so the gap reads 0 at the start line. Against the stitched lap itself, the backend's gap already does this.
+  const ghostStart = data.current.findIndex((row, i) => row != null && data.ideal?.ghost[i] != null);
+  const ghostShift = ideal && ghostStart >= 0 ? data.current[ghostStart]![0] - data.ideal!.ghost[ghostStart][0] : 0;
   const gap = (i: number) => {
+    if (ideal && data.comparison === 'ideal') return data.curve[i] ?? null;
     const ghost = data.ideal?.ghost[i], current = data.current[i];
-    return ideal && ghost && current ? current[0] - ghost[0] : data.curve[i] ?? null;
+    return ideal && ghost && current ? current[0] - ghost[0] - ghostShift : data.curve[i] ?? null;
   };
   const max = Math.max(1, ...indices.map(i => Math.max(data.current[i]?.[3] ?? 0, data.reference[i]?.[3] ?? 0)));
   const extent = Math.max(.1, ...indices.map(i => Math.abs(gap(i) ?? 0)));

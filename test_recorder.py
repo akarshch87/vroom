@@ -215,7 +215,7 @@ class RecorderTests(unittest.TestCase):
     def test_udp_forwarding_relays_original_datagram(self):
         destination = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         destination.bind(('127.0.0.1', 0))
-        destination.settimeout(2)
+        destination.settimeout(.1)
         port = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         port.bind(('127.0.0.1', 0))
         listen_port = port.getsockname()[1]
@@ -227,9 +227,16 @@ class RecorderTests(unittest.TestCase):
         worker.start()
         payload = bytes(fixture())
         try:
+            # The listener binds on its own thread: keep sending until it is up, instead of racing it once.
+            forwarded = None
+            deadline = time.monotonic() + 3
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-                sender.sendto(payload, ('127.0.0.1', listen_port))
-            forwarded, _ = destination.recvfrom(4096)
+                while forwarded is None and time.monotonic() < deadline:
+                    sender.sendto(payload, ('127.0.0.1', listen_port))
+                    try:
+                        forwarded, _ = destination.recvfrom(4096)
+                    except socket.timeout:
+                        pass
             self.assertEqual(forwarded, payload)
             deadline = time.monotonic() + 1
             while not self.rec.status()['receiving'] and time.monotonic() < deadline:

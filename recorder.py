@@ -83,6 +83,7 @@ class Recorder:
         self.latest_packet = None
         self.last_packet = None
         self.receiver_error = None
+        self.storage_error = None
         self.forward_error = None
         self._completed_summaries = {}
 
@@ -206,7 +207,7 @@ class Recorder:
                 latest = {**self.latest_packet, **latest}
             return {'receiving': receiving, 'recording': bool(self.session_id),
                     'latest': latest, 'active_driving_seconds': self.active_driving if self.session_id else 0.0,
-                    'session_id': self.session_id, 'receiver_error': self.receiver_error,
+                    'session_id': self.session_id, 'receiver_error': self.receiver_error, 'storage_error': self.storage_error,
                     'auto_paused': self.auto_paused, 'forward_error': self.forward_error}
 
     def capture_offset(self, session_id):
@@ -415,7 +416,16 @@ def listen(recorder, port, stop_event, bound_socket=None, forward_to=None):
                                 recorder.forward_error = str(exc)
                     try:
                         recorder.accept(payload, current=received_at)
+                        if recorder.storage_error:
+                            with recorder.lock:
+                                recorder.storage_error = None
                     except (ValueError, TypeError, OverflowError):
+                        continue
+                    except sqlite3.Error as exc:
+                        # Saving failed (disk full, database busy). Unsaved samples stay queued and are retried
+                        # with the next packet, so keep listening instead of closing the port.
+                        with recorder.lock:
+                            recorder.storage_error = f'Could not save telemetry: {exc}'
                         continue
                 except socket.timeout:
                     recorder.tick()

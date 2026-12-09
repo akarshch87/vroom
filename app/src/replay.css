@@ -2,13 +2,13 @@
   overflow: hidden;
   isolation: isolate;
   outline-offset: -3px;
-  background: #0b0e12;
+  background: var(--paper);
 }
 .recording-shell:fullscreen, .race-review .recording-shell:fullscreen {
   width: 100%;
   height: 100%;
   max-height: none;
-  background: #080a0d;
+  background: var(--sheet);
 }
 .recording-shell[data-zoomed="true"] { cursor: grab; touch-action: none; }
 .recording-shell.dragging { cursor: grabbing; }
@@ -28,9 +28,9 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border: 1px solid #7e8a9954;
+  border: 1px solid #837d7254;
   border-radius: 11px;
-  background: #111720ec;
+  background: #e5e1dbec;
 }
 .recording-tools button {
   min-width: 29px;
@@ -41,7 +41,7 @@
   background: transparent;
   font-size: 11px;
 }
-.recording-tools button:hover { background: #2d3847; }
+.recording-tools button:hover { background: #ccc5b8; }
 .recording-tools output { min-width: 36px; text-align: center; }
 .replay-layout, .replay-pins { display: grid; gap: 12px; align-items: start; min-width: 0; }
 .replay-layout.has-pins { grid-template-columns: minmax(0, 1fr) minmax(245px, 30%); container-type: inline-size; }
@@ -51,23 +51,23 @@
 .replay-layout-menu { position: relative; width: max-content; font-size: 12px; }
 .replay-layout-menu[open] { z-index: 10; }
 .replay-layout-menu summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 6px 9px;
-  border: 1px solid var(--line); border-radius: 8px; color: #e2e8ee; background: #171e29; }
+  border: 1px solid var(--line); border-radius: 8px; color: #2c2a26; background: #dfdbd3; }
 .replay-layout-menu summary::-webkit-details-marker { display: none; }
 .drive-tools .replay-layout-menu summary { min-height: 32px; padding: 4px 10px; gap: 8px;
   background: var(--control); border-radius: 8px; font-weight: 650; }
 .drive-tools .replay-layout-menu summary:hover { background: var(--control-hover); }
 .replay-layout-options { position: absolute; right: 0; top: calc(100% + 5px); display: grid; gap: 7px; width: max-content;
-  padding: 9px; border: 1px solid #536079; background: #171e29; border-radius: 10px; box-shadow: 0 8px 22px #0008; }
+  padding: 9px; border: 1px solid #aba18b; background: #dfdbd3; border-radius: 10px; box-shadow: 0 8px 22px #f7f6f488; }
 .replay-layout-options label { display: flex; align-items: center; justify-content: space-between; gap: 11px; }
 .recording-tools .replay-layout-options { top: auto; bottom: calc(100% + 5px); left: 0; right: auto; }
 .gameplay-panel { position: absolute; z-index: 2; display: flex; flex-direction: column; overflow: hidden;
-  border: 1px solid #5a687d; border-radius: 10px; background: #131a24ed; box-shadow: 0 3px 16px #0008; }
+  border: 1px solid #a79c86; border-radius: 10px; background: #e2dfd8ed; box-shadow: 0 3px 16px #f7f6f488; }
 .gameplay-panel:focus-within { z-index: 3; }
 .gameplay-panel-grip, .gameplay-panel-size { touch-action: none; user-select: none; }
 .gameplay-panel button.gameplay-panel-grip { cursor: grab; border: 0; border-radius: 0; min-height: 24px; justify-content: flex-start;
-  padding: 3px 8px; font-size: 11px; color: #d0dbe6; background: #242f3e; }
+  padding: 3px 8px; font-size: 11px; color: #383531; background: #d3cdc2; }
 .gameplay-panel button.gameplay-panel-size { position: absolute; right: 0; bottom: 0; cursor: nwse-resize;
-  padding: 3px; min-height: 22px; min-width: 22px; border-radius: 8px 0 0 0; background: #283649; }
+  padding: 3px; min-height: 22px; min-width: 22px; border-radius: 8px 0 0 0; background: #cdc7ba; }
 .gameplay-panel button.gameplay-panel-size.resize-left { left: 0; right: auto; cursor: nesw-resize; border-radius: 0 8px 0 0; }
 .gameplay-panel-content { flex: 1; min-height: 0; overflow: auto; padding-bottom: 9px; }
 .gameplay-panel-content > .card, .gameplay-panel-content .interactive-trace { border: 0; border-radius: 0; }
@@ -76,16 +76,16 @@
 .gameplay-panel-content .interactive-trace .trace-scope { height: clamp(58px, 24cqh, 240px); }
 .gameplay-panel-content { container-type: size; }
 .recording-tools, .recording-full-transport, .recording-status { z-index: 4; }
-.recording-tool-divider { width: 1px; height: 18px; margin: 0 3px; background: #7281986b; }
+.recording-tool-divider { width: 1px; height: 18px; margin: 0 3px; background: #94876c6b; }
 .recording-full-transport {
   position: absolute;
   bottom: 10px;
   left: 50%;
   width: min(900px, calc(100% - 20px));
   transform: translateX(-50%);
-  border: 1px solid #7e8a9954;
+  border: 1px solid #837d7254;
   border-radius: 13px;
-  background: #111720ef;
+  background: #e5e1dbef;
 }
 .recording-shell:fullscreen .recording-tools { bottom: 72px; }
 .recording-status {
@@ -94,38 +94,38 @@
   right: 10px;
   padding: 5px 9px;
   border-radius: 6px;
-  background: #111720ef;
+  background: #e5e1dbef;
   font-size: 12px;
 }
 .recording-hud {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #a8b6c351;
+  border: 1px solid #5b574f51;
   border-radius: 11px;
-  background: #10151eea;
-  box-shadow: 0 2px 12px #0d111784;
+  background: #e6e3dcea;
+  box-shadow: 0 2px 12px #eae7e184;
 }
 .gameplay-panel .recording-hud { border: 0; box-shadow: none; background: transparent; }
 .recording-slip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
-.slip-caption { grid-column: 1 / -1; color: #c4ced4; font: 650 10px/1.1 'Segoe UI', sans-serif; text-align: left; }
+.slip-caption { grid-column: 1 / -1; color: #46433d; font: 650 10px/1.1 'Segoe UI', sans-serif; text-align: left; }
 .slip-color, .wheels > .slip-color, .chips button.active.slip-color {
   --slip-rise: clamp(0%, calc(var(--slip, 0) * 153.85%), 100%);
   --slip-hot: clamp(0%, calc((var(--slip, 0) - .65) * 117.65%), 100%);
-  background: linear-gradient(145deg, #ffffff22, transparent 55%, #130b2238) #263449;
-  background-color: color-mix(in oklab, color-mix(in oklab, #263449, #673557 var(--slip-rise)), #b32661 var(--slip-hot));
+  background: linear-gradient(145deg, #16151322, transparent 55%, #e6e3dd38) #cec7bb;
+  background-color: color-mix(in oklab, color-mix(in oklab, #cec7bb, #7b476a var(--slip-rise)), #a83163 var(--slip-hot));
   transition: background-color 100ms linear;
 }
 .slip-tile { display: grid; gap: 4px; min-width: 0; padding: 4px; border-radius: 7px; text-align: left; }
-.slip-tile small { grid-row: 2; padding-left: 2px; color: #f6e8f1; font: 650 9px/1.1 'Segoe UI', sans-serif; }
+.slip-tile small { grid-row: 2; padding-left: 2px; color: #252320; font: 650 9px/1.1 'Segoe UI', sans-serif; }
 .slip-value {
-  justify-self: end; align-self: start; padding: 2px 3px; border-radius: 4px; background: #130e1b86;
-  color: #fff; font: 680 10px/1.1 Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap;
+  justify-self: end; align-self: start; padding: 2px 3px; border-radius: 4px; background: #e8e5df86;
+  color: #161513; font: 680 10px/1.1 Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .slip-tile .slip-value { grid-row: 1; font-size: clamp(8px, 3.6cqw, 17px); }
 .grip-card .slip-tile .slip-value { font-size: clamp(8px, 1vw, 12px); }
 .trace-controls .chips button.slip-chip { padding-right: 4px; }
 .wheel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
-.wheels > .slip-color :is(small, span, strong) { color: #f6e8f1; }
+.wheels > .slip-color :is(small, span, strong) { color: #252320; }
 @media (prefers-reduced-motion: reduce) {
   .slip-color, .wheels > .slip-color, .chips button.active.slip-color { transition: none; }
 }
@@ -135,27 +135,27 @@
 .recording-hud-inputs .meter > div:first-child { font-size: 10px; gap: 3px; padding-bottom: 0; }
 .recording-hud-inputs .meter-track { height: 3px; margin-top: 2px; }
 .recording-hud-extra { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 9px; margin-top: 7px;
-  color: #c4ced4; font: 600 10px/1.5 Consolas, monospace; }
+  color: #46433d; font: 600 10px/1.5 Consolas, monospace; }
 .recording-hud-extra span { display: flex; justify-content: space-between; gap: 3px; white-space: nowrap; }
-.recording-hud-extra b { color: #edf0f5; }
+.recording-hud-extra b { color: #23221e; }
 .moment-markers { top: 21px; }
 .moment-markers > .moment-pin, .moment-group { position: absolute; transform: translateX(-50%); pointer-events: auto; }
 .moment-markers > button.moment-pin {
   width: 12px; min-width: 0; height: 13px; min-height: 0; padding: 0; border: 0; background: transparent; }
-.moment-markers > button.moment-pin::after { content: ''; width: 5px; height: 5px; background: #f4bf67; transform: rotate(45deg); }
+.moment-markers > button.moment-pin::after { content: ''; width: 5px; height: 5px; background: #cc8b1f; transform: rotate(45deg); }
 .moment-markers > button.moment-pin:hover::after, .moment-markers > button.moment-pin:focus-visible::after { background: white; }
 .moment-group { z-index: 1; }
 .moment-group[open] { z-index: 2; }
 .moment-group summary { list-style: none; display: grid; place-items: center; cursor: pointer; height: 14px; min-width: 14px;
-  padding: 0 3px; border-radius: 9px; background: #f4bf67; color: #161412; font-size: 9px; font-weight: 750; }
+  padding: 0 3px; border-radius: 9px; background: #cc8b1f; color: #e8e5df; font-size: 9px; font-weight: 750; }
 .moment-group summary::-webkit-details-marker { display: none; }
 .moment-options { position: absolute; bottom: calc(100% + 5px); left: 0; display: grid; min-width: 195px;
-  padding: 4px; background: #181f2a; border: 1px solid #475269; border-radius: 8px; box-shadow: 0 4px 15px #0009; }
+  padding: 4px; background: #dedad2; border: 1px solid #b6ac9a; border-radius: 8px; box-shadow: 0 4px 15px #f7f6f499; }
 .moment-group.align-right .moment-options { right: 0; left: auto; }
 .moment-options button { justify-content: space-between; padding: 4px 8px; white-space: nowrap; background: transparent; border: 0; }
 .moment-options time { color: var(--quiet); font-variant-numeric: tabular-nums; }
 .replay .replay-bottom-single { grid-template-columns: minmax(0, 1fr); }
-.drive-moments button svg { color: #f4bf67; }
+.drive-moments button svg { color: #cc8b1f; }
 .replay-cockpit { display: grid; grid-template-columns: minmax(0, 3fr) minmax(210px, 1.2fr); gap: 12px; }
 .replay-cockpit .wheel-card { padding: 15px; }
 .interactive-trace { padding: 14px; }
@@ -170,11 +170,11 @@
   gap: 5px;
 }
 .trace-tools button span { font: 650 11px/1.4 'Segoe UI', sans-serif; color: inherit; }
-.trace-tools button.active { background: #303d32; border-color: #586b55; }
+.trace-tools button.active { background: #cec8bc; border-color: #b0a692; }
 .trace-tools output { min-width: 42px; text-align: center; font-size: 11px; color: var(--quiet); }
 .trace-controls { flex-wrap: wrap; justify-content: space-between; margin: 10px 0; }
 .interactive-trace .trace-controls .chips { margin: 0; }
-.trace-controls .chips button b { margin-left: 2px; color: #edf0f5; font: 650 10px/1.4 Consolas, monospace; }
+.trace-controls .chips button b { margin-left: 2px; color: #23221e; font: 650 10px/1.4 Consolas, monospace; }
 .trace-controls select { min-height: 28px; padding: 3px 6px; border-radius: 8px; font-size: 11px; }
 .interactive-trace .trace-scope {
   position: relative;
@@ -182,10 +182,10 @@
   padding: 0;
   height: clamp(126px, 18vh, 190px);
   touch-action: none;
-  border: 1px solid #2e3a49;
-  background-color: #121923;
-  background-image: linear-gradient(90deg, #2a3647 1px, transparent 1px),
-    linear-gradient(0deg, #2a3647 1px, transparent 1px);
+  border: 1px solid #cbc4b7;
+  background-color: #e3e0d9;
+  background-image: linear-gradient(90deg, #cdc7ba 1px, transparent 1px),
+    linear-gradient(0deg, #cdc7ba 1px, transparent 1px);
   background-size: 25% 100%, 100% 25%;
   outline-offset: 1px;
 }
@@ -196,13 +196,13 @@
 .trace-playhead {
   right: auto;
   width: 1px;
-  background: #f5f6e8;
-  box-shadow: 0 0 5px #f5f6e89d;
+  background: #252320;
+  box-shadow: 0 0 5px #2523209d;
 }
 .trace-empty { display: grid; place-items: center; color: var(--quiet); font-size: 12px; }
 .interactive-trace .trace-axis { margin-top: 6px; font-variant-numeric: tabular-nums; }
 .trace-footer { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 5px 13px; color: var(--quiet); font-size: 11px; }
-.trace-footer b { color: #edf0f5; font-family: Consolas, monospace; }
+.trace-footer b { color: #23221e; font-family: Consolas, monospace; }
 .trace-hint { margin-left: auto; }
 @media (max-width: 1100px) {
   .replay-cockpit { grid-template-columns: minmax(0, 1fr); }
@@ -212,13 +212,13 @@
 .timeline-key { position: relative; flex: none; }
 .timeline-key summary { list-style: none; cursor: pointer; font-size: 12px; color: var(--quiet); padding: 4px 6px; border-radius: 5px; }
 .timeline-key summary::-webkit-details-marker { display: none; }
-.timeline-key summary:hover, .timeline-key[open] summary { color: #fff; background: var(--control); }
+.timeline-key summary:hover, .timeline-key[open] summary { color: #161513; background: var(--control); }
 .timeline-key dl { position: absolute; z-index: 5; right: 0; bottom: calc(100% + 8px); width: 290px; margin: 0; padding: 12px 14px; display: grid; gap: 10px;
-  background: #181a21; border: 1px solid #2c2f3a; border-radius: 8px; box-shadow: 0 6px 20px #0009; }
+  background: var(--control); border: 1px solid #d1cbc0; border-radius: 8px; box-shadow: 0 6px 20px #f7f6f499; }
 .timeline-key dl > div { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
 .timeline-key dt { display: grid; place-items: center; height: 16px; }
-.timeline-key dd { margin: 0; font-size: 12px; line-height: 1.4; color: #cfd3dc; }
-.key-diamond { width: 6px; height: 6px; background: #f4bf67; transform: rotate(45deg); }
-.key-count { display: grid; place-items: center; height: 14px; min-width: 14px; border-radius: 9px; background: #f4bf67; color: #161412;
+.timeline-key dd { margin: 0; font-size: 12px; line-height: 1.4; color: #3d3a35; }
+.key-diamond { width: 6px; height: 6px; background: #cc8b1f; transform: rotate(45deg); }
+.key-count { display: grid; place-items: center; height: 14px; min-width: 14px; border-radius: 9px; background: #cc8b1f; color: #e8e5df;
   font: normal 750 9px/1 system-ui, sans-serif; }
 .key-tick { width: 2px; height: 8px; background: var(--secondary); }

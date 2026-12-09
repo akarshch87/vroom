@@ -129,6 +129,25 @@ def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP
     return None, False
 
 
+def steady_peak(points, key, hold=.3):
+    """The biggest reading that held for at least `hold` seconds.
+
+    A kerb strike or a bad packet can report an impossible spike (11 g) for a packet or two; a real peak lasts.
+    """
+    values = [(point['clock'], abs(point[key])) for point in points]
+    if not values:
+        return 0.
+    best, j = 0., 0
+    for i, (time, _) in enumerate(values):
+        j = max(j, i)
+        while j + 1 < len(values) and values[j][0] - time < hold:
+            j += 1
+        if values[j][0] - time < hold:
+            break  # Not enough recording left to hold for that long.
+        best = max(best, min(value for _, value in values[i:j + 1]))
+    return best if best else max(value for _, value in values)
+
+
 def speed_at(points, distance, where, begin=0):
     """Speed at a track distance, read between the two recorded points around it."""
     for i in range(begin, len(points) - 1):
@@ -175,9 +194,9 @@ def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None
                 brake_at=brake_at, brake_carried=brake_carried, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
                 throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
-                slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),
-                longitudinal=max(abs(point['acceleration_z_mps2']) for point in raw),
-                vertical=max(abs(point['acceleration_y_mps2']) for point in raw), suspension=suspension,
+                slip_ratio=ratio, slip_angle=angle, lateral=steady_peak(raw, 'acceleration_x_mps2'),
+                longitudinal=steady_peak(raw, 'acceleration_z_mps2'),
+                vertical=steady_peak(raw, 'acceleration_y_mps2'), suspension=suspension,
                 line_error=mean(point['line_error'] for point in points),
                 collision=any(point['collision_mass'] > 0 and abs(point['collision_speed_delta_mps']) >= 1 for point in raw),
                 lockup=locked(raw),
@@ -299,6 +318,11 @@ def stitched(analyses, ideal, current):
                 route[k] = [offset + point[0] - origin[0], *point[1:]]
         splits.append(attempt['splits'][i])
         offset += attempt['splits'][i]['seconds']
+    # Line the two clocks up at the first point both laps recorded, so the gap reads 0 where the comparison starts.
+    shared = next((k for k, (mine, best) in enumerate(zip(current['route'], route)) if mine and best), None)
+    if shared is not None:
+        shift = current['route'][shared][0] - route[shared][0]
+        route = [None if point is None else [point[0] + shift, *point[1:]] for point in route]
     return dict(key='ideal', date=current['date'], session=None, config=current['config'], elapsed=ideal['estimate'],
                 route=route, splits=splits, bounds=current['bounds'], coverage=1., valid=True, vehicle=None)
 

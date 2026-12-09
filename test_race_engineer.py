@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, brake_onset, locked, speed_at, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
+from race_performance import PACKET_FIELDS, brake_onset, steady_peak, locked, speed_at, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -153,6 +153,11 @@ class BrakeOnsetTests(unittest.TestCase):
 
     def test_no_brake(self):
         self.assertEqual(self.onset([0] * 40), (None, False))
+
+    def test_one_packet_spikes_are_not_peaks(self):
+        # Old drives save about 5 readings a second: a two-reading jolt (11.1 g then 5.1 g) must not count.
+        points = [dict(clock=i / 5, g=v) for i, v in enumerate([2.5, 3.0, 3.4, 11.1, 5.11, 2.5, 2.8, 2.6])]
+        self.assertEqual(steady_peak(points, 'g'), 3.4)
 
     def test_speed_at_reads_between_points(self):
         points = [dict(speed_mps=float(i)) for i in range(5)]

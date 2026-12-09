@@ -48,7 +48,9 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     drive.telemetry.at(-1)?.elapsed_seconds ?? 0);
   const [length, setLength] = useState(0);
   const end = Math.max(start + .01, range?.end ?? Math.max(dataEnd, offset + length));
-  const initial = clamp(startAt ?? (range ? start : Math.max(0, offset)), start, end);
+  // Without a video, open where telemetry begins rather than on an empty stretch before it.
+  const firstRecorded = drive.clip ? 0 : Math.min(drive.points[0]?.elapsed_seconds ?? 0, drive.telemetry[0]?.elapsed_seconds ?? Infinity);
+  const initial = clamp(startAt ?? (range ? start : Math.max(0, offset, firstRecorded)), start, end);
   const position = useRef(initial);
   const mediaStarted = useRef(false);
   const previousRequest = useRef<Props['seekRequest']>(undefined);
@@ -226,7 +228,8 @@ export function Replay({ drive, custom, range, startAt, moments, actions, onPosi
     <RouteMap points={routePoints} cursorPoints={detailed?.points.length ? cursorPoints : undefined} time={time} seek={seek} custom={custom} />
   </section>);
   const transport = (fullscreen = false) => <section className={fullscreen ? 'transport' : 'card transport'} aria-label="Replay playback">
-    <button className="primary play" aria-label={playing ? 'Pause replay' : 'Play replay'} onClick={toggle}>
+    <button className="primary play" aria-label={playing ? 'Pause replay' : 'Play replay'} onClick={toggle}
+      disabled={!drive.points.length && !drive.telemetry.length && !drive.clip} title={!drive.points.length && !drive.telemetry.length && !drive.clip ? 'Nothing was recorded in this drive' : undefined}>
       {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
       <span>{playing ? 'Pause' : 'Play replay'}</span>
     </button>

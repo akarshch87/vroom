@@ -52,6 +52,46 @@ class LibraryTests(unittest.TestCase):
         self.prepare()
         self.assertEqual(library._counts(self.target / 'drivebook.sqlite3'), {'sessions': 9})
 
+    def test_an_interrupted_move_finishes_without_overwriting(self):
+        make_library(self.code, rows=3)
+        with closing(sqlite3.connect(self.code / 'race-engineer.sqlite3')) as db, db:
+            db.execute('CREATE TABLE analysis (id TEXT)')
+        self.target.mkdir()
+        make_library(self.target, rows=9)  # drivebook made it over and has new drives since; the rest didn't
+        (self.code / 'videos').mkdir()
+        (self.code / 'videos' / 'a.mp4').write_bytes(b'video')
+        self.prepare()
+        self.assertEqual(library._counts(self.target / 'drivebook.sqlite3'), {'sessions': 9})
+        self.assertTrue((self.target / 'videos' / 'a.mp4').exists())
+        self.assertTrue((self.target / 'race-engineer.sqlite3').exists())
+        self.assertTrue((self.target / library.MIGRATED).exists())
+
+    def test_backup_while_recording_adds_rows(self):
+        self.target.mkdir()
+        make_library(self.target)
+        real = library._counts
+        calls = []
+
+        def growing(path):
+            calls.append(path)
+            counts = real(path)
+            # The live library gains a row after the copy was taken.
+            return {table: count + 1 for table, count in counts.items()} if Path(path).name == 'drivebook.sqlite3' and len(calls) > 1 else counts
+        with patch.object(library, '_counts', side_effect=growing):
+            library.Backups(self.target).run()
+        self.assertEqual(len(library.Backups(self.target).existing()), 1)
+
+    def test_a_failed_backup_does_not_count(self):
+        self.target.mkdir()
+        make_library(self.target)
+        backups = library.Backups(self.target)
+        with patch.object(library, 'copy_database', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                backups.run()
+        self.assertEqual(backups.existing(), [])
+        self.assertEqual(list((self.target / library.BACKUP_FOLDER).iterdir()), [])
+        self.assertTrue(backups.due())
+
     def test_a_plain_data_folder_stays_put(self):
         plain = self.root / 'appdata'
         plain.mkdir()

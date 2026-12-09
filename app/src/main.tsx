@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, Trash2, X } from 'lucide-react';
 import { Replay } from './Replay';
@@ -10,6 +10,8 @@ import { call, clock, date, delta, displayName, drivingTime, number, raceDate, r
   type Car, type Drive, type LapReference, type MapImage, type RaceCandidate, type RaceCourse, type RaceSelection,
   type Sample, type Session, type State } from './model';
 import './style.css';
+import './theme.css';
+import { startPersonality } from './personality';
 
 type Page = 'Drives' | 'Races' | 'Live' | 'Garage' | 'Stats' | 'Settings';
 const nav: Page[] = ['Drives', 'Races', 'Live', 'Garage', 'Stats'];
@@ -135,7 +137,7 @@ function Garage({ fail }: { fail: (error: unknown) => void }) {
   return <><div className="garage-grid">
     {cars.map(car => <section className="card garage-card" key={car.car_ordinal}>
       <CarFront size={24} /><h2>{car.name}</h2>
-      <div className="mini-metrics"><span>Time driving <b>{drivingTime(car.driving_seconds ?? car.duration_seconds)}</b></span><span>Distance <b>{number(car.distance_miles, 1)} mi</b></span>
+      <div className="mini-metrics"><span title="Only the time the car was moving">Moving time <b>{drivingTime(car.driving_seconds ?? car.duration_seconds)}</b></span><span>Distance <b>{number(car.distance_miles, 1)} mi</b></span>
         <span>Top speed <b>{number(car.max_speed_mph)} mph</b></span></div>
       <button onClick={() => { setName(car.name); setEditing(car); }}>Edit car name</button>
     </section>)}
@@ -169,7 +171,7 @@ function Stats({ drives, active }: { drives: Session[]; active: number }) {
   const fastest = Math.max(0, ...drives.map(drive => drive.max_speed_mph));
   const cars = new Set(drives.flatMap(drive => drive.car_ordinal == null ? [] : [drive.car_ordinal])).size;
   return <div className="stat-grid">
-    {[['Time driving', drivingTime(totalDriving(drives) + active)], ['Distance', number(miles, 1) + ' mi'],
+    {[['Moving time', drivingTime(totalDriving(drives) + active)], ['Distance', number(miles, 1) + ' mi'],
       ['Top speed', number(fastest) + ' mph'], ['Cars driven', cars], ['Favorites', drives.filter(d => d.favorite).length]].map(([label, value]) =>
       <section className="card big-stat" key={label}><span>{label}</span><strong>{value}</strong></section>)}
   </div>;
@@ -227,7 +229,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
       <div><h3>Best lap delta</h3><span className="muted">{reference.current.run?.car_name || 'Same car and route'}</span></div>
       <div className="pace-track">{pace !== null && <i style={{
         left: (pace < 0 ? 50 - Math.min(Math.abs(pace) * 12, 50) : 50) + '%',
-        width: Math.min(Math.abs(pace) * 12, 50) + '%', background: pace < 0 ? 'var(--mint)' : '#fb7787'
+        width: Math.min(Math.abs(pace) * 12, 50) + '%', background: pace < 0 ? 'var(--mint)' : '#d11a30'
       }} />}</div>
       <strong className={pace === null ? 'muted' : pace < 0 ? 'gain' : 'loss'}>{pace === null ? 'Waiting for a matching timed lap' : delta(pace)}</strong>
     </section>}
@@ -240,6 +242,9 @@ function App() {
   const [replay, setReplay] = useState(() => readLocation().replay);
   const [race, setRace] = useState<RaceSelection>(() => readLocation().race);
   const [drive, setDrive] = useState<Drive | null>(null);
+  // Which drive failed to load, so its page says so instead of "Loading…" forever.
+  const [driveError, setDriveError] = useState<string>();
+  const [driveRetry, setDriveRetry] = useState(0);
   const [attempts, setAttempts] = useState<{ session: string; items: RaceCandidate[] }>();
   const [state, setState] = useState<State | null>(null);
   const [custom, setCustom] = useState<MapImage | null>(null);
@@ -328,9 +333,11 @@ function App() {
   useEffect(() => {
     if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
-    void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); }).catch(error => { if (active) fail(error); });
+    setDriveError(undefined);
+    void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); })
+      .catch(error => { if (active) { setDriveError(selection); fail(error); } });
     return () => { active = false; };
-  }, [page, selection, selectionKnown, revision, hasVideo, fail]);
+  }, [page, selection, selectionKnown, revision, hasVideo, fail, driveRetry]);
   useEffect(() => {
     if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
@@ -432,7 +439,8 @@ function App() {
             }).catch(fail); }} aria-pressed={shown.favorite}><Star size={16} fill={shown.favorite ? 'currentColor' : 'none'} />{shown.favorite ? 'Favorited' : 'Favorite'}</button>
             <button onClick={() => setEdit(true)}><Ellipsis size={17} /> Edit</button>
           </>} /> : <section className="empty roomy empty-replay">
-          <strong>{!libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
+          <strong>{selection && driveError === selection ? 'Couldn\'t load this drive.' : !libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
+          {selection && driveError === selection && <button onClick={() => setDriveRetry(value => value + 1)}>Try again</button>}
           {libraryLoaded && !selection && <span>Start driving in Forza with Data Out set to 127.0.0.1:{state?.port ?? 5301}.</span>}
           {state?.receiving && <button onClick={() => navigate('Live')}>Open live HUD</button>}
         </section>)}
@@ -449,4 +457,17 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+/** If a screen crashes, say so and offer a reload instead of leaving a blank window. */
+class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <section className="empty roomy" role="alert"><strong>Something on this screen broke.</strong>
+      <span>{this.state.error.message}</span>
+      <button onClick={() => location.reload()}>Reload vroom</button></section>;
+  }
+}
+
+startPersonality();
+createRoot(document.getElementById('root')!).render(<Boundary><App /></Boundary>);

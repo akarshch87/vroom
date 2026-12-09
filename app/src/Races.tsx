@@ -103,8 +103,7 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
     return { group, best, manual, last };
   }).sort((a, b) => b.last - a.last || a.group.name.localeCompare(b.group.name));
   return <div className="race-page">
-    <header className="page-header"><div className="page-title"><h1>Races</h1>
-      <p>Every race you have recorded, with your best time. Pick one to review it.</p></div></header>
+    <header className="page-header"><div className="page-title"><h1>Races</h1></div></header>
     {!rows.length ? <div className="empty roomy"><strong>{loading ? 'Loading races…' : 'No races yet'}</strong>
       {!loading && <span>Finish a race in Forza with Data Out on and it shows up here.</span>}</div>
       : <div className="race-table" role="table" aria-label="Recorded races">
@@ -121,7 +120,6 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
           <span role="cell">{last ? shortDate.format(last) : '—'}</span>
         </button>)}
       </div>}
-    <p className="muted race-footnote">Restarts and unfinished attempts are kept inside each race. To name a race that wasn't recognized, open the drive and choose Edit.</p>
     <HistoricalResults catalog={catalog} rows={historical} fail={fail} saved={rows => saved(rows)} />
   </div>;
 }
@@ -132,9 +130,10 @@ type Scope = 'all' | 'one';
 const lastRuns = new Map<string, string>();
 const lastRun = (raceId: string) => lastRuns.get(raceId);
 
-function RaceReview({ scope, overview, group, run, drive, custom, reference, references, ghost, setGhost, ghostLabels, best, state, fail, openDrive, select, revision, renamed, initialSeek, bestCorners }: {
+function RaceReview({ driveFailed, retryDrive, scope, overview, group, run, drive, custom, reference, references, ghost, setGhost, ghostLabels, best, state, fail, openDrive, select, revision, renamed, initialSeek, bestCorners }: {
   /** all: every attempt, raced against your best section of every turn stitched into one lap. one: a single attempt against a ghost. */
   scope: Scope; overview?: OverviewResult;
+  driveFailed?: boolean; retryDrive?: () => void;
   group: Race; run: Run; drive?: Drive; custom: MapImage | null; reference?: Run; references?: Run[]; ghost: string; setGhost: (value: string) => void; ghostLabels: { best: string; previous: string };
   best?: Run; state: State | null; fail: (error: unknown) => void; openDrive: (session: string, time: number) => void;
   select: (value: RaceSelection) => void; revision: number; renamed: () => void; initialSeek?: number; bestCorners?: Overview | 'failed' }) {
@@ -166,7 +165,9 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
 
   const seek = (time: number, scroll = false) => {
     setRequested({ time });
-    if (scroll) top.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Bring the video (or the map, if there's no video) into view, so a clicked turn visibly does something.
+    if (scroll) (top.current?.querySelector('video') ?? top.current?.querySelector('.analysis-map') ?? top.current)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   };
 
   const exportState = state?.export;
@@ -181,8 +182,10 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
   const side = !underMap && hasVideo && (mode === 'split' || mode === 'auto' && wide);
   const turnAt = (corner: number) => { const data = analysis.data; const bend = data?.track.corners.find(item => item.number === corner); return bend ? data?.current[bend.start]?.[4] : undefined; };
   const video = replayDrive ? <Replay compact stageOnly drive={replayDrive} custom={custom} range={range} moments={moments}
-    seekRequest={requested} onPositionChange={reportPosition} onSample={setNow} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>;
-  const chat = <EngineerChat view={all ? 'all' : 'one'} run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} turnAt={turnAt} />;
+    seekRequest={requested} onPositionChange={reportPosition} onSample={setNow} /> : driveFailed
+    ? <div className="empty roomy"><strong>Couldn't load this race's replay.</strong><button type="button" onClick={retryDrive}>Try again</button></div>
+    : <div className="empty roomy"><strong>Loading race replay…</strong></div>;
+  const chat = <EngineerChat view={all ? 'all' : 'one'} run={run} reference={reference} scope={analysis.scope} debrief={analysis.data?.debrief} seek={time => seek(time, true)} turnAt={turnAt} />;
   const status = all ? (run.comparable ? undefined : 'No finish on this course yet, so there is no best lap to race against.') : !run.comparable ? run.status === 'restarted'
       ? reference ? undefined : 'Restarted before the finish. Finish this race once to get a ghost for the corners you reached.'
       : 'No finish was detected for this attempt.'
@@ -272,6 +275,8 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const [loading, setLoading] = useState(true);
   const [references, setReferences] = useState<{ key: string; runs: string[] }>();
   const [driveResult, setDriveResult] = useState<{ session: string; drive?: Drive }>();
+  const [driveRetry, setDriveRetry] = useState(0);
+
   const groups = useMemo(() => {
     const byId = new Map(recorded.map(group => [group.id, group]));
     for (const row of historical) {
@@ -290,6 +295,10 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   const session = run?.session;
   const video = run?.video;
   const drive = driveResult?.session === session ? driveResult?.drive : undefined;
+  const driveFailed = driveResult?.session === session && !driveResult?.drive;
+  // A stale "run:<key>" ghost from another race would match none of this race's choices.
+  const groupId = group?.id;
+  useEffect(() => { setGhost('best'); }, [groupId]);
   const matching = references?.key === run?.key ? references?.runs : undefined;
   const alternatives = useMemo(() => group?.runs.filter(item => matching?.includes(item.key)) ?? [], [group, matching]);
   const manual = ghost.startsWith('run:') ? alternatives.find(item => item.key === ghost.slice(4)) : undefined;
@@ -352,7 +361,7 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
       if (active) setDriveResult({ session, drive: data });
     }).catch(error => { if (active) { setDriveResult({ session }); fail(error); } });
     return () => { active = false; };
-  }, [session, video, revision, fail]);
+  }, [session, video, revision, fail, driveRetry]);
 
   if (browsing || !group) return <>
     {!browsing && !loading && <p className="notice" role="status">That race is no longer available.</p>}
@@ -367,7 +376,8 @@ export function Races({ custom, state, fail, openDrive, selected, select, revisi
   if (!all) lastRuns.set(group.id, run.key);
   const stitchedLap = all && run.comparable ? { ...run, key: 'ideal' } : undefined;
   return <RaceReview key={(all ? 'all|' : '') + run.key + '|' + (selected.seek ?? '')} initialSeek={selected.seek} scope={all ? 'all' : 'one'} overview={overviewHere}
-    bestCorners={overviewHere ? overviewHere.data ?? 'failed' : undefined} group={group} run={run} drive={drive} custom={custom} reference={all ? stitchedLap : reference}
+    bestCorners={overviewHere ? overviewHere.data ?? 'failed' : undefined} group={group} run={run} drive={drive}
+    driveFailed={driveFailed} retryDrive={() => { setDriveResult(undefined); setDriveRetry(value => value + 1); }} custom={custom} reference={all ? stitchedLap : reference}
     references={matching ? alternatives.filter(item => item.comparable) : undefined} ghost={ghost} setGhost={setGhost} ghostLabels={ghostLabels} best={best}
     state={state} fail={fail} openDrive={openDrive} select={select} revision={revision} renamed={() => setReload(value => value + 1)} />;
 }

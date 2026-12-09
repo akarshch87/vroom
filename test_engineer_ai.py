@@ -244,6 +244,11 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(self.ai.settings()['api_key'], 'secret')
         self.ai.save(dict(provider='openai', model='m', base_url='https://x.test/v1'))
         self.assertEqual(self.ai.settings()['api_key'], '')
+        # Trying another provider and coming back keeps the saved key.
+        self.ai.save(dict(provider='ollama', api_key=''))
+        self.ai.save(dict(provider='anthropic', api_key=None))
+        self.assertEqual(self.ai.settings()['api_key'], 'secret')
+        self.assertNotIn('secret', json.dumps(self.ai.status()))
         with self.assertRaises(ValueError):
             self.ai.save(dict(provider='openai', base_url='http://remote.example/v1', api_key='k'))
         self.assertIn('engineer-ai.json', (Path(__file__).parent / '.gitignore').read_text())

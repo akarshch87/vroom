@@ -9,13 +9,13 @@ type Channel = { label: string; field: string; color: string; unit: string; scal
 type Series = Channel & { values: Datum[]; high: number; slipGain?: number };
 
 const channels: Channel[] = [
-  { label: 'Speed', field: 'speed_mph', color: '#78d5ff', unit: 'mph', fromPoints: true },
-  { label: 'Throttle', field: 'throttle', color: '#dafa77', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
-  { label: 'Brake', field: 'brake', color: '#fb7787', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
-  { label: 'RPM', field: 'rpm', color: '#bba5ff', unit: 'rpm' },
-  { label: 'Steering', field: 'steering', color: '#f4bf67', unit: '%', scale: 100, factor: 100 / 127, signed: true },
-  { label: 'Power', field: 'power_w', color: '#81e79e', unit: 'hp', factor: 1 / 745.7, signed: true },
-  { label: 'Slip', field: 'tire_combined_slip', color: '#f5a1c4', unit: '', scale: 2 }
+  { label: 'Speed', field: 'speed_mph', color: '#1f78b4', unit: 'mph', fromPoints: true },
+  { label: 'Throttle', field: 'throttle', color: '#6f8f00', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
+  { label: 'Brake', field: 'brake', color: '#d11a30', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
+  { label: 'RPM', field: 'rpm', color: '#6a3fc1', unit: 'rpm' },
+  { label: 'Steering', field: 'steering', color: '#b06d00', unit: '%', scale: 100, factor: 100 / 127, signed: true },
+  { label: 'Power', field: 'power_w', color: '#1e8f4e', unit: 'hp', factor: 1 / 745.7, signed: true },
+  { label: 'Slip', field: 'tire_combined_slip', color: '#c62568', unit: '', scale: 2 }
 ];
 
 const defaultChannels = ['Speed', 'Throttle', 'Brake'];
@@ -104,7 +104,7 @@ function visiblePath(series: Series, view: Window) {
 const TraceLines = memo(function TraceLines({ series, start, end }: { series: Series[]; start: number; end: number }) {
   const slip = series.find(channel => channel.slipGain);
   return <svg viewBox={'0 0 ' + GRAPH_WIDTH + ' 100'} preserveAspectRatio="none" aria-hidden="true">
-    {slip && <line x1="0" x2={GRAPH_WIDTH} y1={traceY(slip, 1)} y2={traceY(slip, 1)} stroke="#f5a1c480"
+    {slip && <line x1="0" x2={GRAPH_WIDTH} y1={traceY(slip, 1)} y2={traceY(slip, 1)} stroke="#c6256880"
       strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
     {series.map(channel => <path key={channel.label} d={visiblePath(channel, { start, end })} fill="none" stroke={channel.color}
       strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}

@@ -13,7 +13,7 @@ export type Drive = { session: Session; name: string; note: string; favorite: bo
   laps: { lap: number; start: number; max_speed_mph: number; best_lap_s: number | null }[] };
 export type ReplayWindow = Pick<Drive, 'points' | 'telemetry'> & { start: number; end: number };
 export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number; active_driving_seconds?: number;
-  receiver_error: string | null; forward_error: string | null; capture: string | null; saving: boolean;
+  receiver_error: string | null; storage_error?: string | null; forward_error: string | null; capture: string | null; saving: boolean;
   latest: Sample | null; ffmpeg: boolean; notice: string | null; spotify: string; phone_url: string | null;
   forward_port: number | null; export: { state: string; name?: string; message?: string } | null;
   archive: { state: 'running' | 'done'; phase?: 'queued' | 'copying' | 'verifying' | 'checking'; total: number;
@@ -98,10 +98,12 @@ const attemptDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', ti
 export const raceDate = (value: string) => attemptDate.format(new Date(value));
 export const raceStatus = { finished: 'Finished', restarted: 'Restarted', incomplete: 'Incomplete' } as const;
 export const displayName = (session: Session) => session.name || session.car || 'Drive · ' + date(session.started_at);
+// A value that rounds to zero is written "0", never "-0".
 export const number = (value?: number | null, places = 0) => value == null || !Number.isFinite(value) ? '—'
-  : value.toLocaleString(undefined, { maximumFractionDigits: places, minimumFractionDigits: places });
+  : (Math.abs(value) < .5 * 10 ** -places ? 0 : value).toLocaleString(undefined, { maximumFractionDigits: places, minimumFractionDigits: places });
 export const drivingTime = (seconds: number) => seconds >= 3600 ? number(seconds / 3600, 1) + ' hr' : number(Math.floor(seconds / 60)) + ' min';
-export const delta = (value: number) => (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(2) + ' s';
+// Under half a hundredth shows as ±0.00 s, never "−0.00 s".
+export const delta = (value: number) => (Math.abs(value) < .005 ? '±' : value > 0 ? '+' : '−') + Math.abs(value).toFixed(2) + ' s';
 export function indexAt<T extends Timed>(points: T[], time: number) {
   if (!points.length || time < points[0].elapsed_seconds) return -1;
   let start = 0, end = points.length;

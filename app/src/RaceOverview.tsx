@@ -174,7 +174,6 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
         {theory != null ? <>
           <strong>{clock(theory, true)}</strong>
           <p>{Number.isFinite(realBest) ? <>Your real best is {clock(realBest, true)}. <b>You left {(realBest - theory).toFixed(2)} s on the table.</b></> : 'No full finish yet to compare it with.'}</p>
-          <small>Your fastest clean run through every corner and straight, stitched together. The pieces might not chain into one real lap.</small>
           <details><summary>Where each piece comes from</summary>
             <div className="theory-pieces">{stats.map(item => item && <button type="button" key={item.split.number} onClick={() => go(item.best)}
               title={`${splitName(item.split)}: ${item.best.seconds.toFixed(2)} s in run ${data.runs[item.best.run].number} (${raceDate(data.runs[item.best.run].date)})`}>
@@ -263,7 +262,6 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
       <select aria-label="Corner or straight" value={chosen?.split.number ?? ''} onChange={event => pick(Number(event.target.value))}>
         {data.splits.map(split => <option key={split.number} value={split.number}>{splitName(split)}{split.rows.length < ENOUGH ? ' (not enough runs)' : ''}</option>)}
       </select>
-      <small className="eng-muted">Fastest and slowest here are your quickest and slowest clean runs through {chosen ? splitName(chosen.split) : 'this part'}, by time. Every other row shows what that same run did, so it isn't always the highest or lowest number. Middle value is the middle of all your runs for that row alone, so its run can change row to row. Exit speed in a turn is where you got back on the gas; on a straight it's the end line. Click a value to watch it.</small>
       <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Middle value<i className="dot best" />Fastest run here<i className="dot worst" />Slowest run here<i className="dot finish" />Your best finish</span>
     </header>
     {!chosen ? <p className="eng-muted">Nobody got cleanly through this part yet.</p>
@@ -277,7 +275,7 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
           const locks = field.label === 'Lockup';
           return <tr key={field.label}><th scope="row">{field.label}</th>{finish ? cell(finish) : <td><span className="eng-muted">—</span></td>}{cell(chosen.best)}
             {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : middle(field)}
-            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} total={chosen.n} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} />}</td></tr>;
+            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} total={chosen.n} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} show={value => field.show(value)} />}</td></tr>;
         })}</tbody>
       </table>}
     <div className="deep-chips">{stats.map(item => item && item.split.corner != null && <button type="button" key={item.split.number}
@@ -287,13 +285,15 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
 
 /** Every run at a glance, as a box and whisker: whiskers reach your lowest and highest value, the box holds the middle half
  * of your runs and the tick is the typical (middle) run. Fastest run through here green, slowest red, your best finish a pink ring. */
-function Strip({ values, total, best, worst, finish, unit }: { values: (number | null)[]; total: number; best: number | null; worst: number | null; finish: number | null; unit: string }) {
+function Strip({ values, total, best, worst, finish, unit, show }: { values: (number | null)[]; total: number; best: number | null; worst: number | null; finish: number | null; unit: string;
+  /** Writes a value the same way the table does ("76 m before", not "−76 m"). */
+  show?: (value: number) => string }) {
   const present = values.filter((v): v is number => v != null);
   if (present.length < 2) return <span className="eng-muted">—</span>;
   const low = Math.min(...present), high = Math.max(...present), span = high - low || 1;
   const x = (v: number) => 6 + (v - low) / span * 128;
   const places = unit === 's' || unit === '' ? 2 : 0;
-  const label = (v: number) => number(v, places) + (unit ? ' ' + unit : '');
+  const label = (v: number) => show ? show(v) : number(v, places) + (unit ? ' ' + unit : '');
   const q1 = quantile(present, .25), mid = quantile(present, .5), q3 = quantile(present, .75);
   return <span className="deep-strip-scale">
     <small>{label(low)}</small>
