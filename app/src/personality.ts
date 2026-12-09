@@ -133,20 +133,39 @@ function choose<T>(list: T[]): T {
   return list[index];
 }
 function hoverMorphs() {
-  let active: HTMLElement | null = null;
-  const stop = () => { if (active) { delete active.dataset.morph; delete active.dataset.morphing; } active = null; };
+  let active: HTMLElement | null = null, covered: HTMLElement | null = null, hover = 0;
+  const ruler = document.createElement('canvas').getContext('2d');
+  const neighbour = (el: HTMLElement) => (el.classList.contains('wordmark')
+    ? el.parentElement?.querySelector<HTMLElement>('nav button') : el.nextElementSibling as HTMLElement | null) ?? null;
+  const uncover = () => { covered?.classList.remove('morph-covered'); covered = null; };
+  const stop = () => { hover++; if (active) { delete active.dataset.morph; delete active.dataset.morphing; } active = null; uncover(); };
+  // While the word is wider than its own button, the button next to it is hidden and can't be clicked.
+  const show = (el: HTMLElement, word: string) => {
+    el.dataset.morph = word;
+    if (!ruler) return;
+    const style = getComputedStyle(el, '::before');
+    ruler.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const wide = ruler.measureText(word).width + parseFloat(style.paddingLeft || '0') > el.clientWidth;
+    const next = wide ? neighbour(el) : null;
+    if (next !== covered) { uncover(); if (next) { next.classList.add('morph-covered'); covered = next; } }
+  };
   document.addEventListener('pointerover', event => {
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('button');
-    if (target === active) return;
+    if (target === active || (target && target === covered)) return;
     stop();
     if (!target || (target as HTMLButtonElement).disabled) return;
     const found = morphs.find(([match]) => match(target));
     if (!found) return;
     active = target; target.dataset.morphing = '1';
-    const mine = target;
+    // Each hover gets its own number, so timers left over from an earlier hover of the same button do nothing.
+    const mine = target, ticket = hover;
     const morph = choose(found[1]);
-    if (reduced()) { morph(text => { mine.dataset.morph = text; }, () => false); return; }
-    morph(text => { if (active === mine) mine.dataset.morph = text; }, () => active !== mine);
+    const done = () => ticket !== hover;
+    if (reduced()) { morph(word => show(mine, word), () => false); return; }
+    morph(word => { if (!done()) show(mine, word); }, done);
+  });
+  document.addEventListener('pointerout', event => {
+    if (active && !active.contains(event.relatedTarget as Node | null)) stop();
   });
   window.addEventListener('blur', stop);
 }
