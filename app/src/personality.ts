@@ -101,7 +101,7 @@ const roll = (start: string, letter: string, end: string, count = 10): Morph =>
 const morphs: [(el: HTMLElement) => boolean, Morph[]][] = [
   [el => el.classList.contains('wordmark'), [frames(['beep', 'beep beep', 'beep beep!'], 110), frames(['meep', 'meep meep!'], 130),
     frames(['honk', 'honk honk'], 130), typed('vroom vroom'), roll('ny', 'o', 'm', 6)]],
-  [el => nav(el, 'races'), [roll('vr', 'o', 'm'), roll('skr', 'r', 't', 8), roll('ny', 'o', 'm', 8), typed('zoom zoom'), roll('w', 'e', 'e!', 8)]],
+  [el => nav(el, 'races'), [roll('vr', 'o', 'm'), roll('br', 'r', 'm', 8), roll('ny', 'o', 'm', 8), typed('zoom zoom'), roll('w', 'e', 'e!', 8)]],
   [el => nav(el, 'live'), [typed('on air'), typed('live!!'), typed('rolling'), typed('watching'), scramble('live')]],
   [el => nav(el, 'garage'), [roll('gar', 'a', 'hj', 5), typed('the stable'), typed('toy box'), typed('car hoard'), typed('man cave')]],
   [el => nav(el, 'stats'), [scramble('stats'), scramble('numbers'), typed('receipts'), typed('the math'), scramble('data!')]],
