@@ -232,3 +232,12 @@ button[data-morph]::before { content: attr(data-morph); position: absolute; left
 .topbar nav button[data-morph]::before { padding: 0 12px; font-style: italic; color: var(--accent); }
 .wordmark[data-morph]::before { color: var(--accent); padding: 4px 2px; }
 .topbar-status button[data-morph]::before { color: var(--accent); }
+.wordmark[data-morph] { z-index: 5; }
+.wordmark[data-morph]::before { background: var(--paper); padding: 4px 2px; }
+.topbar:has(.wordmark[data-morph]) nav button:first-child { color: transparent; transition: color .1s; }
+.topbar nav button[data-morph] { z-index: 4; }
+.topbar-status button[data-morph]::before { font-size: 18px; font-style: italic; font-weight: 700; }
+button[data-morph] { background: none !important; }
+button.primary[data-morph] { background: var(--accent) !important; }
+button.primary[data-morph]::before { background: var(--accent); color: #fff; font-style: italic; font-weight: 700; border-radius: 999px; }
+.scope-switch button[data-morph]::before, .drive-tools button[data-morph]::before, .trace-tools button[data-morph]::before { font-style: italic; color: var(--accent); background: transparent; }

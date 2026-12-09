@@ -112,14 +112,30 @@ const scramble = (word: string): Morph => (set, done) => {
     set(word.split('').map((c, i) => i < fixed ? c : glyphs[Math.floor(Math.random() * glyphs.length)]).join(''));
   }, step * 28);
 };
+const typed = (word: string): Morph => frames(Array.from({ length: word.length }, (_, k) => word.slice(0, k + 1)), 45);
 const morphs: [(el: HTMLElement) => boolean, Morph][] = [
   [el => el.classList.contains('wordmark'), frames(['beep', 'beep beep', 'beep beep!'], 110)],
   [el => nav(el, 'races'), frames(Array.from({ length: 10 }, (_, k) => 'vr' + 'o'.repeat(k + 1) + 'm'), 34)],
   [el => nav(el, 'live'), frames(['l', 'li', 'liv', 'live', 'live!', 'on air'], 55)],
   [el => nav(el, 'garage'), frames(['gara', 'garaa', 'garaaa', 'garaaaahj'], 70)],
   [el => nav(el, 'stats'), scramble('stats')],
-  [el => text(el) === 'start drive', frames(['send', 'send it', 'send it!'], 90)],
+  [el => text(el) === 'start drive', frames(['send', 'send it'], 110)],
   [el => text(el) === 'stop drive', frames(['brakes!', 'brakes!!'], 120)],
+  [el => text(el) === 'record video', typed('roll camera')],
+  [el => text(el) === 'stop video', typed('cut!')],
+  [el => text(el).startsWith('play replay'), typed('roll tape')],
+  [el => text(el) === 'panels', typed('decor')],
+  [el => el.closest('.scope-switch') != null && text(el) === 'all runs', typed('the saga')],
+  [el => el.closest('.scope-switch') != null && text(el) === 'one run', typed('just one')],
+  [el => text(el) === 'customize' || text(el) === 'customise', typed('pimp it')],
+  [el => text(el) === 'export', typed('flex it')],
+  [el => text(el) === 'whole lap', typed('all of it')],
+  [el => text(el) === 'follow', typed('stalk')],
+  [el => text(el) === 'favorite', typed('fave')],
+  [el => text(el) === 'edit', typed('tweak')],
+  [el => text(el) === 'ask', typed('spill')],
+  [el => text(el) === 'check again', typed('again?!')],
+  [el => text(el) === 'edit car name', typed('name it')],
 ];
 function hoverMorphs() {
   let active: HTMLElement | null = null;
