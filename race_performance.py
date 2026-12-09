@@ -66,16 +66,19 @@ BRAKE_REACH = 150.  # Braking for a corner usually starts before its start line,
 BRAKE_GAP = 20.  # Brake releases shorter than this (in metres) count as one braking zone.
 
 
-def brake_onset(points, distance, start, apex, threshold=BRAKE, reach=BRAKE_REACH, gap=BRAKE_GAP):
-    """Where the braking for this corner began, in metres from its start line (negative means before it).
+def brake_onset(points, distance, start, apex, floor=None, threshold=BRAKE, reach=BRAKE_REACH, gap=BRAKE_GAP):
+    """Where the main braking for this turn began, in metres from its start line (negative means before it).
 
-    Looks from reach metres before the start up to the apex and takes the last braking zone there, joining
-    short releases into one zone. Returns None when the brake never reached 8% in that stretch.
+    Looks from reach metres before the start (but never past floor, the previous turn's tightest point) up to
+    the apex, joins short releases into one zone, and takes the zone with the most braking in it.
+    Returns (onset, carried): carried means the only braking was already on where the search begins, so it
+    began in the turn before and there's no onset for this turn.
     """
     low = start
-    while low > 0 and points[low - 1] is not None and distance[start] - distance[low - 1] <= reach:
+    while low > 0 and (floor is None or low - 1 > floor) and points[low - 1] is not None \
+            and distance[start] - distance[low - 1] <= reach:
         low -= 1
-    zones = []  # [onset distance, release distance]
+    zones = []  # [onset distance, release distance, amount of braking, starts at the search edge]
     for i in range(low, apex + 1):
         point = points[i]
         if point is None:
@@ -90,10 +93,17 @@ def brake_onset(points, distance, start, apex, threshold=BRAKE, reach=BRAKE_REAC
             if zones and zones[-1][1] is not None and onset - zones[-1][1] < gap:
                 zones[-1][1] = None
             else:
-                zones.append([onset, None])
+                zones.append([onset, None, 0., i == low])
         elif was and not on and zones:
             zones[-1][1] = distance[i]
-    return None if not zones else zones[-1][0] - distance[start]
+        if on and zones and i > low and points[i - 1] is not None:
+            zones[-1][2] += point['brake'] * (distance[i] - distance[i - 1])
+    if not zones:
+        return None, False
+    own = [zone for zone in zones if not zone[3]]  # A zone already on at the search edge began in the turn before.
+    if not own:
+        return None, True
+    return max(own, key=lambda zone: zone[2])[0] - distance[start], False
 
 
 def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP_REACH):
@@ -129,7 +139,7 @@ def speed_at(points, distance, where, begin=0):
     return None
 
 
-def split_measurements(track, aligned, start, end, apex=None, raw=()):
+def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None):
     segment = aligned['points'][start:end + 1]
     if not segment or any(row is None for row in segment):
         return None
@@ -146,7 +156,7 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
     suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
                      min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
     apex = end if apex is None else apex
-    brake_at = brake_onset(aligned['points'], distance, start, apex)
+    brake_at, brake_carried = brake_onset(aligned['points'], distance, start, apex, floor)
     throttle_at, flat_out = throttle_pickup(aligned['points'], distance, start, end)
     # Exit speed is your speed where you got back on the gas: the end line can fall before you stop slowing down.
     gas_speed = speed[-1] if flat_out else None if throttle_at is None else speed_at(aligned['points'], distance, throttle_at, start)
@@ -160,7 +170,7 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
     return dict(valid=valid, start=first['elapsed_seconds'], end=last['elapsed_seconds'], seconds=times[-1] - times[0],
                 entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1], gas_speed=gas_speed,
                 start_rpm=first['rpm'], end_rpm=last['rpm'], gear=Counter(point['gear'] for point in raw).most_common(1)[0][0],
-                brake_at=brake_at, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
+                brake_at=brake_at, brake_carried=brake_carried, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
                 throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),
                 steering_peak=max(abs(point['steering']) for point in raw), corrections=corrections,
                 slip_ratio=ratio, slip_angle=angle, lateral=max(abs(point['acceleration_x_mps2']) for point in raw),

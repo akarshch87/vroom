@@ -83,7 +83,7 @@ function cornerRows(current: Metrics | null | undefined, reference: Metrics | nu
   return [
     ['Speed', now?.speed_mps == null ? '—' : number(now.speed_mps * 2.236936) + ' mph',
       ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.gas_speed)].join(' · '))],
-    ['Brake', pedal(now?.brake), ...both(m => typeof m.brake_at === 'number' ? `on ${m.brake_at < -.5 ? metres(-m.brake_at) + ' before the turn' : 'at ' + metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
+    ['Brake', pedal(now?.brake), ...both(m => m.brake_carried === true ? 'carried from the turn before' : typeof m.brake_at === 'number' ? `on ${m.brake_at < -.5 ? metres(-m.brake_at) + ' before the turn' : 'at ' + metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
     ['Throttle', pedal(now?.throttle), ...both(m => typeof m.throttle_at === 'number' ? `back on at ${metres(m.throttle_at)}` : percent(m.throttle_peak))],
     ['Gear', now?.gear == null ? '—' : now.gear === 0 ? 'R' : String(now.gear), ...both(m => plain(m.gear))],
     ['RPM', now?.rpm == null ? '—' : number(now.rpm), ...both(m => `${plain(m.start_rpm)} → ${plain(m.end_rpm)}`)],

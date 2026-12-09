@@ -17,7 +17,7 @@ from telemetry import parse_packet
 
 IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
-ANALYSIS_VERSION = 7  # 7: brake onset searched before the start line; gas_speed (exit speed back on the gas).
+ANALYSIS_VERSION = 8  # 8: brake onset searched back to the previous turn's apex (main zone); gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):
@@ -110,7 +110,9 @@ class Engineer:
             corner = track['corners'][sector['corner'] - 1] if sector['corner'] else None
             low = bisect_left(time, route[a][4])
             high = bisect_right(time, route[b][4])
-            splits.append(split_measurements(track, aligned, a, b, corner['apex'] if corner else None, samples[low:high]))
+            # Braking for this turn can't start before the previous turn's tightest point.
+            floor = max((c['apex'] for c in track['corners'] if c['apex'] < a), default=None)
+            splits.append(split_measurements(track, aligned, a, b, corner['apex'] if corner else None, samples[low:high], floor))
         result = dict(key=run.key, date=run.started_at, session=run.session, config=config, elapsed=run.elapsed,
                       route=route, splits=splits, bounds=bounds, coverage=aligned['coverage'],
                       valid=aligned['valid'] and config is not None, vehicle=vehicle_stats(samples))
@@ -200,7 +202,7 @@ class Engineer:
                 return dict(status='A reference route needs an observed start and finish with enough telemetry.')
             matcher = TrackMatcher(track)
             analyses = [self.analyze(db, track, matcher, attempt) for attempt in attempts]
-        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'gas_speed', 'brake_at', 'throttle_at', 'flat_out', 'slip_ratio',
+        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'gas_speed', 'brake_at', 'brake_carried', 'throttle_at', 'flat_out', 'slip_ratio',
                 'slip_angle', 'corrections', 'collision', 'lockup', 'start')
         runs = [dict(key=run.key, number=i + 1, date=run.started_at, session=run.session, status=run.status, car=run.car,
                      elapsed=run.elapsed if run.comparable else None, start=run.start_seconds, config=analysis['config'])

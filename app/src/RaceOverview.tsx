@@ -9,7 +9,7 @@ import type { Analysis, Bend, Meter, Setup } from './RaceEngineer';
 
 const MPH = 2.236936;
 export type OverviewRow = { run: number; seconds: number; entry_speed: number; min_speed: number; exit_speed: number; gas_speed?: number | null;
-  brake_at: number | null; throttle_at: number | null; flat_out?: boolean; slip_ratio: number; slip_angle: number; corrections: number;
+  brake_at: number | null; brake_carried?: boolean; throttle_at: number | null; flat_out?: boolean; slip_ratio: number; slip_angle: number; corrections: number;
   collision: boolean; lockup: boolean; start: number };
 export type OverviewSplit = { number: number; corner: number | null; start: number; end: number; rows: OverviewRow[] };
 export type OverviewRun = { key: string; number: number; date: string; session: string; status: string; elapsed: number | null; start: number;
@@ -231,7 +231,8 @@ const fields: Field[] = [
   { label: 'Exit speed (back on gas)', unit: 'mph', read: row => row.gas_speed == null ? null : row.gas_speed * MPH,
     show: value => value == null ? 'not back on gas' : number(value) + ' mph' },
   // Braking usually starts before the turn's start line, so negative means "before the turn".
-  { label: 'Braking point', unit: 'm', read: row => row.brake_at, show: value => value == null ? 'no brake' : where(value) },
+  { label: 'Braking point', unit: 'm', read: row => row.brake_at,
+    show: (value, row) => row?.brake_carried ? 'from turn before' : value == null ? 'no brake' : where(value) },
   // Flat out counts as picking up the throttle at the very start: you never lifted.
   { label: 'Throttle pickup', unit: 'm', read: row => row.flat_out ? 0 : row.throttle_at,
     show: (value, row) => row?.flat_out ? 'flat out' : value == null ? 'not within 150 m' : where(value) },
@@ -247,7 +248,13 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
   // The middle of the runs that have this measurement. When most runs don't (no braking, say), say that instead.
   const middle = (field: Field) => {
     const rows = chosen!.split.rows, measured = rows.filter(row => field.read(row) != null);
-    if (measured.length * 2 < rows.length) return <td><span className="deep-count">{field.show(null)} in {rows.length - measured.length} of {rows.length} runs</span></td>;
+    if (measured.length * 2 < rows.length) {
+      // Most runs have no value here: say why, using the most common reason (for example "from turn before").
+      const counts = new Map<string, number>();
+      for (const row of rows) if (field.read(row) == null) { const why = field.show(null, row); counts.set(why, (counts.get(why) ?? 0) + 1); }
+      const [why, count] = [...counts].sort((a, b) => b[1] - a[1])[0];
+      return <td><span className="deep-count">{why} in {count} of {rows.length} runs</span></td>;
+    }
     const row = medianRow(measured, item => field.read(item)!);
     return <td><button type="button" onClick={() => go(row)}>{field.show(field.read(row), row)}<small>{runName(row)}</small></button></td>;
   };

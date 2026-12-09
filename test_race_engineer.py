@@ -133,17 +133,26 @@ class VehicleTests(unittest.TestCase):
 class BrakeOnsetTests(unittest.TestCase):
     distance = [i * 10. for i in range(40)]
 
-    def onset(self, brakes):
-        return brake_onset([dict(brake=b) for b in brakes], self.distance, 15, 20)
+    def onset(self, brakes, floor=None):
+        return brake_onset([dict(brake=b) for b in brakes], self.distance, 15, 20, floor)
 
     def test_braking_before_the_start_line_is_found(self):
-        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27), -109.2)
+        self.assertEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27)[1], False)
+        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27)[0], -109.2)
 
-    def test_short_release_joins_the_zone_and_earlier_braking_is_ignored(self):
-        self.assertAlmostEqual(self.onset([0] * 3 + [1] * 2 + [0] * 6 + [1] * 2 + [0] + [1] * 3 + [0] * 23), -49.2)
+    def test_short_release_joins_the_zone_and_the_main_zone_wins(self):
+        # A short tap well before, then a long zone with one short release: the long zone is the brake point.
+        self.assertAlmostEqual(self.onset([0] * 3 + [1] * 2 + [0] * 6 + [1] * 2 + [0] + [1] * 3 + [0] * 23)[0], -49.2)
+
+    def test_a_tap_mid_turn_does_not_hide_the_main_braking(self):
+        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 4 + [1] + [0] * 22)[0], -109.2)
+
+    def test_search_stops_at_the_previous_turn(self):
+        # Still braking from the turn before where the search stops: carried, no brake point of its own.
+        self.assertEqual(self.onset([1] * 14 + [0] * 26, floor=8), (None, True))
 
     def test_no_brake(self):
-        self.assertIsNone(self.onset([0] * 40))
+        self.assertEqual(self.onset([0] * 40), (None, False))
 
     def test_speed_at_reads_between_points(self):
         points = [dict(speed_mps=float(i)) for i in range(5)]

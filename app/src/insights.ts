@@ -23,7 +23,11 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
   if (ghost?.valid) {
     // Braking point.
     const brakeYou = num(you, 'brake_at'), brakeGhost = num(ghost, 'brake_at');
-    if (brakeYou != null && brakeGhost != null) {
+    // Braking that began in the turn before has no brake point here, so there's nothing fair to compare.
+    const carried = you.brake_carried === true || ghost.brake_carried === true;
+    if (carried) {
+      // Nothing to say about the brake point.
+    } else if (brakeYou != null && brakeGhost != null) {
       const diff = brakeYou - brakeGhost;
       if (Math.abs(diff) >= 8) add(`You braked ${fixed(diff)} m ${diff < 0 ? 'earlier' : 'later'} than the ghost.`, Math.abs(diff) / 8, diff < 0 ? 'bad' : 'neutral');
     } else if (brakeYou != null && brakeGhost == null) add('You braked here; the ghost didn\'t brake at all.', 2.5, 'bad');
