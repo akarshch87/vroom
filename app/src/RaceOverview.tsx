@@ -238,25 +238,33 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
   const runName = (row: OverviewRow) => 'run ' + data.runs[row.run].number;
   // How your best finish (the run All runs is built around) did here.
   const finish = chosen?.split.rows.find(row => data.runs[row.run].key === data.best);
+  // The middle of the runs that have this measurement. When most runs don't (no braking, say), say that instead.
+  const middle = (field: Field) => {
+    const rows = chosen!.split.rows, measured = rows.filter(row => field.read(row) != null);
+    if (measured.length * 2 < rows.length) return <td><span className="deep-count">{field.show(null)} in {rows.length - measured.length} of {rows.length} runs</span></td>;
+    const row = medianRow(measured, item => field.read(item)!);
+    return <td><button type="button" onClick={() => go(row)}>{field.show(field.read(row), row)}<small>{runName(row)}</small></button></td>;
+  };
   return <section className="deep-dive">
     <header><h2 className="rail-title">Deep dive</h2>
       <select aria-label="Corner or straight" value={chosen?.split.number ?? ''} onChange={event => pick(Number(event.target.value))}>
         {data.splits.map(split => <option key={split.number} value={split.number}>{splitName(split)}{split.rows.length < ENOUGH ? ' (not enough runs)' : ''}</option>)}
       </select>
-      <small className="eng-muted">Best and worst are your fastest and slowest clean runs through here. Click a value to watch it.</small>
-      <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Typical<i className="dot best" />Best run<i className="dot worst" />Worst run<i className="dot finish" />Your best finish</span>
+      <small className="eng-muted">Fastest and slowest here are your quickest and slowest clean runs through {chosen ? splitName(chosen.split) : 'this part'}, by time. Every other row shows what that same run did, so it isn't always the highest or lowest number. Middle value is the middle of all your runs for that row alone, so its run can change row to row. Click a value to watch it.</small>
+      <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Middle value<i className="dot best" />Fastest run here<i className="dot worst" />Slowest run here<i className="dot finish" />Your best finish</span>
     </header>
     {!chosen ? <p className="eng-muted">Nobody got cleanly through this part yet.</p>
       : chosen.n < ENOUGH ? <p className="eng-muted">Only {chosen.n} {chosen.n === 1 ? 'run' : 'runs'} got cleanly through {splitName(chosen.split)}. Need {ENOUGH} for a fair read.</p>
       : <table className="deep-table">
-        <thead><tr><th /><th>Your best finish</th><th>Best run</th><th>Typical</th><th>Worst run</th><th>Every run</th></tr></thead>
+        <thead><tr><th /><th>Your best finish{finish ? <small>{runName(finish)}</small> : null}</th><th>Fastest here<small>{runName(chosen.best)}</small></th>
+          <th>Middle value</th><th>Slowest here<small>{runName(chosen.worst)}</small></th><th>Every run</th></tr></thead>
         <tbody>{fields.map(field => {
           const cell = (row: OverviewRow) => <td><button type="button" onClick={() => go(row)}>{field.show(field.read(row), row)}<small>{runName(row)}</small></button></td>;
           const values = chosen.split.rows.map(field.read);
           const locks = field.label === 'Lockup';
           return <tr key={field.label}><th scope="row">{field.label}</th>{finish ? cell(finish) : <td><span className="eng-muted">—</span></td>}{cell(chosen.best)}
-            {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : cell(medianRow(chosen.split.rows, row => field.read(row) ?? Infinity))}
-            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} />}</td></tr>;
+            {locks ? <td><span className="deep-count">{chosen.lockups} of {chosen.n} runs</span></td> : middle(field)}
+            {cell(chosen.worst)}<td>{locks ? null : <Strip values={values} total={chosen.n} best={field.read(chosen.best)} worst={field.read(chosen.worst)} finish={finish ? field.read(finish) : null} unit={field.unit} />}</td></tr>;
         })}</tbody>
       </table>}
     <div className="deep-chips">{stats.map(item => item && item.split.corner != null && <button type="button" key={item.split.number}
@@ -265,8 +273,8 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
 }
 
 /** Every run at a glance, as a box and whisker: whiskers reach your lowest and highest value, the box holds the middle half
- * of your runs and the tick is the typical (middle) run. Best run green, worst red, your best finish a pink ring. */
-function Strip({ values, best, worst, finish, unit }: { values: (number | null)[]; best: number | null; worst: number | null; finish: number | null; unit: string }) {
+ * of your runs and the tick is the typical (middle) run. Fastest run through here green, slowest red, your best finish a pink ring. */
+function Strip({ values, total, best, worst, finish, unit }: { values: (number | null)[]; total: number; best: number | null; worst: number | null; finish: number | null; unit: string }) {
   const present = values.filter((v): v is number => v != null);
   if (present.length < 2) return <span className="eng-muted">—</span>;
   const low = Math.min(...present), high = Math.max(...present), span = high - low || 1;
@@ -287,5 +295,6 @@ function Strip({ values, best, worst, finish, unit }: { values: (number | null)[
       {finish != null && <circle className="finish" cx={x(finish)} cy="8" r="5" />}
     </svg>
     <small>{label(high)}</small>
+    {present.length < total && <small className="deep-of">{present.length} of {total} runs</small>}
   </span>;
 }

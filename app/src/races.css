@@ -337,3 +337,5 @@
 .ml-score dd { margin: 0; font-variant-numeric: tabular-nums; }
 .ml-score .winner { outline: 1px solid color-mix(in srgb, var(--mint) 50%, transparent); }
 .ml-score .winner dt::after { content: ' · more accurate'; color: var(--mint); }
+.deep-table thead th small { display: block; color: var(--faint); font-weight: 400; font-size: 11px; }
+.deep-strip-scale .deep-of { color: var(--faint); margin-left: 4px; }
