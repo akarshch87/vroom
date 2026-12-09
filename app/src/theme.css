@@ -261,3 +261,61 @@ button.primary[data-morph]::before { background: var(--accent); color: #fff; fon
 
 .topbar nav button, .topbar-status button, .scope-switch button, .drive-tools button, .trace-tools button { transition: opacity .2s ease, filter .2s ease, transform .2s ease; }
 .morph-covered { opacity: 0 !important; filter: blur(3px); transform: translateX(6px); pointer-events: none; }
+
+/* ---- Sweep: no typewriter or system fonts left, no grey boxes (matches the Races page) ---- */
+:root { --control: #f0ebe1; --control-hover: #ebe5d8; --quiet: #5f5a50; --faint: #80796c; }
+button, select, input, textarea { background: var(--sheet); border-color: var(--line); }
+button:hover { background: var(--control); }
+.topbar button, button.quiet, .map-tools button { border-color: transparent; }
+/* Typewriter and system fonts out: numbers in Archivo with even widths, big numbers in Fraunces */
+code, time, output, .trace-axis, .section-heading span, .video-hud span, .tach span, .gauge-rpm span,
+.trace-controls .chips button b, .trace-footer b, .trace-tools button span, .slip-caption, .slip-tile small,
+.readouts strong small, .eng-chat-head h2, .recording-hud-extra, .recording-hud-extra b, .slip-value,
+.eng-chat-head h2.vroomie-name small {
+  font-family: 'Archivo', sans-serif; font-stretch: 90%; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.tach strong, .tach b, .gauge-rpm, .mini-metrics b, .wheels strong, .stat-pills b, .garage-card b, .live-stat > strong {
+  font-family: var(--serif); font-variant-numeric: lining-nums tabular-nums; letter-spacing: -.01em; }
+/* Telemetry traces: chips like the race page's attempt chips */
+.trace-controls .chips button { background: var(--sheet); border: 1px solid var(--line); color: var(--faint); font-weight: 500; }
+.trace-controls .chips button.active:not(.slip-color) { background: var(--sheet); color: var(--ink); border-color: var(--ink); }
+.trace-controls .chips button.active:not(.slip-color) b { color: var(--ink); font-weight: 600; }
+.trace-controls .chips button b { font-size: 12px; font-weight: 500; margin-left: 4px; }
+.trace-axis, .trace-footer { color: var(--quiet); font-size: 12px; }
+.trace-footer b { font-weight: 600; color: var(--ink); }
+/* Readout under the traces: a ruled table, like the turn table on the race page */
+.recording-hud { background: var(--sheet); border: 1px solid var(--line); box-shadow: none; padding: 14px 16px; }
+.recording-hud-inputs .meter > div:first-child { font-size: 13px; }
+.recording-hud-inputs .meter span { color: var(--quiet); }
+.recording-hud-inputs .meter b, .recording-hud-inputs .meter strong { font-weight: 600; color: var(--ink); }
+.recording-hud-inputs .meter-track { background: var(--line); }
+.recording-hud-extra { gap: 0 28px; margin-top: 12px; font-size: 13px; color: var(--quiet); }
+.recording-hud-extra span { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.recording-hud-extra b { font-weight: 600; color: var(--ink); }
+.slip-caption { font: italic 600 15px/1.2 var(--serif); color: var(--ink); margin: 6px 0 2px; }
+.recording-slip { gap: 8px; }
+.slip-tile { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--rad); }
+.slip-tile small { font-size: 12px; font-weight: 500; color: var(--quiet); }
+.slip-value, .slip-tile .slip-value, .grip-card .slip-tile .slip-value { background: none; font: 600 22px/1 var(--serif); color: var(--ink); justify-self: end; }
+.slip-color, .wheels > .slip-color, .chips button.active.slip-color {
+  background-color: color-mix(in oklab, color-mix(in oklab, var(--sheet), #f1b9cf var(--slip-rise)), #d84a83 var(--slip-hot)); }
+/* Leftovers */
+.empty strong { font: italic 600 20px/1.2 var(--serif); }
+.attempt-chips { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 36px; }
+/* Race map zoom */
+.eng-zoom-layer path { vector-effect: non-scaling-stroke; }
+.eng-course.zoomed { cursor: grab; }
+.eng-course.zoomed:active { cursor: grabbing; }
+.eng-zoom-button { cursor: pointer; }
+.eng-zoom-button rect { fill: var(--sheet); stroke: var(--line); }
+.eng-zoom-button:hover rect { stroke: var(--ink); }
+.eng-zoom-button text { font: 600 16px 'Archivo', sans-serif; fill: var(--ink); pointer-events: none; }
+.eng-zoom-button:focus, .eng-badge:focus { outline: none; }
+.eng-zoom-button:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+.eng-zoom-button text.small { font-size: 12px; }
+/* Inner tiles: paper sheets with a hairline, no grey fill */
+:root { --inner: var(--sheet); --selection: var(--sheet); }
+.readouts div, .timing-row, .wheels > div:not(.slip-color) { border: 1px solid var(--line); }
+.readouts strong small { font-size: 12px; color: var(--quiet); }
+.drive-item.selected { border: 1px solid var(--line); }
+.scope-switch, .engineer .eng-toggle, .eng-toggle, .view-menu summary, .view-options summary, .timeline-key summary { background: var(--sheet); border: 1px solid var(--line); }
+.notice { background: var(--sheet); border: 1px solid var(--line); }
