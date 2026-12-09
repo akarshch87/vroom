@@ -8,49 +8,32 @@ const label = (el: HTMLElement) => (el.getAttribute('aria-label') || '').toLower
 
 const nav = (el: HTMLElement, name: string) => el.closest('.topbar nav') != null && text(el) === name;
 const rules: Rule[] = [
-  { match: el => el.classList.contains('wordmark'), lines: [
-    'beep beep.', 'the scrapbook of your driving sins.', 'est. the first time you hit a wall.', 'home. where the laps are.'] },
-  { match: el => label(el) === 'settings', lines: [
-    'the boring room.', 'warranty void if touched.', 'where the knobs live.', 'one wrong toggle and the app becomes sentient.'] },
-  { match: el => !!el.querySelector('.rec-dot'), lines: [
-    'lights, camera, understeer.', 'for the highlight reel. or the blooper reel.', 'evidence.'] },
-  { match: el => text(el) === 'start drive', lines: ['send it.', 'brake later. no, later than that.', 'mirrors are optional, apparently.', 'fuck it, we ball.'] },
-  { match: el => text(el) === 'stop drive', lines: ['park it, Schumacher.', 'and\u2026 scene.'] },
-  { match: el => text(el).startsWith('play'), lines: [
-    'roll the tape.', 'let\u2019s see what the stewards think.', 'instant regret, now in replay.'] },
-  { match: el => label(el) === 'restart replay', lines: ['from the top, maestro.', 'rewind. pretend that didn\u2019t happen.'] },
-  { match: el => label(el) === 'show favorites only', lines: ['only the bangers.', 'the fridge door of drives.'] },
+  { match: el => label(el) === 'settings', lines: ['the boring room.', 'warranty void if touched.', 'where the knobs live.',
+    'one wrong toggle and the app becomes sentient.', 'here be dropdowns.'] },
+  { match: el => label(el) === 'restart replay', lines: ['from the top, maestro.', 'rewind. pretend that didn\u2019t happen.',
+    'take two.', 'again, with feeling.'] },
+  { match: el => label(el) === 'show favorites only', lines: ['only the bangers.', 'the fridge door of drives.', 'greatest hits.', 'the good ones. allegedly.'] },
   { match: el => /delete/.test(text(el)) || el.classList.contains('danger-quiet'), lines: [
-    'witness protection for bad laps.', 'it never happened. officially.', 'into the sun with it.'] },
-  { match: el => el.classList.contains('pb-badge'), lines: ['look at you go.', 'frame this one.', 'mom\u2019s putting this on the fridge.'] },
-  { match: el => el.classList.contains('dnf'), lines: ['we don\u2019t talk about this one.', 'the wall came out of nowhere. sure.'] },
-  { match: el => el.closest('.attempt-chips') != null, lines: ['a lap. a memory.', 'pick a run, any run.'] },
-  { match: el => /zoom in|zoom into/.test(label(el)), lines: ['enhance.', 'ENHANCE.'] },
-  { match: el => /zoom out/.test(label(el)), lines: ['the big picture.', 'zoom out, philosophically.'] },
-  { match: el => /follow/.test(label(el)) || text(el) === 'follow', lines: ['keeping an eye on you.', 'clingy mode.'] },
-  { match: el => text(el) === 'whole lap', lines: ['all of it. the good and the bad.'] },
-  { match: el => label(el) === 'next corner', lines: ['onward.', 'next victim.'] },
-  { match: el => label(el) === 'previous corner', lines: ['back we go.'] },
-  { match: el => el.closest('.scope-switch') != null && text(el) === 'all runs', lines: ['the whole saga.'] },
-  { match: el => el.closest('.scope-switch') != null && text(el) === 'one run', lines: ['just the one. focus.'] },
-  { match: el => text(el) === 'panels', lines: ['interior decorating.'] },
-  { match: el => /what do the colou?rs mean/.test(text(el)), lines: ['colour theory for racers.'] },
-  { match: el => /open full drive/.test(text(el)), lines: ['the director\u2019s cut.'] },
-  { match: el => /car name|rename/.test(text(el) + label(el) + (el.title || '').toLowerCase()), lines: ['give it a name. not \u201ccar\u201d.', 'naming it makes it faster. probably.'] },
-  { match: el => /customi[sz]e/.test(text(el)), lines: ['make it yours.', 'redecorate the cockpit.'] },
-  { match: el => /add stat/.test(text(el)), lines: ['more numbers. more power.'] },
-  { match: el => /check again/.test(text(el)), lines: ['have you tried turning it off and on again?'] },
-  { match: el => nav(el, 'races'), lines: ['the hall of fame. and shame.'] },
-  { match: el => nav(el, 'live'), lines: ['real-time judgement.'] },
-  { match: el => nav(el, 'garage'), lines: ['your toys.', 'the stable.'] },
-  { match: el => nav(el, 'stats'), lines: ['numbers don\u2019t lie. sadly.'] },
-  { match: el => el.classList.contains('ghost-select'), lines: ['race your past self. they\u2019re slower. probably.'] },
-  { match: el => /export/.test(text(el)), lines: ['post it. flex responsibly.'] },
-  { match: el => text(el) === 'ask', lines: ['ask away. vroomie has opinions.'] },
+    'witness protection for bad laps.', 'it never happened. officially.', 'into the sun with it.', 'no evidence, no crime.'] },
+  { match: el => el.classList.contains('pb-badge'), lines: ['look at you go.', 'frame this one.', 'mom\u2019s putting this on the fridge.', 'certified not slow.'] },
+  { match: el => el.classList.contains('dnf'), lines: ['we don\u2019t talk about this one.', 'the wall came out of nowhere. sure.',
+    'a learning experience.', 'the barrier sends its regards.'] },
+  { match: el => el.closest('.attempt-chips') != null, lines: ['a lap. a memory.', 'pick a run, any run.', 'the archives.', 'that one was spicy.'] },
+  { match: el => /zoom in|zoom into/.test(label(el)), lines: ['enhance.', 'ENHANCE.', 'closer\u2026', 'squint mode.'] },
+  { match: el => /zoom out/.test(label(el)), lines: ['the big picture.', 'zoom out, philosophically.', 'bird\u2019s eye.', 'perspective.'] },
+  { match: el => /follow/.test(label(el)), lines: ['keeping an eye on you.', 'clingy mode.', 'right behind you.', 'stalker cam.'] },
+  { match: el => label(el) === 'next corner', lines: ['onward.', 'next victim.', 'next one\u2019s worse.', 'keep going.'] },
+  { match: el => label(el) === 'previous corner', lines: ['back we go.', 'one more look.', 'reverse gear.', 'wait, that one.'] },
+  { match: el => /what do the colou?rs mean/.test(text(el)), lines: ['colour theory for racers.', 'the legend.', 'decoder ring.', 'paint by numbers.'] },
+  { match: el => /open full drive/.test(text(el)), lines: ['the director\u2019s cut.', 'extended edition.', 'the whole tape.', 'uncut.'] },
+  { match: el => /add stat/.test(text(el)), lines: ['more numbers. more power.', 'one more gauge.', 'nerd it up.', 'feed the dashboard.'] },
+  { match: el => el.classList.contains('ghost-select'), lines: ['race your past self. they\u2019re slower. probably.',
+    'pick your rival.', 'who are we beating today?', 'the ghost of laps past.'] },
+  { match: el => el.classList.contains('drive-item'), lines: ['ah, the memories.', 'a classic.', 'this one again?', 'good times. probably.'] },
+  { match: el => el.closest('.chips') != null || el.closest('.corner-chips') != null, lines: ['pick a turn.', 'that one\u2019s tricky.', 'corner shopping.', 'eeny meeny miny turn.'] },
 ];
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const pick = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
 
 function note(): HTMLDivElement {
   let el = document.querySelector<HTMLDivElement>('.margin-note');
@@ -86,7 +69,7 @@ function marginNotes() {
       if (current !== target || !target.isConnected) return;
       if (target.title) { target.dataset.vroomTitle = target.title; target.title = ''; }
       const el = note(), box = target.getBoundingClientRect();
-      el.textContent = pick(rule.lines);
+      el.textContent = choose(rule.lines);
       el.style.left = Math.min(window.innerWidth - 260, Math.max(8, box.left + box.width / 2 - 60)) + 'px';
       el.style.top = (box.bottom + 10 > window.innerHeight - 60 ? box.top - 44 : box.bottom + 10) + 'px';
       el.style.setProperty('--tilt', (Math.random() * 4 - 2).toFixed(1) + 'deg');
@@ -113,30 +96,42 @@ const scramble = (word: string): Morph => (set, done) => {
   }, step * 28);
 };
 const typed = (word: string): Morph => frames(Array.from({ length: word.length }, (_, k) => word.slice(0, k + 1)), 45);
-const morphs: [(el: HTMLElement) => boolean, Morph][] = [
-  [el => el.classList.contains('wordmark'), frames(['beep', 'beep beep', 'beep beep!'], 110)],
-  [el => nav(el, 'races'), frames(Array.from({ length: 10 }, (_, k) => 'vr' + 'o'.repeat(k + 1) + 'm'), 34)],
-  [el => nav(el, 'live'), frames(['l', 'li', 'liv', 'live', 'live!', 'on air'], 55)],
-  [el => nav(el, 'garage'), frames(['gara', 'garaa', 'garaaa', 'garaaaahj'], 70)],
-  [el => nav(el, 'stats'), scramble('stats')],
-  [el => text(el) === 'start drive', frames(['send', 'send it'], 110)],
-  [el => text(el) === 'stop drive', frames(['brakes!', 'brakes!!'], 120)],
-  [el => text(el) === 'record video', typed('roll camera')],
-  [el => text(el) === 'stop video', typed('cut!')],
-  [el => text(el).startsWith('play replay'), typed('roll tape')],
-  [el => text(el) === 'panels', typed('decor')],
-  [el => el.closest('.scope-switch') != null && text(el) === 'all runs', typed('the saga')],
-  [el => el.closest('.scope-switch') != null && text(el) === 'one run', typed('just one')],
-  [el => text(el) === 'customize' || text(el) === 'customise', typed('pimp it')],
-  [el => text(el) === 'export', typed('flex it')],
-  [el => text(el) === 'whole lap', typed('all of it')],
-  [el => text(el) === 'follow', typed('stalk')],
-  [el => text(el) === 'favorite', typed('fave')],
-  [el => text(el) === 'edit', typed('tweak')],
-  [el => text(el) === 'ask', typed('spill')],
-  [el => text(el) === 'check again', typed('again?!')],
-  [el => text(el) === 'edit car name', typed('name it')],
+const roll = (start: string, letter: string, end: string, count = 10): Morph =>
+  frames(Array.from({ length: count }, (_, k) => start + letter.repeat(k + 1) + end), 34);
+const morphs: [(el: HTMLElement) => boolean, Morph[]][] = [
+  [el => el.classList.contains('wordmark'), [frames(['beep', 'beep beep', 'beep beep!'], 110), frames(['meep', 'meep meep!'], 130),
+    frames(['honk', 'honk honk'], 130), typed('vroom vroom'), roll('ny', 'o', 'm', 6)]],
+  [el => nav(el, 'races'), [roll('vr', 'o', 'm'), roll('skr', 'r', 't', 8), roll('ny', 'o', 'm', 8), typed('zoom zoom'), roll('w', 'e', 'e!', 8)]],
+  [el => nav(el, 'live'), [typed('on air'), typed('live!!'), typed('rolling'), typed('watching'), scramble('live')]],
+  [el => nav(el, 'garage'), [roll('gar', 'a', 'hj', 5), typed('the stable'), typed('toy box'), typed('car hoard'), typed('man cave')]],
+  [el => nav(el, 'stats'), [scramble('stats'), scramble('numbers'), typed('receipts'), typed('the math'), scramble('data!')]],
+  [el => text(el) === 'start drive', [typed('send it'), typed('floor it'), typed('lets go'), typed('full send'), typed('gas gas gas')]],
+  [el => text(el) === 'stop drive', [typed('brakes!'), typed('pit in'), typed('box box'), typed('park it')]],
+  [el => text(el) === 'record video', [typed('roll camera'), typed('action!'), typed('clip it'), typed('film me')]],
+  [el => text(el) === 'stop video', [typed('cut!'), typed('thats a wrap'), typed('end scene'), typed('cut cut')]],
+  [el => text(el).startsWith('play replay'), [typed('roll tape'), typed('watch it'), typed('again!'), typed('replay me')]],
+  [el => text(el) === 'panels', [typed('decor'), typed('layout'), typed('rearrange'), typed('feng shui')]],
+  [el => el.closest('.scope-switch') != null && text(el) === 'all runs', [typed('the saga'), typed('everything'), typed('all of em'), typed('the lot')]],
+  [el => el.closest('.scope-switch') != null && text(el) === 'one run', [typed('just one'), typed('this one'), typed('solo'), typed('focus')]],
+  [el => text(el) === 'customize' || text(el) === 'customise', [typed('pimp it'), typed('remix'), typed('tune it'), typed('make it yours')]],
+  [el => text(el) === 'export', [typed('flex it'), typed('post it'), typed('share it'), typed('send it out')]],
+  [el => text(el) === 'whole lap', [typed('all of it'), typed('the lot'), typed('full lap'), typed('everything')]],
+  [el => text(el) === 'follow', [typed('stalk'), typed('chase'), typed('tail it'), typed('track')]],
+  [el => text(el) === 'favorite', [typed('fave'), typed('love it'), typed('banger'), typed('keeper')]],
+  [el => text(el) === 'edit', [typed('tweak'), typed('fix it'), typed('rename'), typed('fiddle')]],
+  [el => text(el) === 'ask', [typed('spill'), typed('tell me'), typed('go on'), typed('dish')]],
+  [el => text(el) === 'check again', [typed('again?!'), typed('retry'), typed('once more'), typed('poke it')]],
+  [el => text(el) === 'edit car name', [typed('name it'), typed('christen'), typed('baptise'), typed('call it')]],
 ];
+// A different version each hover, never the same one twice in a row.
+const lastPick = new WeakMap<object, number>();
+function choose<T>(list: T[]): T {
+  const before = lastPick.get(list) ?? -1;
+  let index = Math.floor(Math.random() * (list.length - (before >= 0 ? 1 : 0)));
+  if (before >= 0 && index >= before) index++;
+  lastPick.set(list, index);
+  return list[index];
+}
 function hoverMorphs() {
   let active: HTMLElement | null = null;
   const stop = () => { if (active) { delete active.dataset.morph; delete active.dataset.morphing; } active = null; };
@@ -149,8 +144,9 @@ function hoverMorphs() {
     if (!found) return;
     active = target; target.dataset.morphing = '1';
     const mine = target;
-    if (reduced()) { found[1](text => { mine.dataset.morph = text; }, () => false); return; }
-    found[1](text => { if (active === mine) mine.dataset.morph = text; }, () => active !== mine);
+    const morph = choose(found[1]);
+    if (reduced()) { morph(text => { mine.dataset.morph = text; }, () => false); return; }
+    morph(text => { if (active === mine) mine.dataset.morph = text; }, () => active !== mine);
   });
   window.addEventListener('blur', stop);
 }
