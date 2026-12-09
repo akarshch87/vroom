@@ -136,3 +136,91 @@ html.drift-mode .page-header h1, html.drift-mode .race-head h1 { color: var(--ac
 .live-stat > span, .live-stat small, .settings-row b, label > b { font-family: var(--serif); }
 h1, h2, h3, h4, legend, summary { font-family: var(--serif); }
 code, time, output { font-family: var(--serif); font-weight: 600; font-size: 13px; }
+
+/* ---------- Colours on cream ----------
+   The old look used cool greys (#e2ded7, #e9e6e1, #d3cdc2...). On cream they read as dirty grey blocks,
+   so every surface is moved onto the warm paper family. Pink is only for the main action, "you" and "now";
+   green for gains, red for losses, a dark amber for notes. */
+:root { --mint: #0f9a57; --amber: #9a5b06; --selection-border: var(--rule); --control-ink: var(--ink); }
+.gain { color: var(--mint); }
+.loss, .warning { color: #d33b3b; }
+button.primary { color: #fff; }
+.notice { background: var(--sheet); border: 1px solid var(--line); color: var(--ink); }
+dialog { box-shadow: 0 24px 60px #2a221433; }
+.empty strong { color: var(--ink); }
+
+/* Notes in amber, dark enough to read on paper */
+.engineer .eng-notice, .analysis .eng-notice { color: var(--amber); }
+.moment-markers > button.moment-pin::after, .key-diamond { background: var(--amber); }
+.moment-group summary, .key-count { background: var(--amber); color: #fff; font-family: 'Archivo', sans-serif; }
+.gameplay-panel button.gameplay-panel-grip { background: var(--control); color: var(--ink); }
+.gameplay-panel button.gameplay-panel-size { background: var(--rule); }
+.slip-value { background: #faf8f3cc; }
+.drive-moments button svg { color: var(--amber); }
+.eng-course-reference.synthetic { stroke: #b36b00; }
+.eng-ghost-ideal { fill: #b36b00; }
+
+/* Segmented controls and toggles: ink when chosen, paper text */
+.scope-switch, .engineer .eng-toggle, .eng-toggle { background: var(--control); border: 1px solid var(--line); }
+.scope-switch button[aria-pressed=true], .engineer .eng-toggle button[aria-pressed=true], .eng-toggle button[aria-pressed=true],
+.trace-tools button.active, .chips button.active:not(.slip-color) { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.trace-tools button.active span, .chips button.active:not(.slip-color) b { color: var(--paper); }
+.scope-switch button[aria-pressed=true]:hover, .eng-toggle button[aria-pressed=true]:hover { background: #2c2820; color: var(--paper); }
+.attempt-chips button { background: var(--sheet); border: 1px solid var(--line); }
+.attempt-chips button:hover { background: var(--control); }
+.attempt-chips button[aria-pressed=true], .pb-badge { background: var(--accent); border-color: var(--accent); color: #fff !important; }
+.attempt-chips button[aria-pressed=true] small { color: #ffe3ef; }
+.deep-chips button { background: var(--sheet); }
+.map-key-toggle { background: var(--sheet); border-color: var(--rule); color: var(--ink); }
+
+/* Race analysis panel on paper */
+.engineer { background: var(--sheet); border: 1px solid var(--line); color: var(--ink); }
+.engineer .eng-map, .engineer .eng-course, .eng-map, .eng-course { background: var(--paper); }
+.engineer .eng-chart svg, .eng-chart svg { background: var(--paper); border-color: var(--line); }
+.eng-chart svg line { stroke: var(--line); }
+.engineer .eng-course-bed, .eng-course-bed { stroke: #2b2721cc; }
+.eng-summary div { background: var(--sheet); }
+.eng-map-foot { border-top-color: var(--line); }
+.engineer .eng-suggestions button, .engineer .eng-action, .eng-action, .eng-suggestions button { background: var(--sheet); border: 1px solid var(--rule); color: var(--ink); }
+.engineer .eng-suggestions button:hover, .engineer .eng-action:hover:not(:disabled) { background: var(--control); }
+.eng-select select, .eng-question input, .eng-chat form input { background: var(--sheet); border: 1px solid var(--rule); color: var(--ink); }
+.engineer .eng-asked, .eng-asked { background: var(--control); color: var(--ink); }
+.engineer .eng-class-pi, .eng-class-pi { background: var(--control); color: var(--ink) !important; }
+.eng-marker circle { fill: var(--sheet); }
+.eng-active-dot, .eng-ghost-dot, .eng-ghost-ideal { stroke: var(--paper); }
+.eng-lane .eng-zero { stroke: var(--rule); }
+
+/* Map turn badges: paper cards with an ink edge */
+.eng-badge rect { fill: var(--sheet); stroke: #16140f55; }
+.eng-badge:hover rect { stroke: var(--ink); }
+.eng-badge .eng-badge-turn { fill: var(--ink); font-family: var(--serif); }
+.eng-badge .eng-badge-delta { fill: var(--quiet); font-family: var(--serif); }
+.eng-badge.selected rect { fill: var(--ink); stroke: var(--ink); }
+.eng-badge.selected .eng-badge-turn { fill: var(--paper); }
+.eng-badge.selected.gain .eng-badge-delta { fill: #4fd08f; }
+.eng-badge.selected.loss .eng-badge-delta { fill: #ff8a8a; }
+.eng-badge-lead line { stroke: var(--quiet); }
+.eng-badge-lead circle { fill: var(--ink); stroke: var(--paper); }
+.eng-ghost-tag { stroke: var(--paper); font-family: var(--serif); }
+
+/* Deep dive box plots */
+.deep-strip rect.box, .deep-key i.box { fill: #e6dcc6; background: #e6dcc6; stroke: #a8996f; border-color: #a8996f; }
+
+/* Races list: everything in the row set like a magazine table */
+.race-row { color: var(--ink); }
+.race-row > span[role=cell]:nth-child(n+3) { font-family: var(--serif); font-size: 15px; }
+.race-row > span[role=cell]:nth-child(3), .race-row > span[role=cell]:nth-child(6) { color: var(--quiet); font-style: italic; }
+.race-row > span[role=cell]:nth-child(4) { font-weight: 600; font-size: 17px; }
+.race-trend polyline { stroke-width: 2; stroke: var(--quiet); }
+.race-trend circle { fill: var(--quiet); }
+.race-trend.faster polyline { stroke: var(--mint); }
+.race-trend.faster circle { fill: var(--mint); }
+.race-trend.slower polyline { stroke: #d33b3b; }
+.race-trend.slower circle { fill: #d33b3b; }
+.race-trend-cell small { font: 600 14px var(--serif); }
+.race-history-panel.card { background: none; border: 0; border-top: 2px solid var(--ink); border-radius: 0; padding: 14px 0 0; }
+.race-history-panel > summary { font: italic 600 20px/1.2 var(--serif); }
+.history-rows > div { padding: 8px 0; }
+
+/* Telemetry odds and ends still on the old grey */
+.slip-tile small, .slip-caption { color: var(--ink); }
