@@ -193,8 +193,10 @@ dialog { box-shadow: 0 24px 60px #2a221433; }
 /* Map turn badges: paper cards with an ink edge */
 .eng-badge rect { fill: var(--sheet); stroke: #16140f55; }
 .eng-badge:hover rect { stroke: var(--ink); }
-.eng-badge .eng-badge-turn { fill: var(--ink); font-family: var(--serif); }
-.eng-badge .eng-badge-delta { fill: var(--quiet); font-family: var(--serif); }
+/* Badge text is placed for a narrow face: keep it condensed so "T10" and "+0.06" never collide */
+.eng-badge .eng-badge-turn, .eng-badge .eng-badge-delta { font: 700 12px 'Archivo', sans-serif; font-stretch: 72%; }
+.eng-badge .eng-badge-turn { fill: var(--ink); }
+.eng-badge .eng-badge-delta { fill: var(--quiet); }
 .eng-badge.selected rect { fill: var(--ink); stroke: var(--ink); }
 .eng-badge.selected .eng-badge-turn { fill: var(--paper); }
 .eng-badge.selected.gain .eng-badge-delta { fill: #4fd08f; }
@@ -224,6 +226,25 @@ dialog { box-shadow: 0 24px 60px #2a221433; }
 
 /* Telemetry odds and ends still on the old grey */
 .slip-tile small, .slip-caption { color: var(--ink); }
+:root { --inner: #f1ece1; --faint: #857e70; }
+.interactive-trace .trace-scope { background-color: var(--paper); border-color: var(--line);
+  background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px), linear-gradient(0deg, var(--line) 1px, transparent 1px); }
+.scope { background: repeating-linear-gradient(0deg, var(--paper) 0 26px, var(--line) 26px 27px); }
+.recording-hud { background: #faf8f3f0; border-color: var(--line); box-shadow: 0 2px 12px #2a22140f; }
+.recording-tools, .recording-full-transport, .recording-status { background: #faf8f3f0; border-color: var(--rule); }
+.recording-tools button:hover { background: var(--control); }
+.gameplay-panel, .replay-layout-options, .moment-options { background: #faf8f3f5; border-color: var(--rule); box-shadow: 0 8px 22px #2a22141f; }
+.replay-layout-menu summary, .timeline-key dl { background: var(--sheet); border-color: var(--rule); }
+.slip-color, .wheels > .slip-color, .chips button.active.slip-color {
+  background: #ece5d6; background-color: color-mix(in oklab, color-mix(in oklab, #ece5d6, #e7a9c4 var(--slip-rise)), #c42a6a var(--slip-hot)); }
+.timeline input { background: linear-gradient(90deg, var(--accent) var(--progress), var(--rule) var(--progress)); }
+.shift-strip i { background: var(--rule); }
+.volume { background: #faf8f3e0; }
+/* Route map: lighter backdrop, and legends on a real paper chip (the old "var(--paper)e0" was invalid CSS, so they had no background) */
+.map-image { filter: brightness(.97) saturate(.7) sepia(.08); }
+.route-map { background-color: var(--paper); }
+.map-tools button, .map-legend, .map-ghost-legend { background: #f4f1eae8; color: var(--ink); }
+.map-credit { background: #f4f1eae8; }
 
 /* Hover word animations (personality.ts sets data-morph) */
 button[data-morph] { color: transparent !important; position: relative; }
