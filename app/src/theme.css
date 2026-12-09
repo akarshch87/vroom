@@ -312,3 +312,6 @@ code, time, output, .trace-axis, .section-heading span, .video-hud span, .tach s
 /* Inner tiles: paper sheets with a hairline, no grey fill */
 :root { --inner: var(--sheet); }
 .readouts strong small { font-size: 12px; color: var(--quiet); }
+/* Tire slip: wheel name and number together, left-aligned in their own box */
+.slip-tile { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+.slip-value, .slip-tile .slip-value, .grip-card .slip-tile .slip-value { justify-self: start; align-self: flex-start; }

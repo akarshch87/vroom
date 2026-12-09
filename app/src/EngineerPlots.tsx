@@ -250,10 +250,10 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
     <g className="eng-zoom-tools" onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
       {([['+', () => zoomBy(1.5)], ['−', () => zoomBy(1 / 1.5)], ...(zoom.k > 1 ? [['reset', () => setZoom({ k: 1, x: 0, y: 0 })]] : [])] as [string, () => void][]).map(([text, act], i) =>
         <g key={text} role="button" tabIndex={0} aria-label={text === '+' ? 'Zoom in' : text === '−' ? 'Zoom out' : 'Reset zoom'} className="eng-zoom-button"
-          transform={`translate(${width - 40} ${height - 44 - i * 36})`} onClick={act}
+          transform={`translate(${width - 46} ${height - 48 - i * 40})`} onClick={act}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); act(); } }}>
-          <rect x={text === 'reset' ? -18 : 0} width={text === 'reset' ? 50 : 32} height="30" rx="15" />
-          <text x={text === 'reset' ? 7 : 16} y="20" textAnchor="middle" className={text === 'reset' ? 'small' : undefined}>{text}</text></g>)}
+          <rect x={text === 'reset' ? -18 : 0} width={text === 'reset' ? 54 : 36} height="34" rx="17" />
+          <text x={text === 'reset' ? 9 : 18} y="22" textAnchor="middle" className={text === 'reset' ? 'small' : undefined}>{text}</text></g>)}
     </g>
   </svg>;
 }
