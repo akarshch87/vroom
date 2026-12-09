@@ -17,7 +17,7 @@ from telemetry import parse_packet
 
 IDEAL = 'ideal'  # reference key for your best section of every part of the track, joined into one lap
 SLOWER_BY = .08  # seconds over the model's estimate before a corner counts as slower than expected
-ANALYSIS_VERSION = 6  # 6: throttle pickup measured from the lift, past the corner's end if needed.
+ANALYSIS_VERSION = 7  # 7: brake onset searched before the start line; gas_speed (exit speed back on the gas).
 
 
 def signature(*parts):
@@ -200,7 +200,7 @@ class Engineer:
                 return dict(status='A reference route needs an observed start and finish with enough telemetry.')
             matcher = TrackMatcher(track)
             analyses = [self.analyze(db, track, matcher, attempt) for attempt in attempts]
-        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'brake_at', 'throttle_at', 'flat_out', 'slip_ratio',
+        keep = ('seconds', 'entry_speed', 'min_speed', 'exit_speed', 'gas_speed', 'brake_at', 'throttle_at', 'flat_out', 'slip_ratio',
                 'slip_angle', 'corrections', 'collision', 'lockup', 'start')
         runs = [dict(key=run.key, number=i + 1, date=run.started_at, session=run.session, status=run.status, car=run.car,
                      elapsed=run.elapsed if run.comparable else None, start=run.start_seconds, config=analysis['config'])

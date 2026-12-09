@@ -8,7 +8,7 @@ import { oops, praise, word } from './words';
 import type { Analysis, Bend, Meter, Setup } from './RaceEngineer';
 
 const MPH = 2.236936;
-export type OverviewRow = { run: number; seconds: number; entry_speed: number; min_speed: number; exit_speed: number;
+export type OverviewRow = { run: number; seconds: number; entry_speed: number; min_speed: number; exit_speed: number; gas_speed?: number | null;
   brake_at: number | null; throttle_at: number | null; flat_out?: boolean; slip_ratio: number; slip_angle: number; corrections: number;
   collision: boolean; lockup: boolean; start: number };
 export type OverviewSplit = { number: number; corner: number | null; start: number; end: number; rows: OverviewRow[] };
@@ -219,16 +219,22 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
   </div>;
 }
 
+/** A distance from the turn's start line, in words. */
+const where = (value: number) => Math.round(value) < 0 ? number(-value) + ' m before' : number(value) + ' m in';
+
 type Field = { label: string; unit: string; read: (row: OverviewRow) => number | null; show: (value: number | null, row?: OverviewRow) => string };
 const fields: Field[] = [
   { label: 'Time', unit: 's', read: row => row.seconds, show: value => value == null ? '—' : value.toFixed(2) + ' s' },
   { label: 'Entry speed', unit: 'mph', read: row => row.entry_speed * MPH, show: value => value == null ? '—' : number(value) + ' mph' },
   { label: 'Slowest speed', unit: 'mph', read: row => row.min_speed * MPH, show: value => value == null ? '—' : number(value) + ' mph' },
-  { label: 'Exit speed', unit: 'mph', read: row => row.exit_speed * MPH, show: value => value == null ? '—' : number(value) + ' mph' },
-  { label: 'Braking point', unit: 'm', read: row => row.brake_at, show: value => value == null ? 'no brake' : number(value) + ' m in' },
+  // Exit speed is taken where you got back on the gas: the turn's end line can come before you finish slowing down.
+  { label: 'Exit speed (back on gas)', unit: 'mph', read: row => row.gas_speed == null ? null : row.gas_speed * MPH,
+    show: value => value == null ? 'not back on gas' : number(value) + ' mph' },
+  // Braking usually starts before the turn's start line, so negative means "before the turn".
+  { label: 'Braking point', unit: 'm', read: row => row.brake_at, show: value => value == null ? 'no brake' : where(value) },
   // Flat out counts as picking up the throttle at the very start: you never lifted.
   { label: 'Throttle pickup', unit: 'm', read: row => row.flat_out ? 0 : row.throttle_at,
-    show: (value, row) => row?.flat_out ? 'flat out' : value == null ? 'not within 150 m' : number(value) + ' m in' },
+    show: (value, row) => row?.flat_out ? 'flat out' : value == null ? 'not within 150 m' : where(value) },
   { label: 'Tire slip (peak)', unit: '', read: row => row.slip_ratio, show: value => value == null ? '—' : value.toFixed(2) },
   { label: 'Lockup', unit: '', read: row => row.lockup ? 1 : 0, show: value => value ? 'yes' : 'no' },
 ];

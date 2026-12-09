@@ -41,8 +41,8 @@ const gap = (value: number | null) => <strong className={value == null || Math.a
   {value == null ? '—' : delta(value)}</strong>;
 const seconds = (value: number) => `${number(value, 2)} s`;
 const groups: [string, string, string?][] = [
-  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Exit speed', 'mph'],
-  ['brake_at', 'Brake onset from entry', 'm'], ['brake_duration', 'Braking duration', 's'], ['brake_peak', 'Peak brake', '%'],
+  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Speed at end line', 'mph'], ['gas_speed', 'Exit speed (back on gas)', 'mph'],
+  ['brake_at', 'Brake onset from entry (− = before)', 'm'], ['brake_duration', 'Braking duration', 's'], ['brake_peak', 'Peak brake', '%'],
   ['throttle_at', 'Throttle pickup from entry', 'm'], ['throttle_peak', 'Peak throttle', '%'], ['gear', 'Most used gear'],
   ['start_rpm', 'Entry RPM'], ['end_rpm', 'Exit RPM'], ['steering_peak', 'Peak steering', '%'], ['corrections', 'Steering reversals'],
   ['slip_ratio', 'Peak slip ratio'], ['slip_angle', 'Peak slip angle'], ['lateral', 'Peak lateral acceleration', 'm/s²'],
@@ -82,8 +82,8 @@ function cornerRows(current: Metrics | null | undefined, reference: Metrics | nu
   const both = (read: (m: Metrics) => string) => [current ? read(current) : '—', reference ? read(reference) : '—'];
   return [
     ['Speed', now?.speed_mps == null ? '—' : number(now.speed_mps * 2.236936) + ' mph',
-      ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.exit_speed)].join(' · '))],
-    ['Brake', pedal(now?.brake), ...both(m => typeof m.brake_at === 'number' ? `on at ${metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
+      ...both(m => [mph(m.entry_speed), mph(m.min_speed), mph(m.gas_speed)].join(' · '))],
+    ['Brake', pedal(now?.brake), ...both(m => typeof m.brake_at === 'number' ? `on ${m.brake_at < -.5 ? metres(-m.brake_at) + ' before the turn' : 'at ' + metres(m.brake_at)} · ${percent(m.brake_peak)}` : 'none')],
     ['Throttle', pedal(now?.throttle), ...both(m => typeof m.throttle_at === 'number' ? `back on at ${metres(m.throttle_at)}` : percent(m.throttle_peak))],
     ['Gear', now?.gear == null ? '—' : now.gear === 0 ? 'R' : String(now.gear), ...both(m => plain(m.gear))],
     ['RPM', now?.rpm == null ? '—' : number(now.rpm), ...both(m => `${plain(m.start_rpm)} → ${plain(m.end_rpm)}`)],
@@ -355,7 +355,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
           <tbody>{cornerRows(split.current, split.reference, now).map(([label, current, you, ghost]) =>
             <tr key={label}><th scope="row">{label}</th><td className="now">{current}</td><td>{you}</td><td>{compared ? ghost : ''}</td></tr>)}</tbody>
         </table> : <p className="eng-muted">No reliable telemetry for this corner.</p>}
-        {split?.current && <small className="corner-caption"><b>Speed = entry · slowest · exit, in mph</b></small>}
+        {split?.current && <small className="corner-caption"><b>Speed = entry · slowest · exit (back on gas), in mph</b></small>}
         {split?.current && <details className="corner-all"><summary>All measurements (for nerds)</summary>
           <table className="eng-table"><thead><tr><th>Measurement</th><th>You</th><th>{bestMode ? 'Your best' : stitched ? 'Best lap' : 'Ghost'}</th></tr></thead>
             <tbody>{groups.map(([key, label, unit]) => <tr key={key}><th scope="row">{label}</th><td>{measurement(split.current?.[key], unit)}</td>

@@ -11,7 +11,7 @@ from race_engineer import Engineer, answer, unknown_groups
 from race_geometry import geometry, TrackMatcher
 from race_history import build_run, packet_spot
 from race_models import chronology, train
-from race_performance import PACKET_FIELDS, locked, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
+from race_performance import PACKET_FIELDS, brake_onset, locked, speed_at, split_measurements, stitched, theoretical, timing_rows, turn_progress, vehicle_stats
 
 
 def line(x, z, stop_x, stop_z, count=50):
@@ -128,6 +128,26 @@ class VehicleTests(unittest.TestCase):
         self.assertEqual((detail['peak_power'], detail['peak_torque'], detail['peak_boost']), (320_000, 390, 15))
         self.assertEqual((detail['drivetrain'], detail['cylinders'], detail['redline'], detail['peak_rpm']), (2, 6, 8000, 7480))
         self.assertIsNone(vehicle_stats([]))
+
+
+class BrakeOnsetTests(unittest.TestCase):
+    distance = [i * 10. for i in range(40)]
+
+    def onset(self, brakes):
+        return brake_onset([dict(brake=b) for b in brakes], self.distance, 15, 20)
+
+    def test_braking_before_the_start_line_is_found(self):
+        self.assertAlmostEqual(self.onset([0] * 5 + [1] * 8 + [0] * 27), -109.2)
+
+    def test_short_release_joins_the_zone_and_earlier_braking_is_ignored(self):
+        self.assertAlmostEqual(self.onset([0] * 3 + [1] * 2 + [0] * 6 + [1] * 2 + [0] + [1] * 3 + [0] * 23), -49.2)
+
+    def test_no_brake(self):
+        self.assertIsNone(self.onset([0] * 40))
+
+    def test_speed_at_reads_between_points(self):
+        points = [dict(speed_mps=float(i)) for i in range(5)]
+        self.assertAlmostEqual(speed_at(points, [0., 10., 20., 30., 40.], 25.), 2.5)
 
 
 class TheoryTests(unittest.TestCase):

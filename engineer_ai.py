@@ -88,7 +88,8 @@ def _label_pattern(label):
 METRICS = (
     # key, label, unit, multiplier
     ('entry_speed', 'entry speed', 'mph', MPH), ('min_speed', 'minimum speed', 'mph', MPH),
-    ('exit_speed', 'exit speed', 'mph', MPH), ('brake_at', 'brake onset after split start', 'm', 1),
+    ('exit_speed', 'speed at the split end line', 'mph', MPH), ('gas_speed', 'exit speed', 'mph', MPH),
+    ('brake_at', 'brake onset from split start (negative = before the start line)', 'm', 1),
     ('brake_duration', 'time on brakes', 's', 1), ('brake_peak', 'peak brake', '%', 100),
     ('throttle_at', 'throttle pickup (75%) after split start', 'm', 1), ('throttle_peak', 'peak throttle', '%', 100),
     ('gear', 'most used gear', '', 1), ('start_rpm', 'entry rpm', 'rpm', 1), ('end_rpm', 'exit rpm', 'rpm', 1),

@@ -48,7 +48,7 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
       if (Math.abs(diff) >= 3) add(phrase(diff > 0, fixed(diff)), Math.abs(diff) / scale, diff > 0 ? 'good' : 'bad');
     };
     speedLine('min_speed', (more, mph) => `You carried ${mph} mph ${more ? 'more' : 'less'} speed through the slowest point.`, 3);
-    speedLine('exit_speed', (more, mph) => `You came out of the corner ${mph} mph ${more ? 'faster' : 'slower'}.`, 3);
+    speedLine('gas_speed', (more, mph) => `You were back on the gas ${mph} mph ${more ? 'faster' : 'slower'}.`, 3);
     speedLine('entry_speed', (more, mph) => `You arrived ${mph} mph ${more ? 'faster' : 'slower'}.`, 5);
 
     // Grip: tire slip ratio (spin or lock) and slip angle (sliding sideways).
@@ -70,9 +70,9 @@ export function cornerObservations(you: Metrics | null | undefined, ghost: Metri
       add(`Your line was about ${fixed(lineYou - lineGhost, 1)} m further from the usual path.`, 1, 'neutral');
   } else {
     // No ghost: describe the corner on its own.
-    const entry = num(you, 'entry_speed'), low = num(you, 'min_speed'), exit = num(you, 'exit_speed');
+    const entry = num(you, 'entry_speed'), low = num(you, 'min_speed'), exit = num(you, 'gas_speed');
     if (entry != null && low != null && exit != null)
-      add(`In at ${fixed(entry * MPH)} mph, down to ${fixed(low * MPH)}, out at ${fixed(exit * MPH)} mph.`, 1, 'neutral');
+      add(`In at ${fixed(entry * MPH)} mph, down to ${fixed(low * MPH)}, back on the gas at ${fixed(exit * MPH)} mph.`, 1, 'neutral');
     const slip = num(you, 'slip_ratio');
     if (slip != null && slip >= 1) add(`Tire slip peaked at ${slip.toFixed(2)}, so a wheel probably locked or spun.`, 1, 'bad');
   }

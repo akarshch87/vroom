@@ -61,6 +61,39 @@ def locked(raw, threshold=-2., hold=.2):
 
 PICKUP = .75
 PICKUP_REACH = 150.
+BRAKE = .08
+BRAKE_REACH = 150.  # Braking for a corner usually starts before its start line, so look this far back.
+BRAKE_GAP = 20.  # Brake releases shorter than this (in metres) count as one braking zone.
+
+
+def brake_onset(points, distance, start, apex, threshold=BRAKE, reach=BRAKE_REACH, gap=BRAKE_GAP):
+    """Where the braking for this corner began, in metres from its start line (negative means before it).
+
+    Looks from reach metres before the start up to the apex and takes the last braking zone there, joining
+    short releases into one zone. Returns None when the brake never reached 8% in that stretch.
+    """
+    low = start
+    while low > 0 and points[low - 1] is not None and distance[start] - distance[low - 1] <= reach:
+        low -= 1
+    zones = []  # [onset distance, release distance]
+    for i in range(low, apex + 1):
+        point = points[i]
+        if point is None:
+            continue
+        on = point['brake'] >= threshold
+        previous = points[i - 1] if i > low else None
+        was = previous is not None and previous['brake'] >= threshold
+        if on and not was:
+            onset = distance[i]
+            if previous is not None and previous['brake'] < threshold:
+                onset = distance[i - 1] + (distance[i] - distance[i - 1]) * (threshold - previous['brake']) / (point['brake'] - previous['brake'])
+            if zones and zones[-1][1] is not None and onset - zones[-1][1] < gap:
+                zones[-1][1] = None
+            else:
+                zones.append([onset, None])
+        elif was and not on and zones:
+            zones[-1][1] = distance[i]
+    return None if not zones else zones[-1][0] - distance[start]
 
 
 def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP_REACH):
@@ -86,6 +119,16 @@ def throttle_pickup(points, distance, start, end, threshold=PICKUP, reach=PICKUP
     return None, False
 
 
+def speed_at(points, distance, where, begin=0):
+    """Speed at a track distance, read between the two recorded points around it."""
+    for i in range(begin, len(points) - 1):
+        left, right = points[i], points[i + 1]
+        if left is not None and right is not None and distance[i] <= where <= distance[i + 1]:
+            share = 0. if distance[i + 1] == distance[i] else (where - distance[i]) / (distance[i + 1] - distance[i])
+            return left['speed_mps'] + (right['speed_mps'] - left['speed_mps']) * share
+    return None
+
+
 def split_measurements(track, aligned, start, end, apex=None, raw=()):
     segment = aligned['points'][start:end + 1]
     if not segment or any(row is None for row in segment):
@@ -102,12 +145,11 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
     angle = max(abs(point[f'tire_slip_angle_{wheel}']) for point in raw for wheel in WHEELS)
     suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
                      min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
-    brake_at = None
     apex = end if apex is None else apex
-    for i, (left, right) in enumerate(pairwise(points), start + 1):
-        if left['brake'] < .08 <= right['brake'] and i <= apex and brake_at is None:
-            brake_at = distance[i - 1] + (distance[i] - distance[i - 1]) * (.08 - left['brake']) / (right['brake'] - left['brake']) - a
+    brake_at = brake_onset(aligned['points'], distance, start, apex)
     throttle_at, flat_out = throttle_pickup(aligned['points'], distance, start, end)
+    # Exit speed is your speed where you got back on the gas: the end line can fall before you stop slowing down.
+    gas_speed = speed[-1] if flat_out else None if throttle_at is None else speed_at(aligned['points'], distance, throttle_at, start)
     throttle_at = None if throttle_at is None else throttle_at - a
     braking = sum(max(0., right['clock'] - left['clock']) for left, right in pairwise(raw)
                   if (left['brake'] + right['brake']) / 2 >= .08)
@@ -116,7 +158,7 @@ def split_measurements(track, aligned, start, end, apex=None, raw=()):
                       and min(abs(b['steering'] - a['steering']), abs(c['steering'] - b['steering'])) >= .10)
     first, last = points[0], points[-1]
     return dict(valid=valid, start=first['elapsed_seconds'], end=last['elapsed_seconds'], seconds=times[-1] - times[0],
-                entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1],
+                entry_speed=speed[0], min_speed=min(point['speed_mps'] for point in raw), exit_speed=speed[-1], gas_speed=gas_speed,
                 start_rpm=first['rpm'], end_rpm=last['rpm'], gear=Counter(point['gear'] for point in raw).most_common(1)[0][0],
                 brake_at=brake_at, brake_duration=braking, brake_peak=max(point['brake'] for point in raw),
                 throttle_at=throttle_at, flat_out=flat_out, throttle_peak=max(point['throttle'] for point in raw),

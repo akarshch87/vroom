@@ -106,7 +106,7 @@ class AssistantTests(unittest.TestCase):
         self.assertIn('error', tools.call('corner_detail', dict(turn=99)))
         self.assertIn('error', tools.call('delete_everything', {}))
         detail = tools.call('corner_detail', dict(turn=1))
-        self.assertTrue(detail['attempt']['exit speed'].endswith('mph'))
+        self.assertTrue(detail['attempt']['speed at the split end line'].endswith('mph'))
 
     def test_grounded_answer_with_replay_links(self):
         delta = round(self.row['delta'], 2)
