@@ -52,6 +52,7 @@ Rules:
 - S and T labels are different places: S14 is a straight, T14 is a turn. Stay on exactly the label the driver named.
 - A clue's difference_vs_reference is how much it differs, not the value itself: write "40.54 mph lower minimum speed", never "a lower minimum speed of 40.54 mph".
 - Never write tool field names such as delta_s or attempt_s. Say it in words, for example "you lost 0.33 s".
+- For "what went wrong" or "why" questions, don't list every measurement. Lead with the two or three biggest differences and say what they mean for the time, for example "you came in 5 mph slower and slid more, so you scrubbed off speed".
 - Always say which comparison your numbers come from (for example "your best finish vs your theoretical best lap", or "run 12 vs run 9")."""
 
 VIEW_PROMPTS = {
