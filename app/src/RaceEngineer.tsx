@@ -497,6 +497,14 @@ function Profile({ data, seek, pickTurn }: { data: Analysis; seek: (time: number
       {models.anomalies.map(item => <button key={`${item.corner}-${item.metric}`} className="eng-row" onClick={() => seek(item.start)}><b>T{item.corner}</b>
         <span>Unusually high {item.metric.replaceAll('_', ' ')}: {number(item.value, 2)} (normally {number(item.median, 2)})</span><ArrowUpRight size={14} /></button>)}
       {!models.predictions.length && !models.anomalies.length && <p className="eng-muted">{modelState(models)}</p>}
+      {models.validation && <div className="ml-score" aria-label="How the ML is doing">
+        <p className="eng-muted">Tested on your {models.validation.count} newest corner times it hadn't seen:</p>
+        <dl>
+          <div className={models.status === 'validated' ? 'winner' : ''}><dt>ML guess</dt><dd>off by {seconds(models.validation.model.mae)} on average</dd></div>
+          <div className={models.status === 'validated' ? '' : 'winner'}><dt>Your typical time</dt><dd>off by {seconds(models.validation.baseline.mae)} on average</dd></div>
+        </dl>
+        <p className="eng-muted">Using: <b>{models.status === 'validated' ? 'the ML guess' : 'your typical time'}</b>. The ML switches on only when it's more accurate. Updates as you race more.</p>
+      </div>}
       <details className="corner-all"><summary>How the model is doing (for nerds)</summary>
         <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.runs ?? 0} earlier runs</p>
         {models.validation && <table className="eng-table"><thead><tr><th>Holdout · {models.validation.count} corners</th><th>Model</th><th>Median</th></tr></thead>

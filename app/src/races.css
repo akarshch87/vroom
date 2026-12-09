@@ -330,3 +330,10 @@
 .deep-key i.dot { width: 8px; height: 8px; border-radius: 50%; }
 .deep-key i.dot.best { background: var(--mint); } .deep-key i.dot.worst { background: #ff8a8a; } .deep-key i.dot.finish { background: none; border: 1.6px solid var(--accent); }
 .not-ml.is-ml { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ml-score { margin: 6px 0 10px; }
+.ml-score dl { display: grid; gap: 4px; margin: 6px 0; }
+.ml-score dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 8px; background: var(--control); }
+.ml-score dt { color: var(--quiet); }
+.ml-score dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ml-score .winner { outline: 1px solid color-mix(in srgb, var(--mint) 50%, transparent); }
+.ml-score .winner dt::after { content: ' · more accurate'; color: var(--mint); }

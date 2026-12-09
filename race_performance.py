@@ -304,6 +304,8 @@ def driver_history(attempts, track=None):
             for key, hits in Counter(note['label'] for split in slower for note in {n['label']: n for n in clues(split, best)}.values()).items():
                 if hits * 2 >= len(slower):
                     habits.setdefault(key, []).append(dict(corner=corner if corner else i + 1, runs=hits, slower=len(slower)))
-    patterns = sorted((dict(label=key, occurrences=len(turns), turns=turns) for key, turns in habits.items()),
-                      key=lambda item: -item['occurrences'])
+    # Something at nearly every turn (like a lower minimum speed on a slower run) says nothing, so it's left out.
+    corners = len([s for s in sectors if s['corner']]) if sectors else 0
+    patterns = sorted((dict(label=key, occurrences=len(turns), turns=turns) for key, turns in habits.items()
+                       if not corners or len(turns) < .75 * corners), key=lambda item: -item['occurrences'])
     return dict(count=len(valid), trends=trends, patterns=patterns, corners=len([s for s in (sectors or []) if s['corner']]))
