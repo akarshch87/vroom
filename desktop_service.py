@@ -68,6 +68,7 @@ class DesktopService:
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder, directory / 'race-engineer.sqlite3')
         self.overviews = {}
+        self.overview_lock = threading.Lock()
         self.engineer = Engineer(directory)
         self.engineer_ai = EngineerAI(directory)
         self.review_lock = threading.Lock()
@@ -106,17 +107,24 @@ class DesktopService:
 
     def maintain(self):
         while not self.cancel.wait(0.25):
-            self.recorder.record_music(self.monitor.snapshot())
-            with self.recorder.lock:
-                if self.capture and not self.saving and (
-                        self.capture != self.recorder.session_id or not self.video.is_recording):
-                    self.stop_video()
-            if time.monotonic() >= self.retry_archive_at:
-                self.retry_archive_at = time.monotonic() + 20
-                self.archive_recordings(manual=False)
-            if time.monotonic() >= self.next_backup_check:
-                self.next_backup_check = time.monotonic() + 600
-                self.backups.start_if_due()
+            # One failed step (a locked database, a missing Drive folder) must not stop the others for good.
+            try:
+                self.maintain_once()
+            except Exception as error:  # noqa: BLE001 - keep the loop alive and say what happened.
+                self.notice = f'Background task failed: {error}'
+
+    def maintain_once(self):
+        self.recorder.record_music(self.monitor.snapshot())
+        with self.recorder.lock:
+            if self.capture and not self.saving and (
+                    self.capture != self.recorder.session_id or not self.video.is_recording):
+                self.stop_video()
+        if time.monotonic() >= self.retry_archive_at:
+            self.retry_archive_at = time.monotonic() + 20
+            self.archive_recordings(manual=False)
+        if time.monotonic() >= self.next_backup_check:
+            self.next_backup_check = time.monotonic() + 600
+            self.backups.start_if_due()
 
     def state(self):
         with self.recorder.lock:
@@ -362,11 +370,13 @@ class DesktopService:
             peers = [item for item in group if item.comparable or (item.status == 'restarted' and item.race_id)]
             # Only worked out again when an attempt on this course is added, removed or changes.
             key = (run.race_id, tuple(sorted((item.key, item.status, item.end_seconds, item.comparable) for item in peers)))
-            if key not in self.overviews:
-                if len(self.overviews) > 8:
-                    self.overviews.clear()
-                self.overviews[key] = self.engineer.overview(peers)
-            return self.overviews[key]
+            # vroomie's thread and the screens' thread both ask for this: one works it out, the other waits for it.
+            with self.overview_lock:
+                if key not in self.overviews:
+                    if len(self.overviews) > 8:
+                        self.overviews.clear()
+                    self.overviews[key] = self.engineer.overview(peers)
+                return self.overviews[key]
         raise ValueError('Choose a recorded race.')
 
     def race_engineer_ask(self, attempt, reference, scope, question, history=None, view=None):

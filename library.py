@@ -25,6 +25,7 @@ BACKUP_FOLDER = 'backups'
 KEEP_BACKUPS = 7
 BACKUP_EVERY = 24 * 60 * 60
 MOVED_NOTE = 'LIBRARY MOVED - READ ME.txt'
+MIGRATED = '.library-moved'  # Written in the new folder once a move from the code folder has finished.
 
 
 def is_code_folder(directory):
@@ -52,6 +53,7 @@ def copy_database(source, destination):
     partial = destination.with_name(destination.name + '.partial')
     if partial.exists():
         partial.unlink()
+    before = _counts(source)
     with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as reader, closing(sqlite3.connect(partial)) as writer:
         reader.backup(writer)
         # One self-contained file: no side "-wal" file that could be separated from it when it is renamed.
@@ -59,9 +61,8 @@ def copy_database(source, destination):
         if writer.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise OSError(f'The copy of {source.name} failed its check.')
     copied = _counts(partial)
-    original = _counts(source)
-    # The original can only grow while we copy (a recording may be running), never shrink.
-    if any(copied.get(table, -1) < count for table, count in original.items() if table in copied) or set(copied) != set(original):
+    # Counted before the copy began: a recording may add rows while we copy, so later counts can only be higher.
+    if any(copied.get(table, -1) < count for table, count in before.items() if table in copied) or set(copied) != set(before):
         raise OSError(f'The copy of {source.name} is missing rows.')
     os.replace(partial, destination)
     return copied
@@ -78,10 +79,12 @@ def prepare(home):
     else:
         return home
     target.mkdir(parents=True, exist_ok=True)
-    if (target / 'drivebook.sqlite3').exists() or not (home / 'drivebook.sqlite3').exists():
+    # The move is finished only once the marker is written last, so a move cut short carries on next launch.
+    # A database already in the new folder is never copied over: it may hold drives recorded since.
+    if (target / MIGRATED).exists() or not (home / 'drivebook.sqlite3').exists():
         return target
     for name in DATABASES:
-        if (home / name).exists():
+        if (home / name).exists() and not (target / name).exists():
             copy_database(home / name, target / name)
     for name in SETTINGS:
         if (home / name).is_file() and not (target / name).exists():
@@ -98,6 +101,7 @@ def prepare(home):
                 os.replace(item, destination / item.name)  # A rename on the same drive: nothing is rewritten.
             else:
                 shutil.copy2(item, destination / item.name)
+    (target / MIGRATED).write_text(datetime.now().isoformat(), encoding='utf-8')
     try:
         (home / MOVED_NOTE).write_text(
             f'On {datetime.now():%B %d, %Y} vroom moved your drive library to:\n\n    {target}\n\n'
@@ -122,7 +126,9 @@ class Backups:
     def existing(self):
         if not self.folder.is_dir():
             return []
-        return sorted((item for item in self.folder.iterdir() if item.is_dir() and (item / 'drivebook.sqlite3').exists()),
+        # backup.json is written last, so only whole backups count (and only those are ever pruned).
+        return sorted((item for item in self.folder.iterdir() if item.is_dir() and (item / 'backup.json').exists()
+                       and (item / 'drivebook.sqlite3').exists()),
                       key=lambda item: item.name)
 
     def due(self, now=None):
@@ -135,10 +141,16 @@ class Backups:
     def run(self):
         stamp = datetime.now().strftime('%Y-%m-%d %H%M')
         destination = self.folder / stamp
+        if (destination / 'backup.json').exists():
+            return destination  # Already made this minute.
         destination.mkdir(parents=True, exist_ok=True)
-        for name in DATABASES:
-            if (self.library / name).exists():
-                copy_database(self.library / name, destination / name)
+        try:
+            for name in DATABASES:
+                if (self.library / name).exists():
+                    copy_database(self.library / name, destination / name)
+        except BaseException:
+            shutil.rmtree(destination, ignore_errors=True)  # A half-made backup must not count as one.
+            raise
         (destination / 'backup.json').write_text(json.dumps({'made': datetime.now().isoformat()}), encoding='utf-8')
         # Only whole, checked backups count, and only those are ever removed.
         backups = self.existing()

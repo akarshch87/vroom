@@ -169,11 +169,12 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
   const [keyOpen, setKeyOpen] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [span, setSpanState] = useState(() => {
-    const stored = localStorage.getItem('vroom.trace-span');
+    let stored: string | null = null;
+    try { stored = localStorage.getItem('vroom.trace-span'); } catch { /* storage unavailable: use the default */ }
     const saved = stored == null ? NaN : Number(stored);
     return Number.isFinite(saved) && saved >= 0 ? saved : 400;
   });
-  const setSpan = (next: number) => { setSpanState(next); setZoom(false); localStorage.setItem('vroom.trace-span', String(next)); };
+  const setSpan = (next: number) => { setSpanState(next); setZoom(false); try { localStorage.setItem('vroom.trace-span', String(next)); } catch { /* not saved, still applied */ } };
   // − and + step to the next preset beyond the current width, which pinching can leave between presets.
   const wider = traceSpans.find(preset => preset > span && preset > 0) ?? 0;
   const narrower = [...traceSpans].reverse().find(preset => preset > 0 && (span === 0 || preset < span));

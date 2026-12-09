@@ -13,7 +13,7 @@ export type Drive = { session: Session; name: string; note: string; favorite: bo
   laps: { lap: number; start: number; max_speed_mph: number; best_lap_s: number | null }[] };
 export type ReplayWindow = Pick<Drive, 'points' | 'telemetry'> & { start: number; end: number };
 export type State = { receiving: boolean; recording: boolean; session_id: string | null; port: number; active_driving_seconds?: number;
-  receiver_error: string | null; forward_error: string | null; capture: string | null; saving: boolean;
+  receiver_error: string | null; storage_error?: string | null; forward_error: string | null; capture: string | null; saving: boolean;
   latest: Sample | null; ffmpeg: boolean; notice: string | null; spotify: string; phone_url: string | null;
   forward_port: number | null; export: { state: string; name?: string; message?: string } | null;
   archive: { state: 'running' | 'done'; phase?: 'queued' | 'copying' | 'verifying' | 'checking'; total: number;

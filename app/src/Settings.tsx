@@ -6,6 +6,10 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
   setCustom: (map: MapImage | null) => void; fail: (error: unknown) => void }) {
   const [startup, setStartup] = useState(false);
   const [relay, setRelay] = useState(state?.forward_port?.toString() ?? '');
+  // If Settings opened before the app's state arrived, fill the forwarding port in once it does,
+  // so pressing Apply can't switch forwarding off by accident.
+  const known = state != null;
+  useEffect(() => { if (known) setRelay(current => current || (state?.forward_port?.toString() ?? '')); }, [known]); // eslint-disable-line react-hooks/exhaustive-deps
   const [client, setClient] = useState('');
   const [bounds, setBounds] = useState(['', '', '', '']);
   const [storage, setStorage] = useState<RecordingStorage | null>(null);
@@ -45,6 +49,7 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
       <div className="settings-row"><div><b>Telemetry receiver</b><span>Forza settings → HUD and Gameplay → Data Out</span></div>
         <code>127.0.0.1:{state?.port ?? 5301}</code></div>
       {state?.receiver_error && <p className="warning">{state.receiver_error}</p>}
+      {state?.storage_error && <p className="warning">{state.storage_error}</p>}
       <form className="settings-row" onSubmit={e => { e.preventDefault(); void call('forward', relay ? Number(relay) : null).catch(fail); }}>
         <label>Forward to another app<span>Optional local UDP port</span></label>
         <input type="number" aria-label="UDP forwarding port" placeholder="Off" min="1" max="65535" value={relay} onChange={e => setRelay(e.target.value)} />

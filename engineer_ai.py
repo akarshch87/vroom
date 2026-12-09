@@ -22,6 +22,7 @@ from race_engineer import answer
 
 SETTINGS_FILE = 'engineer-ai.json'
 PROVIDERS = ('auto', 'ollama', 'gemini', 'openai', 'anthropic', 'off')
+CLOUD_PROVIDERS = ('gemini', 'openai', 'anthropic')
 OLLAMA_URL = 'http://127.0.0.1:11434'
 OPENAI_URL = 'https://api.openai.com/v1'
 ANTHROPIC_URL = 'https://api.anthropic.com/v1'
@@ -177,7 +178,9 @@ class Toolbox:
         r = self.review
         attempt = self._who(r['attempt']) or 'this run'
         if r.get('comparison') == 'ideal':
-            return f'your best finish, {attempt}, vs your theoretical best lap (your best sections stitched into one lap)'
+            best = (self.overview or {}).get('best') == r['attempt']
+            return (f"{'your best finish, ' if best else ''}{attempt}, vs your theoretical best lap "
+                    '(your best sections stitched into one lap)')
         if r.get('comparison'):
             return f"{attempt} vs the ghost, {self._who(r['comparison']) or 'another run'}"
         return f'{attempt}, with no ghost selected'
@@ -191,7 +194,7 @@ class Toolbox:
         ('race_overview', 'Race time, gap to the reference, route coverage, car class/PI, number of turns, and data quality notes. Call this first.', {}),
         ('time_by_split', 'Splits ranked by time lost (direction "loss") or gained ("gain") against the reference, with measured clues. '
          'Use "all" for every split in route order.',
-         {'direction': {'type': 'string', 'enum': ['loss', 'gain', 'all']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 40}}),
+         {'direction': {'type': 'string', 'enum': ['loss', 'gain', 'all']}, 'limit': {'type': 'integer', 'minimum': 1}}),
         ('corner_detail', 'Every measurement for one turn (speeds, braking, throttle, gear, rpm, steering, slip, g-forces, line) for the attempt and the reference.',
          {'turn': {'type': 'integer', 'minimum': 1}}),
         ('theoretical_best', 'Best recorded time, raw sum of best sectors, and the compatible synthetic ghost time with which attempts each sector came from.', {}),
@@ -233,7 +236,9 @@ class Toolbox:
         if not r.get('comparison'):
             notes.append('No reference attempt selected, so time gained or lost cannot be measured.')
         elif r.get('finish') is None:
-            notes.append('The reference could not be aligned over the full route; finish gap unavailable.')
+            notes.append('This run did not reach the finish, so there is no finish gap; split gaps cover only the splits it completed.'
+                         if not r.get('current_valid', True) else
+                         'The reference could not be lined up over the full route, so there is no finish gap; split gaps cover only matching splits.')
         if r.get('reference_config') and r.get('config') and r['config'] != r['reference_config']:
             notes.append('The reference used a different car or performance index.')
         if r.get('residual') is not None and abs(r['residual']) > .05:
@@ -248,10 +253,11 @@ class Toolbox:
                     top_speed_mph=_round(vehicle['top_speed'] * MPH, 1) if vehicle.get('top_speed') else None,
                     compatible_sector_best_s=_round(ideal['estimate'], 3) if ideal else None, notes=notes)
 
-    def tool_time_by_split(self, direction='loss', limit=5):
+    def tool_time_by_split(self, direction='loss', limit=None):
         if direction not in ('loss', 'gain', 'all'):
             raise ValueError('direction must be loss, gain or all')
-        limit = max(1, min(int(limit), 40))
+        # "all" means every split unless a limit is asked for.
+        limit = len(self.splits) if limit is None and direction == 'all' else 5 if limit is None else max(1, min(int(limit), len(self.splits) or 1))
         rows = list(self.splits)
         if direction != 'all':
             sign = 1 if direction == 'loss' else -1
@@ -349,15 +355,25 @@ class Toolbox:
             if source:
                 entry.update(theoretical_best_s=_round(source['seconds'], 3), theoretical_best_run=self._who(source['key']))
                 if source['key'] != runs[rows[0]['run']]['key']:
-                    entry['why_fastest_not_used'] = ('The theoretical best lap only joins sections where your speed and engine revs match at '
-                                                     'the seams. The fastest time here did not match the sections around it, and using it '
-                                                     'would have made the whole lap slower.')
+                    entry['why_fastest_not_used'] = self._why_not_used(runs[rows[0]['run']], rows[0])
             result.append(entry)
             if i < len(self.splits):
                 self._note([self.splits[i]])
         if wanted and not result:
             return dict(error=f'{split} is not a section of this course.')
         return dict(comparison=self.comparison(), total_runs=len(runs), splits=result)
+
+    def _why_not_used(self, run, row):
+        """Why a section's fastest time isn't in the theoretical best lap, decided from that run."""
+        if run.get('status') == 'restarted' or run.get('elapsed') is None:
+            return 'That run was restarted before the finish, and the theoretical best lap only uses finished runs.'
+        current = self.review.get('config')
+        if current and run.get('config') and run['config'][0] != current[0]:
+            return 'That run was in a different car, and the theoretical best lap only uses runs in this car.'
+        if row.get('collision'):
+            return 'That run had contact in this section, so it is left out of the theoretical best lap.'
+        return ('The theoretical best lap only joins sections where your speed and engine revs match at the seams. '
+                'The fastest time here did not match the sections around it, and using it would have made the whole lap slower.')
 
     def tool_section_runs(self, split, runs=None):
         overview = self.overview
@@ -688,11 +704,19 @@ def clean_settings(value, previous):
             raise ValueError('Enter a web address that starts with http:// or https://.')
         if parts.scheme == 'http' and not _local(base_url) and provider != 'ollama':
             raise ValueError('API keys are only sent over https, or to this PC.')
+    # One key per cloud provider, so trying another provider (or turning AI off) never throws a saved key away.
+    keys = {name: str(saved).strip()[:400] for name, saved in (previous.get('keys') or {}).items()
+            if name in CLOUD_PROVIDERS and isinstance(saved, str) and saved.strip()}
+    if previous.get('provider') in CLOUD_PROVIDERS and str(previous.get('api_key') or '').strip():
+        keys.setdefault(previous['provider'], str(previous['api_key']).strip()[:400])
     key = value.get('api_key')
-    if key is None:
-        key = previous.get('api_key', '') if provider == previous.get('provider') else ''
-    key = str(key).strip()[:400]
-    return dict(provider=provider, model=model, base_url=base_url, api_key=key)
+    if provider in CLOUD_PROVIDERS and key is not None:
+        key = str(key).strip()[:400]
+        if key:
+            keys[provider] = key
+        else:
+            keys.pop(provider, None)
+    return dict(provider=provider, model=model, base_url=base_url, api_key=keys.get(provider, ''), keys=keys)
 
 
 class EngineerAI:
@@ -708,11 +732,12 @@ class EngineerAI:
             data = json.loads(self.path.read_text(encoding='utf-8'))
             return clean_settings(data, data)
         except (OSError, ValueError):
-            return dict(provider='auto', model='', base_url='', api_key='')
+            return dict(provider='auto', model='', base_url='', api_key='', keys={})
 
     def public_settings(self):
         settings = self.settings()
         key = settings.pop('api_key')
+        settings.pop('keys', None)
         return dict(settings, has_key=bool(key))
 
     def save(self, value):
@@ -812,7 +837,7 @@ class EngineerAI:
     def status(self, refresh=False):
         settings = self.settings()
         choice = self.resolve(refresh, settings)
-        public = {key: value for key, value in settings.items() if key != 'api_key'}
+        public = {key: value for key, value in settings.items() if key not in ('api_key', 'keys')}
         return dict(settings=dict(public, has_key=bool(settings['api_key'])), active=bool(choice['provider']),
                     provider=choice['provider'], model=choice.get('model'), installed=choice.get('installed', []),
                     message=choice.get('message'), suggested=SUGGESTED_OLLAMA)
@@ -840,7 +865,8 @@ class EngineerAI:
         chat = self.client(choice, list(toolbox.specs()))
         chat.start(SYSTEM_PROMPT + '\n\n' + VIEW_PROMPTS[toolbox.view if toolbox.view in VIEW_PROMPTS else 'one'],
                    turns + [('user', question)])
-        sources = [question] + [text for _, text in turns]
+        # Only the driver's own words count as a source besides tool results: an earlier answer may be about another view or run.
+        sources = [question] + [text for role, text in turns if role == 'user']
         label = f"{chat.label} · {choice['model']}"
         used = []
         try:
@@ -849,8 +875,12 @@ class EngineerAI:
                 text, calls = chat.step()
                 if calls:
                     results = []
-                    for call in calls[:6]:
+                    for number, call in enumerate(calls):
                         _, name, arguments = call
+                        if number >= 6:
+                            # Every call needs an answer, or the provider rejects the conversation.
+                            results.append((call, dict(error='Too many tools at once. Ask again with fewer.')))
+                            continue
                         output = toolbox.call(name, arguments if isinstance(arguments, dict) else None)
                         used.append(name)
                         sources.append(output)
@@ -890,6 +920,8 @@ def clean_history(history):
         if not isinstance(item, dict) or item.get('role') not in ('user', 'assistant') or not isinstance(item.get('text'), str):
             continue
         turns.append((item['role'], item['text'][:2000]))
+    while turns and turns[0][0] == 'assistant':
+        turns.pop(0)  # Some providers reject a conversation that starts with an answer.
     return turns
 
 

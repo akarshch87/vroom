@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, CarFront, Ellipsis, Flag, Search, Settings as SettingsIcon, Star, Trash2, X } from 'lucide-react';
 import { Replay } from './Replay';
@@ -240,6 +240,9 @@ function App() {
   const [replay, setReplay] = useState(() => readLocation().replay);
   const [race, setRace] = useState<RaceSelection>(() => readLocation().race);
   const [drive, setDrive] = useState<Drive | null>(null);
+  // Which drive failed to load, so its page says so instead of "Loading…" forever.
+  const [driveError, setDriveError] = useState<string>();
+  const [driveRetry, setDriveRetry] = useState(0);
   const [attempts, setAttempts] = useState<{ session: string; items: RaceCandidate[] }>();
   const [state, setState] = useState<State | null>(null);
   const [custom, setCustom] = useState<MapImage | null>(null);
@@ -328,9 +331,11 @@ function App() {
   useEffect(() => {
     if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
-    void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); }).catch(error => { if (active) fail(error); });
+    setDriveError(undefined);
+    void call<Drive>('drive', selection).then(next => { if (active) setDrive(next); })
+      .catch(error => { if (active) { setDriveError(selection); fail(error); } });
     return () => { active = false; };
-  }, [page, selection, selectionKnown, revision, hasVideo, fail]);
+  }, [page, selection, selectionKnown, revision, hasVideo, fail, driveRetry]);
   useEffect(() => {
     if (page !== 'Drives' || !selectionKnown) return;
     let active = true;
@@ -432,7 +437,8 @@ function App() {
             }).catch(fail); }} aria-pressed={shown.favorite}><Star size={16} fill={shown.favorite ? 'currentColor' : 'none'} />{shown.favorite ? 'Favorited' : 'Favorite'}</button>
             <button onClick={() => setEdit(true)}><Ellipsis size={17} /> Edit</button>
           </>} /> : <section className="empty roomy empty-replay">
-          <strong>{!libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
+          <strong>{selection && driveError === selection ? 'Couldn\'t load this drive.' : !libraryLoaded || selection ? 'Loading replay…' : 'Your drives appear here'}</strong>
+          {selection && driveError === selection && <button onClick={() => setDriveRetry(value => value + 1)}>Try again</button>}
           {libraryLoaded && !selection && <span>Start driving in Forza with Data Out set to 127.0.0.1:{state?.port ?? 5301}.</span>}
           {state?.receiving && <button onClick={() => navigate('Live')}>Open live HUD</button>}
         </section>)}
@@ -449,4 +455,16 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+/** If a screen crashes, say so and offer a reload instead of leaving a blank window. */
+class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <section className="empty roomy" role="alert"><strong>Something on this screen broke.</strong>
+      <span>{this.state.error.message}</span>
+      <button onClick={() => location.reload()}>Reload vroom</button></section>;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(<Boundary><App /></Boundary>);

@@ -182,6 +182,7 @@ class Engineer:
                         vehicle=current['vehicle'], reference_vehicle=baseline['vehicle'] if baseline else None,
                         coverage=current['coverage'], reference_coverage=baseline['coverage'] if baseline else None,
                         finish=finish, residual=residual, elapsed=current['elapsed'], curve=curve, splits=splits,
+                        current_valid=bool(current['valid']), reference_valid=bool(baseline and baseline['valid']),
                         ideal=ideal, profile=profile, models=models)
         overview['debrief'] = answer(overview, '')
         return overview
@@ -327,6 +328,8 @@ def answer(review, question):
         finish = review['finish']
         if not question and finish is not None:
             text = f"Finished {finish:+.2f} s against the reference. {text}"
+        elif finish is None and review.get('comparison'):
+            text += ' (No finish gap: only the splits both runs completed are compared.)'
         clue = evidence[0]['notes'][0]['label'] if evidence[0]['notes'] else None
         if clue:
             text += f' Review the telemetry for {clue.lower()}.'
