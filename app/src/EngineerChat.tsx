@@ -7,12 +7,14 @@ type Turn = { question: string; result?: Report; error?: string };
 const suggestions = ['Where did I lose time?', 'What should I fix first?', 'How have I improved?', 'What is my theoretical best?'];
 
 /** The race engineer conversation, sized to sit beside the replay. */
-export function EngineerChat({ run, reference, scope, revision, debrief, seek, turnAt }: {
+export function EngineerChat({ run, reference, scope, revision, debrief, seek, turnAt, view = 'one' }: {
   run: Run; reference?: Run; scope: string; revision: number; debrief?: Report; seek: (time: number) => void;
+  /** Which screen vroomie is answering about: All runs (every run on the course) or One run (this run vs its ghost). */
+  view?: 'all' | 'one';
   /** Replay time of a turn, so every turn an answer names can be clicked. */
   turnAt?: (corner: number) => number | undefined;
 }) {
-  const key = `${run.key}|${reference?.key}|${scope}|${revision}`;
+  const key = `${run.key}|${reference?.key}|${scope}|${revision}|${view}`;
   const [question, setQuestion] = useState('');
   // Which conversation is waiting on an answer, so switching attempts never leaves the new one stuck.
   const [waiting, setWaiting] = useState<string>();
@@ -35,7 +37,7 @@ export function EngineerChat({ run, reference, scope, revision, debrief, seek, t
     const asked = key;
     setWaiting(asked);
     let answered: Turn;
-    try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history) }; }
+    try { answered = { question: text, result: await call<Report>('raceEngineerAsk', run.key, reference?.key ?? null, scope, text, history, view) }; }
     catch (error) { answered = { question: text, error: String((error as Error)?.message ?? error) }; }
     setConversation(current => current && current.key !== asked ? current : { key: asked, turns: [...turns, answered] });
     setWaiting(current => current === asked ? undefined : current);

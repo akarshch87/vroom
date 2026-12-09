@@ -48,7 +48,17 @@ Rules:
 - Answer like a real race engineer on the radio: direct, specific, at most about 120 words unless asked for more. Plain sentences. No markdown headings or tables. Refer to corners as "TN" (for example T3) and straights as "SN" (for example S2), exactly as the tools name them.
 - Say "gained" or "faster" only for a negative delta and "lost" or "slower" only for a positive one. Put each gap in the same sentence as the turn it belongs to.
 - Be specific: name the turns and give their numbers. For "how did I improve" questions, call turn_progress and name the turns that changed most, not just the overall time.
-- If the data cannot answer the question, say what is missing (for example, choose a reference attempt)."""
+- If the data cannot answer the question, say what is missing (for example, choose a reference attempt).
+- Always say which comparison your numbers come from (for example "your best finish vs your theoretical best lap", or "run 12 vs run 9")."""
+
+VIEW_PROMPTS = {
+    'all': """The driver is on the All runs view, which covers every run on this course. The attempt is their best finish and the
+reference is their theoretical best lap: their best sections stitched into one lap. For any question about best, typical or slowest
+times in a section, "my best run", or comparing runs, call all_runs_by_split; it lists each section's fastest, typical and slowest
+times with the run they came from. The single fastest time in a section is not always in the theoretical best lap, and the tool says why.""",
+    'one': """The driver is on the One run view, looking at one run against the ghost they picked. Answer about this run against that
+ghost (race_overview names both). Use all_runs_by_split only when they ask how this run compares with their other runs.""",
+}
 
 
 def _round(value, digits=2):
@@ -147,6 +157,25 @@ class Toolbox:
         self.review = review
         self.splits = review['splits']
         self.seen = []  # split labels returned to the model, for replay links
+        self.view = review.get('view', 'one')
+        self.overview = review.get('overview')
+        self.runs = {run['key']: run for run in (self.overview or {}).get('runs', [])}
+
+    def _who(self, key):
+        """A run as the driver sees it in the app: "run 12 (car)"."""
+        run = self.runs.get(key)
+        if run is None:
+            return None
+        return f"run {run['number']}" + (f" ({run['car']})" if run.get('car') else '')
+
+    def comparison(self):
+        r = self.review
+        attempt = self._who(r['attempt']) or 'this run'
+        if r.get('comparison') == 'ideal':
+            return f'your best finish, {attempt}, vs your theoretical best lap (your best sections stitched into one lap)'
+        if r.get('comparison'):
+            return f"{attempt} vs the ghost, {self._who(r['comparison']) or 'another run'}"
+        return f'{attempt}, with no ghost selected'
 
     def _note(self, rows):
         for row in rows:
@@ -166,6 +195,9 @@ class Toolbox:
          '"first_vs_latest", or "early_vs_recent" (median of your earliest third of runs vs your most recent third). Turns sorted by biggest gain first; '
          'negative delta_s means faster now. Use this for any "how did I improve / where did I get faster" question.',
          {'compare': {'type': 'string', 'enum': ['first_vs_best', 'first_vs_latest', 'early_vs_recent']}}),
+        ('all_runs_by_split', 'Every run on this course, section by section: fastest, typical (median) and slowest time with the run each came from, '
+         'your best finish\'s time, and the time used in your theoretical best lap and which run it came from. Optional split ("T3" or "S14") for one section.',
+         {'split': {'type': 'string'}}),
         ('driving_models', 'Status and holdout validation of the local per-corner time model, model expectations for this attempt, and anomalous corners.', {}),
     ]
 
@@ -198,7 +230,8 @@ class Toolbox:
         if r.get('residual') is not None and abs(r['residual']) > .05:
             notes.append(f"{_round(abs(r['residual']))} s of the finish gap falls in splits with incomplete telemetry.")
         ideal = r.get('ideal')
-        return dict(race_time_s=_round(r['elapsed'], 3), race_time=_clock(r['elapsed']),
+        return dict(view='All runs' if self.view == 'all' else 'One run', comparison=self.comparison(),
+                    race_time_s=_round(r['elapsed'], 3), race_time=_clock(r['elapsed']),
                     gap_to_reference_s=_round(r.get('finish'), 3), reference_selected=bool(r.get('comparison')),
                     route_coverage_pct=_round(r['coverage'] * 100, 1), car_setup=_setup(r.get('config')),
                     reference_setup=_setup(r.get('reference_config')), turns=len(r['track']['corners']),
@@ -246,7 +279,8 @@ class Toolbox:
                     compatible_synthetic=_clock(ideal['estimate']), eligible_attempts=ideal['eligible'],
                     explanation='The raw sum may join sectors with mismatched speed or rpm. The compatible synthetic time only joins sectors that hand over plausibly.',
                     sectors=[dict(split=_label(self.splits[i]) if i < len(self.splits) else f'Split {i + 1}',
-                                  seconds=_round(source['seconds'], 3), from_this_attempt=source['key'] == self.review['attempt'])
+                                  seconds=_round(source['seconds'], 3), from_this_attempt=source['key'] == self.review['attempt'],
+                                  from_run=self._who(source['key']))
                              for i, source in enumerate(sources)])
 
     def tool_driver_history(self):
@@ -274,6 +308,46 @@ class Toolbox:
                     turns=[dict(split=f"T{t['turn']}", before_s=_round(t[before], 2), after_s=_round(t[after], 2), delta_s=_round(t[field], 2),
                                 direction='faster' if t[field] < 0 else 'slower' if t[field] > 0 else 'same') for t in rows],
                     faster_turns=sum(1 for t in rows if t[field] < 0), slower_turns=sum(1 for t in rows if t[field] > 0))
+
+    def tool_all_runs_by_split(self, split=None):
+        overview = self.overview
+        if not overview:
+            return dict(error='The list of every run on this course is not available.')
+        runs = overview['runs']
+        ideal = self.review.get('ideal') or {}
+        sources = ideal.get('sectors') or []
+        best = overview.get('best')
+        wanted = str(split).strip().upper().replace(' ', '') if split else None
+        result = []
+        for i, item in enumerate(overview['splits']):
+            label = f"T{item['corner']}" if item['corner'] else f"S{item['number']}"
+            if wanted and label != wanted:
+                continue
+            rows = sorted((row for row in item['rows'] if row.get('seconds') is not None), key=lambda row: row['seconds'])
+            if not rows:
+                result.append(dict(split=label, note='no run has clean telemetry here'))
+                continue
+            who = lambda row: self._who(runs[row['run']]['key'])
+            middle = rows[len(rows) // 2]
+            finish = next((row for row in rows if runs[row['run']]['key'] == best), None)
+            entry = dict(split=label, runs_measured=len(rows),
+                         fastest_s=_round(rows[0]['seconds'], 3), fastest_run=who(rows[0]),
+                         typical_s=_round(middle['seconds'], 3), typical_run=who(middle),
+                         slowest_s=_round(rows[-1]['seconds'], 3), slowest_run=who(rows[-1]),
+                         best_finish_s=_round(finish['seconds'], 3) if finish else None,
+                         best_finish_run=self._who(best) if best else None)
+            source = sources[i] if i < len(sources) else None
+            if source:
+                entry.update(theoretical_best_s=_round(source['seconds'], 3), theoretical_best_run=self._who(source['key']))
+                if source['key'] != runs[rows[0]['run']]['key']:
+                    entry['why_fastest_not_used'] = ('The theoretical best lap only uses finished runs in this car and only joins sections whose speeds '
+                                                     'match where they meet, so the fastest time here did not fit.')
+            result.append(entry)
+            if i < len(self.splits):
+                self._note([self.splits[i]])
+        if wanted and not result:
+            return dict(error=f'{split} is not a section of this course.')
+        return dict(comparison=self.comparison(), total_runs=len(runs), splits=result)
 
     def tool_driving_models(self):
         models = self.review['models']
@@ -710,7 +784,8 @@ class EngineerAI:
             return fallback(review, question, choice.get('message'))
         toolbox = Toolbox(review)
         chat = self.client(choice, list(toolbox.specs()))
-        chat.start(SYSTEM_PROMPT, turns + [('user', question)])
+        chat.start(SYSTEM_PROMPT + '\n\n' + VIEW_PROMPTS[toolbox.view if toolbox.view in VIEW_PROMPTS else 'one'],
+                   turns + [('user', question)])
         sources = [question] + [text for _, text in turns]
         label = f"{chat.label} · {choice['model']}"
         used = []

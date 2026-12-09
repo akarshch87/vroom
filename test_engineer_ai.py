@@ -12,7 +12,7 @@ from race_engineer import Engineer
 from test_race_engineer import arc, as_run, line, packets
 
 
-def build_review(directory):
+def build_review(directory, overview=False):
     route = line(-100, -22, 0, -22) + arc(0, 0, 22, -90, 90) + line(0, 22, -100, 22)
     a, b = packets(route, 26), packets(route, 23)
     one, two = as_run(a), as_run(b, 'b' * 32)
@@ -20,7 +20,10 @@ def build_review(directory):
         pass
     engine = Engineer(directory)
     with patch.object(engine, 'packets', side_effect=lambda run: (a if run == one else b, [1, 3, 750])):
-        return engine.review(one, [two], two.key, 'car')
+        review = engine.review(one, [two], two.key, 'car')
+        if overview:
+            review = dict(review, view='all', overview=engine.overview([one, two]))
+        return review
 
 
 class Fake:
@@ -107,6 +110,20 @@ class AssistantTests(unittest.TestCase):
         self.assertIn('error', tools.call('delete_everything', {}))
         detail = tools.call('corner_detail', dict(turn=1))
         self.assertTrue(detail['attempt']['speed at the split end line'].endswith('mph'))
+
+    def test_all_runs_view_lists_every_run_by_split(self):
+        review = build_review(self.directory, overview=True)
+        tools = Toolbox(review)
+        self.assertEqual(tools.view, 'all')
+        self.assertIn('run 1', tools.call('race_overview', {})['comparison'])
+        result = tools.call('all_runs_by_split', dict(split='T1'))
+        row = result['splits'][0]
+        self.assertEqual(row['split'], 'T1')
+        self.assertEqual(row['runs_measured'], 2)
+        self.assertLessEqual(row['fastest_s'], row['slowest_s'])
+        self.assertTrue(row['fastest_run'].startswith('run '))
+        self.assertIn('error', tools.call('all_runs_by_split', dict(split='T99')))
+        self.assertIn('error', Toolbox(self.review).call('all_runs_by_split', {}))
 
     def test_grounded_answer_with_replay_links(self):
         delta = round(self.row['delta'], 2)

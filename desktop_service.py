@@ -369,8 +369,13 @@ class DesktopService:
             return self.overviews[key]
         raise ValueError('Choose a recorded race.')
 
-    def race_engineer_ask(self, attempt, reference, scope, question, history=None):
-        return self.engineer_ai.ask(self.race_engineer(attempt, reference, scope), question, history or [])
+    def race_engineer_ask(self, attempt, reference, scope, question, history=None, view=None):
+        # vroomie gets the view the driver is looking at: All runs (every run on the course) or One run (this run vs its ghost).
+        review = self.race_engineer(attempt, reference, scope)
+        if not review.get('status'):
+            overview = self.race_overview(attempt)
+            review = dict(review, view='all' if view == 'all' else 'one', overview=None if overview.get('status') else overview)
+        return self.engineer_ai.ask(review, question, history or [])
 
     def comparison_pair(self, attempt, reference):
         run, alternatives = self.race_references(attempt)

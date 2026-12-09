@@ -182,7 +182,7 @@ function RaceReview({ scope, overview, group, run, drive, custom, reference, ref
   const turnAt = (corner: number) => { const data = analysis.data; const bend = data?.track.corners.find(item => item.number === corner); return bend ? data?.current[bend.start]?.[4] : undefined; };
   const video = replayDrive ? <Replay compact stageOnly drive={replayDrive} custom={custom} range={range} moments={moments}
     seekRequest={requested} onPositionChange={reportPosition} onSample={setNow} /> : <div className="empty roomy"><strong>Loading race replay…</strong></div>;
-  const chat = <EngineerChat run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} turnAt={turnAt} />;
+  const chat = <EngineerChat view={all ? 'all' : 'one'} run={run} reference={reference} scope={analysis.scope} revision={revision} debrief={analysis.data?.debrief} seek={time => seek(time, true)} turnAt={turnAt} />;
   const status = all ? (run.comparable ? undefined : 'No finish on this course yet, so there is no best lap to race against.') : !run.comparable ? run.status === 'restarted'
       ? reference ? undefined : 'Restarted before the finish. Finish this race once to get a ghost for the corners you reached.'
       : 'No finish was detected for this attempt.'
