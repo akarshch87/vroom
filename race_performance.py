@@ -155,11 +155,13 @@ def split_measurements(track, aligned, start, end, apex=None, raw=(), floor=None
     angle = max(abs(point[f'tire_slip_angle_{wheel}']) for point in raw for wheel in WHEELS)
     suspension = max(max(point[f'suspension_travel_m_{wheel}'] for point in raw) -
                      min(point[f'suspension_travel_m_{wheel}'] for point in raw) for wheel in WHEELS)
+    straight = apex is None
     apex = end if apex is None else apex
     brake_at, brake_carried = brake_onset(aligned['points'], distance, start, apex, floor)
     throttle_at, flat_out = throttle_pickup(aligned['points'], distance, start, end)
     # Exit speed is your speed where you got back on the gas: the end line can fall before you stop slowing down.
-    gas_speed = speed[-1] if flat_out else None if throttle_at is None else speed_at(aligned['points'], distance, throttle_at, start)
+    # On a straight (no apex) the gas comes back inside the next turn, so exit speed there is the end-line speed.
+    gas_speed = speed[-1] if flat_out or straight else None if throttle_at is None else speed_at(aligned['points'], distance, throttle_at, start)
     throttle_at = None if throttle_at is None else throttle_at - a
     braking = sum(max(0., right['clock'] - left['clock']) for left, right in pairwise(raw)
                   if (left['brake'] + right['brake']) / 2 >= .08)

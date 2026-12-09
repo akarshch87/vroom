@@ -50,6 +50,7 @@ Rules:
 - Be specific: name the turns and give their numbers. For "how did I improve" questions, call turn_progress and name the turns that changed most, not just the overall time.
 - If the data cannot answer the question, say what is missing (for example, choose a reference attempt).
 - S and T labels are different places: S14 is a straight, T14 is a turn. Stay on exactly the label the driver named.
+- A clue's difference_vs_reference is how much it differs, not the value itself: write "40.54 mph lower minimum speed", never "a lower minimum speed of 40.54 mph".
 - Never write tool field names such as delta_s or attempt_s. Say it in words, for example "you lost 0.33 s".
 - Always say which comparison your numbers come from (for example "your best finish vs your theoretical best lap", or "run 12 vs run 9")."""
 
@@ -135,7 +136,7 @@ def _measure(metrics):
 def _clue(note):
     unit, scale = CLUE_UNITS.get(note.get('metric'), (note['unit'], 1))
     change = note.get('change')
-    return dict(finding=note['label'], change=f'{_round(change * scale)} {unit}'.strip() if change is not None else None,
+    return dict(finding=note['label'], difference_vs_reference=f'{_round(change * scale)} {unit}'.strip() if change is not None else None,
                 confidence=note['confidence'])
 
 
@@ -391,7 +392,7 @@ class Toolbox:
             result.append(dict(run=self._who(run['key']), time_s=_round(row['seconds'], 3),
                                entry_speed=f"{_round(row['entry_speed'] * MPH, 1)} mph",
                                slowest_speed=f"{_round(row['min_speed'] * MPH, 1)} mph",
-                               exit_speed_back_on_gas=f"{_round(row['gas_speed'] * MPH, 1)} mph" if row.get('gas_speed') is not None else None,
+                               exit_speed=f"{_round(row['gas_speed'] * MPH, 1)} mph" if row.get('gas_speed') is not None else None,
                                brake_point='carried from the section before' if row.get('brake_carried') else
                                None if brake is None else f'{_round(abs(brake), 1)} m ' + ('before the start' if brake < 0 else 'after the start'),
                                throttle_pickup='never lifted' if row.get('flat_out') else

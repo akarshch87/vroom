@@ -228,7 +228,7 @@ const fields: Field[] = [
   { label: 'Entry speed', unit: 'mph', read: row => row.entry_speed * MPH, show: value => value == null ? '—' : number(value) + ' mph' },
   { label: 'Slowest speed', unit: 'mph', read: row => row.min_speed * MPH, show: value => value == null ? '—' : number(value) + ' mph' },
   // Exit speed is taken where you got back on the gas: the turn's end line can come before you finish slowing down.
-  { label: 'Exit speed (back on gas)', unit: 'mph', read: row => row.gas_speed == null ? null : row.gas_speed * MPH,
+  { label: 'Exit speed', unit: 'mph', read: row => row.gas_speed == null ? null : row.gas_speed * MPH,
     show: value => value == null ? 'not back on gas' : number(value) + ' mph' },
   // Braking usually starts before the turn's start line, so negative means "before the turn".
   { label: 'Braking point', unit: 'm', read: row => row.brake_at,
@@ -263,7 +263,7 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
       <select aria-label="Corner or straight" value={chosen?.split.number ?? ''} onChange={event => pick(Number(event.target.value))}>
         {data.splits.map(split => <option key={split.number} value={split.number}>{splitName(split)}{split.rows.length < ENOUGH ? ' (not enough runs)' : ''}</option>)}
       </select>
-      <small className="eng-muted">Fastest and slowest here are your quickest and slowest clean runs through {chosen ? splitName(chosen.split) : 'this part'}, by time. Every other row shows what that same run did, so it isn't always the highest or lowest number. Middle value is the middle of all your runs for that row alone, so its run can change row to row. Click a value to watch it.</small>
+      <small className="eng-muted">Fastest and slowest here are your quickest and slowest clean runs through {chosen ? splitName(chosen.split) : 'this part'}, by time. Every other row shows what that same run did, so it isn't always the highest or lowest number. Middle value is the middle of all your runs for that row alone, so its run can change row to row. Exit speed in a turn is where you got back on the gas; on a straight it's the end line. Click a value to watch it.</small>
       <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Middle value<i className="dot best" />Fastest run here<i className="dot worst" />Slowest run here<i className="dot finish" />Your best finish</span>
     </header>
     {!chosen ? <p className="eng-muted">Nobody got cleanly through this part yet.</p>

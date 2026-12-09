@@ -41,7 +41,7 @@ const gap = (value: number | null) => <strong className={value == null || Math.a
   {value == null ? '—' : delta(value)}</strong>;
 const seconds = (value: number) => `${number(value, 2)} s`;
 const groups: [string, string, string?][] = [
-  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Speed at end line', 'mph'], ['gas_speed', 'Exit speed (back on gas)', 'mph'],
+  ['entry_speed', 'Entry speed', 'mph'], ['min_speed', 'Minimum speed', 'mph'], ['exit_speed', 'Speed at end line', 'mph'], ['gas_speed', 'Exit speed (turn: back on gas, straight: end line)', 'mph'],
   ['brake_at', 'Brake onset from entry (− = before)', 'm'], ['brake_duration', 'Braking duration', 's'], ['brake_peak', 'Peak brake', '%'],
   ['throttle_at', 'Throttle pickup from entry', 'm'], ['throttle_peak', 'Peak throttle', '%'], ['gear', 'Most used gear'],
   ['start_rpm', 'Entry RPM'], ['end_rpm', 'Exit RPM'], ['steering_peak', 'Peak steering', '%'], ['corrections', 'Steering reversals'],
