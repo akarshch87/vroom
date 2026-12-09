@@ -27,3 +27,7 @@ SOFTWARE.
 # FH6 course fingerprints
 
 `fh6_tracks.json` comes from [LapScope's track catalog](https://github.com/darcane/LapScope/blob/main/app/track_catalog.json) at catalog blob `8fbdd77808ad14a21965daf26efc4e6fa04a4900`. The fingerprints are derived from recorded drives. Copyright (c) 2026 Erdem Darcan. Distributed under the MIT license terms above.
+
+## Fraunces and Archivo fonts
+
+`app/src/fonts/Fraunces.ttf`, `Fraunces-Italic.ttf` (Copyright 2018 The Fraunces Project Authors) and `Archivo.ttf` (Copyright 2020 The Archivo Project Authors) are used under the SIL Open Font License 1.1: https://openfontlicense.org

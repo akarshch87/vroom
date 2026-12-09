@@ -10,6 +10,8 @@ import { call, clock, date, delta, displayName, drivingTime, number, raceDate, r
   type Car, type Drive, type LapReference, type MapImage, type RaceCandidate, type RaceCourse, type RaceSelection,
   type Sample, type Session, type State } from './model';
 import './style.css';
+import './theme.css';
+import { startPersonality } from './personality';
 
 type Page = 'Drives' | 'Races' | 'Live' | 'Garage' | 'Stats' | 'Settings';
 const nav: Page[] = ['Drives', 'Races', 'Live', 'Garage', 'Stats'];
@@ -227,7 +229,7 @@ function Live({ state, trail, fail }: { state: State | null; trail: Sample[]; fa
       <div><h3>Best lap delta</h3><span className="muted">{reference.current.run?.car_name || 'Same car and route'}</span></div>
       <div className="pace-track">{pace !== null && <i style={{
         left: (pace < 0 ? 50 - Math.min(Math.abs(pace) * 12, 50) : 50) + '%',
-        width: Math.min(Math.abs(pace) * 12, 50) + '%', background: pace < 0 ? 'var(--mint)' : '#fb7787'
+        width: Math.min(Math.abs(pace) * 12, 50) + '%', background: pace < 0 ? 'var(--mint)' : '#d11a30'
       }} />}</div>
       <strong className={pace === null ? 'muted' : pace < 0 ? 'gain' : 'loss'}>{pace === null ? 'Waiting for a matching timed lap' : delta(pace)}</strong>
     </section>}
@@ -467,4 +469,5 @@ class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
   }
 }
 
+startPersonality();
 createRoot(document.getElementById('root')!).render(<Boundary><App /></Boundary>);

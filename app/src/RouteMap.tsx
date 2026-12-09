@@ -8,8 +8,8 @@ const world = (point: Point): XY => [
   2087415 + (point.z - 3888.595) * (2141 / -5751.675)
 ];
 const tileUrl = 'https://tiles.mapgenie.io/games/forza-horizon-6/one/default-v2';
-const speedPalette = [[255, 83, 104], [255, 145, 77], [255, 216, 92], [168, 235, 90], [72, 228, 129]];
-const ownColor = '#ff80bd', ghostColor = '#a9e8ff';
+const speedPalette = [[209, 26, 48], [209, 96, 26], [209, 165, 26], [123, 195, 39], [43, 191, 97]];
+const ownColor = '#d11a72', ghostColor = '#1aa0d1';
 const followMargin = 128;
 
 export function speedColor(mph: number, top: number) {
@@ -155,7 +155,7 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
         ctx.moveTo(points[0].x, points[0].y);
         for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
       }
-      ctx.strokeStyle = '#10121b'; ctx.lineWidth = reference ? 6 : 8; ctx.stroke();
+      ctx.strokeStyle = '#e7e4de'; ctx.lineWidth = reference ? 6 : 8; ctx.stroke();
       if (reference) {
         ctx.setLineDash([6, 4]);
         ctx.strokeStyle = ghostColor; ctx.lineWidth = 3; ctx.stroke();
@@ -165,8 +165,8 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
       function color(index: number) {
         const point = path[index];
         const drift = differences?.[index] ?? 0;
-        return mode === 'delta' && differences ? (drift < -.06 ? '#4de8b1' : drift > .06 ? '#fb7487' : '#ded8ec')
-          : mode === 'drive' ? ((point.brake ?? 0) > 20 ? '#fb7487' : (point.throttle ?? 0) > 180 ? '#6ce3be' : '#768da8')
+        return mode === 'delta' && differences ? (drift < -.06 ? '#28c28c' : drift > .06 ? '#d11a34' : '#312f2b')
+          : mode === 'drive' ? ((point.brake ?? 0) > 20 ? '#d11a34' : (point.throttle ?? 0) > 180 ? '#32b98f' : '#5f748c')
           : speedColor(point.speed_mph, projection!.high);
       }
       ctx.lineWidth = 4.5;
@@ -189,19 +189,19 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
       if (!ctx || !projection || !point) return;
       const [x, y] = projection.project(point);
       ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#121820'; ctx.stroke();
+      ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e4e1da'; ctx.stroke();
     }
     if (other) line(other, true);
     line(points);
     for (const marker of markers || []) {
       const point = points[marker.index];
       if (!point) continue;
-      dot(point, '#f5bc65', 9);
+      dot(point, '#cd881e', 9);
       const [x, y] = projection.project(point);
-      ctx.fillStyle = '#161c23'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e2ded7'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = '700 8px Segoe UI'; ctx.fillText(marker.label, x, y);
     }
-    dot(points[0], '#95aaae', 4.5);
+    dot(points[0], '#6e6960', 4.5);
   }, [points, other, projection, size, mode, markers, differences, resampled]);
   useEffect(() => {
     const view = canvas.current;
@@ -228,18 +228,18 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
         ctx.translate(u, v);
         ctx.rotate(Math.atan2(y - v, x - u));
         ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath();
-        ctx.fillStyle = ghostColor; ctx.fill(); ctx.strokeStyle = '#101521'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = ghostColor; ctx.fill(); ctx.strokeStyle = '#e5e1db'; ctx.lineWidth = 2; ctx.stroke();
         ctx.restore();
         return;
       }
       ctx.beginPath();
       if (isGhost) {
         ctx.moveTo(x, y - 13); ctx.lineTo(x + 13, y); ctx.lineTo(x, y + 13); ctx.lineTo(x - 13, y); ctx.closePath();
-        ctx.strokeStyle = '#101521'; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = '#e5e1db'; ctx.lineWidth = 5; ctx.stroke();
         ctx.strokeStyle = ghostColor; ctx.lineWidth = 2.5;
       } else {
         ctx.arc(x, y, 6.5, 0, Math.PI * 2);
-        ctx.fillStyle = ownColor; ctx.fill(); ctx.strokeStyle = '#121820'; ctx.lineWidth = 2;
+        ctx.fillStyle = ownColor; ctx.fill(); ctx.strokeStyle = '#e4e1da'; ctx.lineWidth = 2;
       }
       ctx.stroke();
     }

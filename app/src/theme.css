@@ -1,0 +1,123 @@
+/* vroom "Magazine" theme: cream paper, serif headlines, narrow grotesk for words and numbers.
+   Loaded after every other stylesheet. Fonts: Fraunces and Archivo, SIL Open Font License (see THIRD_PARTY_NOTICES.md). */
+@font-face { font-family: 'Fraunces'; src: url(./fonts/Fraunces.ttf) format('truetype'); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'Fraunces'; src: url(./fonts/Fraunces-Italic.ttf) format('truetype'); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: 'Archivo'; src: url(./fonts/Archivo.ttf) format('truetype'); font-weight: 100 900; font-stretch: 62% 125%; font-display: block; }
+
+:root {
+  --paper: #f4f1ea;
+  --sheet: #faf8f3;
+  --ink: #16140f;
+  --rule: #d9d2c3;
+  --serif: 'Fraunces', Georgia, serif;
+  --display: 'Archivo', 'Segoe UI', sans-serif;
+  --accent: #e0357c;
+  --accent-hover: #c42a6a;
+  --quiet: #6b665c;
+  --faint: #9a9385;
+  --line: #e2dccf;
+  --panel: var(--sheet);
+  --control: #ebe6db;
+  --control-hover: #e2dccf;
+  --selection: #ebe5d8;
+  --rad: 6px;
+  font-family: 'Archivo', 'Segoe UI', sans-serif;
+  font-stretch: 90%;
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+::selection { background: #e0357c33; }
+body { -webkit-font-smoothing: antialiased; }
+* { scrollbar-color: #cfc8b8 transparent; }
+
+/* Paper and rules instead of dark boxes */
+.workspace, .topbar, .video-shell { background: var(--paper); }
+.card { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--rad); }
+.topbar { border-bottom: 2px solid var(--ink); }
+dialog { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 24px 60px #2a221433; }
+dialog::backdrop { background: #16140f55; }
+
+/* Headlines are set like a magazine */
+.wordmark { font: italic 800 27px/1 var(--serif); letter-spacing: -.03em; position: relative; }
+.page-header h1, .race-head h1 { font: italic 600 clamp(36px, 4vw, 60px)/0.98 var(--serif); text-transform: none; letter-spacing: -.025em; }
+.garage-card h2 { font: italic 600 26px/1.05 var(--serif); text-transform: none; letter-spacing: -.01em; }
+h3, .panel-heading h3 { font-family: var(--serif); font-weight: 600; font-size: 17px; letter-spacing: -.005em; color: var(--ink); }
+.panel-heading h3 { font-size: 16px; }
+.eng-chat-head h2.vroomie-name { font: italic 700 26px/1 var(--serif); letter-spacing: -.02em; color: var(--ink); }
+.corner-head h3 { font: italic 600 32px/1 var(--serif); text-transform: none; }
+.page-header p, .race-head p { color: var(--quiet); }
+
+/* Buttons: pills, pink only for the main action */
+button { border-radius: 999px; }
+button.primary { background: var(--accent); color: #fff; }
+button.primary:hover { background: var(--accent-hover); }
+.topbar nav button { position: relative; border-bottom-color: transparent !important; color: var(--quiet); }
+.topbar nav button.nav-active { color: var(--ink); }
+.topbar nav button::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -2px; height: 2px; background: var(--accent);
+  transform: scaleX(0); transform-origin: left; transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+.topbar nav button:hover::after { transform: scaleX(.5); }
+.topbar nav button.nav-active::after { transform: scaleX(1); }
+.topbar nav button:hover { color: var(--ink); }
+input:not([type=range], [type=checkbox]), textarea, select { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; }
+
+/* ---------- Personality ---------- */
+/* Hover touches on icons */
+.icon-button svg, button svg { transition: transform .35s cubic-bezier(.3,1.6,.5,1); }
+.topbar-status .icon-button[aria-label="Settings"]:hover svg { transform: rotate(120deg); }
+button[aria-label="Restart replay"]:hover svg { transform: rotate(-300deg); transition-duration: .6s; }
+button[aria-label="Show favorites only"]:hover svg { transform: scale(1.3) rotate(72deg); }
+button[aria-label^="Zoom in"]:hover svg, button[aria-label^="Zoom into"]:hover svg { transform: scale(1.35); }
+button[aria-label^="Zoom out"]:hover svg { transform: scale(.75); }
+button.primary:hover svg { transform: translateX(3px); }
+button:hover .rec-dot { animation: rec-pulse .9s ease-in-out infinite; }
+button.danger-quiet:hover, button.danger:hover { animation: nope .4s ease-in-out; }
+.pb-badge { display: inline-block; transition: transform .3s cubic-bezier(.3,1.6,.5,1); }
+.pb-badge:hover { transform: rotate(-4deg) scale(1.08); }
+.wordmark::after { content: ''; position: absolute; left: -16px; top: 50%; width: 12px; height: 8px; transform: translateY(-50%);
+  background: repeating-linear-gradient(180deg, var(--accent) 0 2px, transparent 2px 4px); opacity: 0; transition: opacity .2s, left .3s; }
+.wordmark:hover { color: var(--accent); transform: skewX(-6deg); transition: transform .25s; }
+.wordmark:hover::after { opacity: 1; left: -20px; }
+@keyframes rec-pulse { 50% { transform: scale(1.6); box-shadow: 0 0 0 4px #e0357c33; } }
+@keyframes nope { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
+
+/* Margin note shown on hover */
+.margin-note { position: fixed; z-index: 1000; max-width: 250px; padding: 6px 11px 7px; pointer-events: none;
+  font: italic 500 14px/1.3 var(--serif); color: var(--ink); background: #fffdf8; border: 1px solid var(--rule);
+  box-shadow: 0 8px 24px #2a22141f; border-radius: 3px; opacity: 0; transform: translateY(4px) rotate(var(--tilt, 0deg));
+  transition: opacity .15s, transform .2s cubic-bezier(.2,.8,.2,1); }
+.margin-note::before { content: '\201C'; color: var(--accent); font-weight: 800; margin-right: 2px; }
+.margin-note.shown { opacity: 1; transform: translateY(0) rotate(var(--tilt, 0deg)); }
+
+/* Easter eggs */
+.egg-toast { position: fixed; z-index: 1001; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 18px;
+  font: italic 600 17px/1.2 var(--serif); color: var(--paper); background: var(--ink); border-radius: 999px;
+  box-shadow: 0 12px 32px #2a221440; transition: opacity .5s, transform .5s; }
+.egg-toast.gone { opacity: 0; transform: translate(-50%, 10px); }
+.egg-car { position: fixed; z-index: 1002; top: 14px; left: -80px; color: var(--accent); animation: egg-drive 2s cubic-bezier(.5,0,.6,1) forwards; }
+@keyframes egg-drive { to { left: calc(100vw + 80px); } }
+.topbar.revving { animation: rev .9s ease-out; }
+@keyframes rev { 10%, 30%, 50%, 70% { transform: translateX(-2px) translateY(1px); } 20%, 40%, 60% { transform: translateX(2px) translateY(-1px); } }
+html.drift-mode #root { transform: skewX(-2deg); transition: transform .6s cubic-bezier(.3,1.4,.5,1); }
+html.drift-mode .page-header h1, html.drift-mode .race-head h1 { color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html.drift-mode #root { transform: none; }
+}
+
+/* Race page details */
+.run-debrief, .deep-dive { border: 1px solid var(--line); border-radius: var(--rad); }
+.run-debrief h3, .run-debrief strong:first-child { font-family: var(--serif); }
+.analysis-more summary { font: 600 19px/1.2 var(--serif); letter-spacing: -.01em; }
+.analysis-more summary::after { content: '+'; font: 400 22px/1 var(--serif); color: var(--accent); transition: transform .25s; }
+.analysis-more[open] summary::after { transform: rotate(45deg); }
+.analysis-more summary small { font-family: 'Archivo', sans-serif; margin-left: auto; }
+.race-figures strong, .race-figures b { letter-spacing: -.02em; }
+.run-debrief-cols h3 { font: italic 600 24px/1.1 var(--serif); letter-spacing: -.015em; margin-bottom: 6px; }
+.run-debrief header p { font-family: var(--serif); font-weight: 500; font-style: italic; }
+.rail-title { font-family: 'Archivo', sans-serif; letter-spacing: .14em !important; }
+.race-row .race-name { font: italic 600 24px/1.1 var(--serif); text-transform: none; letter-spacing: -.015em; }
+.race-row:hover .race-name { color: var(--accent); }
+.race-row .race-time { letter-spacing: -.02em; }
+.wordmark:hover { background: none; }
