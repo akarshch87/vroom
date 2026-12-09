@@ -49,15 +49,18 @@ Rules:
 - Say "gained" or "faster" only for a negative delta and "lost" or "slower" only for a positive one. Put each gap in the same sentence as the turn it belongs to.
 - Be specific: name the turns and give their numbers. For "how did I improve" questions, call turn_progress and name the turns that changed most, not just the overall time.
 - If the data cannot answer the question, say what is missing (for example, choose a reference attempt).
+- S and T labels are different places: S14 is a straight, T14 is a turn. Stay on exactly the label the driver named.
+- Never write tool field names such as delta_s or attempt_s. Say it in words, for example "you lost 0.33 s".
 - Always say which comparison your numbers come from (for example "your best finish vs your theoretical best lap", or "run 12 vs run 9")."""
 
 VIEW_PROMPTS = {
     'all': """The driver is on the All runs view, which covers every run on this course. The attempt is their best finish and the
 reference is their theoretical best lap: their best sections stitched into one lap. For any question about best, typical or slowest
 times in a section, "my best run", or comparing runs, call all_runs_by_split; it lists each section's fastest, typical and slowest
-times with the run they came from. The single fastest time in a section is not always in the theoretical best lap, and the tool says why.""",
+times with the run they came from. The single fastest time in a section is not always in the theoretical best lap, and the tool says why.
+To compare any runs in one section (for example the best finish against the run with the fastest time there), call section_runs.""",
     'one': """The driver is on the One run view, looking at one run against the ghost they picked. Answer about this run against that
-ghost (race_overview names both). Use all_runs_by_split only when they ask how this run compares with their other runs.""",
+ghost (race_overview names both). Use all_runs_by_split or section_runs only when they ask how this run compares with their other runs.""",
 }
 
 
@@ -198,13 +201,17 @@ class Toolbox:
         ('all_runs_by_split', 'Every run on this course, section by section: fastest, typical (median) and slowest time with the run each came from, '
          'your best finish\'s time, and the time used in your theoretical best lap and which run it came from. Optional split ("T3" or "S14") for one section.',
          {'split': {'type': 'string'}}),
+        ('section_runs', 'Measurements of chosen runs in one section, side by side: time, entry, slowest and exit speed, brake point and '
+         'throttle pickup. runs is a list of run numbers as the app shows them (for example [42, 22]); leave it out for your best finish, '
+         'the fastest run here and the run used in the theoretical best lap. Use this to compare any two runs.',
+         {'split': {'type': 'string'}, 'runs': {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}, 'maxItems': 6}}),
         ('driving_models', 'Status and holdout validation of the local per-corner time model, model expectations for this attempt, and anomalous corners.', {}),
     ]
 
     def specs(self):
         for name, description, properties in self.SPECS:
             yield name, description, dict(type='object', properties=properties, additionalProperties=False,
-                                          **({'required': ['turn']} if name == 'corner_detail' else {}))
+                                          **({'required': ['turn']} if name == 'corner_detail' else {'required': ['split']} if name == 'section_runs' else {}))
 
     def call(self, name, arguments):
         method = getattr(self, 'tool_' + name, None) if name in {spec[0] for spec in self.SPECS} else None
@@ -340,14 +347,59 @@ class Toolbox:
             if source:
                 entry.update(theoretical_best_s=_round(source['seconds'], 3), theoretical_best_run=self._who(source['key']))
                 if source['key'] != runs[rows[0]['run']]['key']:
-                    entry['why_fastest_not_used'] = ('The theoretical best lap only uses finished runs in this car and only joins sections whose speeds '
-                                                     'match where they meet, so the fastest time here did not fit.')
+                    entry['why_fastest_not_used'] = ('The theoretical best lap only joins sections where your speed and engine revs match at '
+                                                     'the seams. The fastest time here did not match the sections around it, and using it '
+                                                     'would have made the whole lap slower.')
             result.append(entry)
             if i < len(self.splits):
                 self._note([self.splits[i]])
         if wanted and not result:
             return dict(error=f'{split} is not a section of this course.')
         return dict(comparison=self.comparison(), total_runs=len(runs), splits=result)
+
+    def tool_section_runs(self, split, runs=None):
+        overview = self.overview
+        if not overview:
+            return dict(error='The list of every run on this course is not available.')
+        wanted = str(split).strip().upper().replace(' ', '')
+        index = next((i for i, item in enumerate(overview['splits'])
+                      if (f"T{item['corner']}" if item['corner'] else f"S{item['number']}") == wanted), None)
+        if index is None:
+            return dict(error=f'{split} is not a section of this course.')
+        item, every = overview['splits'][index], overview['runs']
+        rows = {every[row['run']]['number']: row for row in item['rows'] if row.get('seconds') is not None}
+        if runs:
+            numbers = [int(number) for number in runs]
+        else:
+            numbers = []
+            best = next((run['number'] for run in every if run['key'] == overview.get('best')), None)
+            fastest = min(rows, key=lambda number: rows[number]['seconds']) if rows else None
+            sources = (self.review.get('ideal') or {}).get('sectors') or []
+            source = sources[index]['key'] if index < len(sources) and sources[index] else None
+            stitched = next((run['number'] for run in every if run['key'] == source), None)
+            for number in (best, fastest, stitched):
+                if number is not None and number not in numbers:
+                    numbers.append(number)
+        result = []
+        for number in numbers:
+            row = rows.get(number)
+            if row is None:
+                result.append(dict(run=f'run {number}', note='no clean telemetry for this run here'))
+                continue
+            run = every[row['run']]
+            brake = row.get('brake_at')
+            result.append(dict(run=self._who(run['key']), time_s=_round(row['seconds'], 3),
+                               entry_speed=f"{_round(row['entry_speed'] * MPH, 1)} mph",
+                               slowest_speed=f"{_round(row['min_speed'] * MPH, 1)} mph",
+                               exit_speed_back_on_gas=f"{_round(row['gas_speed'] * MPH, 1)} mph" if row.get('gas_speed') is not None else None,
+                               brake_point='carried from the section before' if row.get('brake_carried') else
+                               None if brake is None else f'{_round(abs(brake), 1)} m ' + ('before the start' if brake < 0 else 'after the start'),
+                               throttle_pickup='never lifted' if row.get('flat_out') else
+                               None if row.get('throttle_at') is None else f"{_round(row['throttle_at'], 1)} m after the start",
+                               peak_tire_slip=_round(row.get('slip_ratio'))))
+        if index < len(self.splits):
+            self._note([self.splits[index]])
+        return dict(split=wanted, runs=result)
 
     def tool_driving_models(self):
         models = self.review['models']

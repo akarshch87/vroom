@@ -124,6 +124,12 @@ class AssistantTests(unittest.TestCase):
         self.assertTrue(row['fastest_run'].startswith('run '))
         self.assertIn('error', tools.call('all_runs_by_split', dict(split='T99')))
         self.assertIn('error', Toolbox(self.review).call('all_runs_by_split', {}))
+        side = tools.call('section_runs', dict(split='T1'))['runs']
+        self.assertTrue(side and all(item['run'].startswith('run ') for item in side))
+        self.assertTrue(side[0]['entry_speed'].endswith('mph'))
+        picked = tools.call('section_runs', dict(split='T1', runs=[2, 1]))['runs']
+        self.assertEqual([item['run'].split()[1] for item in picked], ['2', '1'])
+        self.assertIn('error', tools.call('section_runs', dict(split='S99')))
 
     def test_grounded_answer_with_replay_links(self):
         delta = round(self.row['delta'], 2)
