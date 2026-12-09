@@ -224,3 +224,11 @@ dialog { box-shadow: 0 24px 60px #2a221433; }
 
 /* Telemetry odds and ends still on the old grey */
 .slip-tile small, .slip-caption { color: var(--ink); }
+
+/* Hover word animations (personality.ts sets data-morph) */
+button[data-morph] { color: transparent !important; position: relative; }
+button[data-morph]::before { content: attr(data-morph); position: absolute; left: 0; right: auto; top: 50%; transform: translateY(-50%);
+  padding: inherit; white-space: nowrap; color: var(--ink); pointer-events: none; z-index: 2; background: var(--paper); }
+.topbar nav button[data-morph]::before { padding: 0 12px; font-style: italic; color: var(--accent); }
+.wordmark[data-morph]::before { color: var(--accent); padding: 4px 2px; }
+.topbar-status button[data-morph]::before { color: var(--accent); }

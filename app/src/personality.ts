@@ -78,8 +78,9 @@ function marginNotes() {
     if (target === current) return;
     hide();
     if (!target || (target as HTMLButtonElement).disabled) return;
+    if (morphs.some(([match]) => match(target))) return;
     const rule = rules.find(r => r.match(target));
-    if (!rule || Date.now() - lastShown < 20000 || Math.random() > 0.28) return;
+    if (!rule || Date.now() - lastShown < 5000 || Math.random() > 0.65) return;
     current = target;
     timer = window.setTimeout(() => {
       if (current !== target || !target.isConnected) return;
@@ -94,6 +95,48 @@ function marginNotes() {
   });
   document.addEventListener('pointerdown', hide, true);
   window.addEventListener('blur', hide);
+}
+
+
+// Hovering the logo and the top tabs turns their words into little animations.
+// The animated word is drawn over the button from a data attribute, so React's own text is never touched.
+type Morph = (set: (text: string) => void, done: () => boolean) => void;
+const frames = (list: string[], every: number): Morph => (set, done) => {
+  list.forEach((frame, i) => setTimeout(() => { if (!done()) set(frame); }, i * every));
+};
+const scramble = (word: string): Morph => (set, done) => {
+  const glyphs = '0123456789%+.:';
+  for (let step = 0; step <= word.length * 3; step++) setTimeout(() => {
+    if (done()) return;
+    const fixed = Math.floor(step / 3);
+    set(word.split('').map((c, i) => i < fixed ? c : glyphs[Math.floor(Math.random() * glyphs.length)]).join(''));
+  }, step * 28);
+};
+const morphs: [(el: HTMLElement) => boolean, Morph][] = [
+  [el => el.classList.contains('wordmark'), frames(['beep', 'beep beep', 'beep beep!'], 110)],
+  [el => nav(el, 'races'), frames(Array.from({ length: 10 }, (_, k) => 'vr' + 'o'.repeat(k + 1) + 'm'), 34)],
+  [el => nav(el, 'live'), frames(['l', 'li', 'liv', 'live', 'live!', 'on air'], 55)],
+  [el => nav(el, 'garage'), frames(['gara', 'garaa', 'garaaa', 'garaaaahj'], 70)],
+  [el => nav(el, 'stats'), scramble('stats')],
+  [el => text(el) === 'start drive', frames(['send', 'send it', 'send it!'], 90)],
+  [el => text(el) === 'stop drive', frames(['brakes!', 'brakes!!'], 120)],
+];
+function hoverMorphs() {
+  let active: HTMLElement | null = null;
+  const stop = () => { if (active) { delete active.dataset.morph; delete active.dataset.morphing; } active = null; };
+  document.addEventListener('pointerover', event => {
+    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('button');
+    if (target === active) return;
+    stop();
+    if (!target || (target as HTMLButtonElement).disabled) return;
+    const found = morphs.find(([match]) => match(target));
+    if (!found) return;
+    active = target; target.dataset.morphing = '1';
+    const mine = target;
+    if (reduced()) { found[1](text => { mine.dataset.morph = text; }, () => false); return; }
+    found[1](text => { if (active === mine) mine.dataset.morph = text; }, () => active !== mine);
+  });
+  window.addEventListener('blur', stop);
 }
 
 // Up up down down left right left right B A: drift mode.
@@ -155,5 +198,5 @@ function lateNight() {
 }
 
 export function startPersonality() {
-  marginNotes(); konami(); rev(); wordmarkCar(); lateNight();
+  marginNotes(); hoverMorphs(); konami(); rev(); wordmarkCar(); lateNight();
 }
