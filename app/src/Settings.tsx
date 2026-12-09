@@ -112,7 +112,6 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
     </section>
     <EngineerSettings fail={fail} />
     <section className="card settings-panel"><h3><Music2 size={18} /> Soundtrack</h3>
-      <p>vroom logs songs reported by Windows media controls. Connect Spotify to use its playback integration.</p>
       <form className="inline-form" onSubmit={e => { e.preventDefault(); void call('spotify', client.trim()).catch(fail); }}>
         <input aria-label="Spotify client ID" value={client} placeholder="Spotify client ID" autoComplete="off" onChange={e => setClient(e.target.value)} />
         <button disabled={!client.trim() || state?.spotify === 'connecting'}>{state?.spotify === 'connecting' ? 'Connecting…' : 'Connect Spotify'}</button>
@@ -123,7 +122,6 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
       </div>}
     </section>
     <section className="card settings-panel"><h3><Smartphone size={18} /> Phone view</h3>
-      <p>View your live instruments on a phone connected to the same network.</p>
       <button onClick={() => call('phone').catch(fail)}>{state?.phone_url ? 'Turn off phone view' : 'Turn on phone view'}</button>
       {state?.phone_url && <>
         <a className="phone-link" href={state.phone_url} onClick={event => {
@@ -170,7 +168,6 @@ function EngineerSettings({ fail }: { fail: (error: unknown) => void }) {
   const changed = status && (draft.provider !== status.settings.provider || draft.model !== status.settings.model
     || draft.base_url !== status.settings.base_url || draft.api_key !== '');
   return <section className="card settings-panel"><h3><Bot size={18} /> vroomie</h3>
-    <p>Answers questions about your races. vroom measures every number itself; the AI only explains them.</p>
     <form className="engineer-ai-form" onSubmit={event => {
       event.preventDefault();
       void run('engineerAiSet', { ...draft, base_url: addressed ? draft.base_url : '', api_key: cloud ? (draft.api_key || null) : '' });

@@ -336,7 +336,6 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
     {bestCorners === 'loading' && <p className="eng-notice">Finding your best ever run through every corner…</p>}
     {bestCorners === 'failed' && <p className="eng-notice">Not enough data to find your best at every corner yet, so this compares with the ghost.</p>}
     {overview && !bestMode && modelled && <p className="eng-notice">This attempt doesn't line up with your other runs corner for corner, so this compares with the ghost.</p>}
-    {bestMode && <p className="eng-notice">Every corner is compared with your fastest clean run through it in this car, class and PI. The ghost on the map and traces is still your best finish.</p>}
     {/* With one finish, the stitched best lap is just this run: say so instead of comparing it with itself. */}
     {stitched && onlyFinish && <p className="eng-notice">This is your only clean finish here, so your best lap is this run. Race it again to get something to compare against.</p>}
     {!solo && debrief && !(stitched && onlyFinish) && <Debrief report={debrief} pick={pickTurn} seed={run.key + '|' + (reference?.key ?? '')} who={who} notes={notes}
@@ -401,11 +400,11 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
             : channelOrder.filter(item => item === channel || panels.channels.includes(item)))} />{channelNames[channel]}</label>)}</div>
       {panels.channels.length > 0 && <LapTraces data={data} cursor={cursor} corner={zoom ? corner : undefined} channels={panels.channels} span={span}
         telemetry={telemetry} select={point} selectCorner={marker} setSpan={setSpan} />}
-      <p className="eng-muted">{data.comparison ? `Solid is you, dashed is ${stitched ? 'your best section of every turn, stitched into one lap' : 'the ghost'}. RPM, gear, power and tire slip are yours only. Shaded bands are corners. ` : ''}Drag to scrub, swipe sideways with two fingers to move along the lap, pinch or ctrl + scroll to zoom.</p>
+      <p className="eng-muted">{data.comparison ? `Solid is you, dashed is ${stitched ? 'your best section of every turn, stitched into one lap' : 'the ghost'}. Shaded bands are corners.` : ''}</p>
     </section>}
     {panels.more && !solo && <div className="analysis-more">
       <details open={section === 'sectors'}><summary onClick={event => { event.preventDefault(); toggle('sectors')(); }}>
-        <span>Corner by corner</span><small>Your time in every corner and straight, next to {stitched ? 'your theoretical best lap' : "the ghost's"}</small></summary>
+        <span>Corner by corner</span></summary>
         {section === 'sectors' && stitched && <p className="eng-muted">The theoretical best lap only joins sections whose speeds match, so it doesn't always use your single fastest time in a section. This run can be quicker in some sections, so the gaps don't add up to the total on their own.</p>}{section === 'sectors' && <div>{rows(splits)}</div>}</details>
       <details open={section === 'ideal'}><summary onClick={event => { event.preventDefault(); toggle('ideal')(); }}>
         <span>Theoretical best <span className="not-ml">not ML</span></span><small>{ideal?.estimate != null ? time(ideal.estimate) + ': your fastest section of the track from every run, joined where the speeds match' : 'Needs a few clean finishes first'}</small></summary>
@@ -419,7 +418,6 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
             <option value="car">Current car</option><option value="class">Current class</option><option value="all">All cars</option></select></label>
             {ideal ? <><dl className="eng-total"><div><dt>Theoretical best (sections that join up)</dt><dd>{time(ideal.estimate)}</dd></div>
               <div><dt>Every fastest section added up</dt><dd>{time(ideal.raw)}</dd></div><div><dt>Your best finish</dt><dd>{time(ideal.best)}</dd></div></dl>
-              <p className="eng-muted">Plain arithmetic on your own times, not ML. From {ideal.eligible} {ideal.eligible === 1 ? 'run' : 'runs'}. Click a section to watch it.</p>
               {(ideal.sectors.length ? ideal.sectors : ideal.raw_sectors).map((source, i) => {
                 const attempt = runs.find(item => item.key === source.key);
                 const numbered = history?.runs.find(item => item.key === source.key)?.number;
@@ -428,7 +426,7 @@ export function RaceEngineer({ run, reference, runs, seek, openDrive, openAttemp
                   <span>{[numbered != null ? `Run ${numbered}` : null, car, setup(source.config)].filter(Boolean).join(' · ')}</span><strong>{seconds(source.seconds)}</strong><ArrowUpRight size={14} /></button>;
               })}</> : <p className="eng-muted">A complete set of clean, aligned sectors is needed.</p>}</div></div>}</details>
       <details open={section === 'profile'}><summary onClick={event => { event.preventDefault(); toggle('profile')(); }}>
-        <span>Driver profile</span><small>Are you getting faster, what you keep doing, and the one ML model</small></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} pickTurn={pickTurn} />}</details>
+        <span>Driver profile</span></summary>{section === 'profile' && <Profile data={data} seek={t => seek(t, true)} pickTurn={pickTurn} />}</details>
       {data.vehicle && <details open={section === 'car'}><summary onClick={event => { event.preventDefault(); toggle('car')(); }}>
         <span>Car details</span><small>{setup(data.config)} · {number(data.coverage * 100)}% route coverage</small></summary>
         {section === 'car' && <VehicleDetails data={data} reference={stitched ? undefined : reference} />}</details>}
@@ -504,7 +502,6 @@ function Profile({ data, seek, pickTurn }: { data: Analysis; seek: (time: number
     })}
     {!profile.trends.length && <p className="eng-muted">Finish a recorded race and this fills in.</p>}
     <h3>Things you keep doing</h3>
-    {profile.patterns.length > 0 && <p className="eng-muted">At each turn, your slower runs compared with your fastest clean run through that turn. Listed when most of the slower runs do it. Math, not ML.</p>}
     {profile.patterns.map(item => <p key={item.label} className="habit"><b>{item.label} than your fastest run</b> at {item.occurrences}{profile.corners ? ` of ${profile.corners}` : ''} turns:{' '}
       {(item.turns ?? []).map((turn, i) => <span key={turn.corner}>{i ? ', ' : ''}<button type="button" className="text-link" title={`${turn.runs} of ${turn.slower} slower runs`}
         onClick={() => pickTurn?.(turn.corner)}>T{turn.corner}</button></span>)}</p>)}
@@ -521,7 +518,7 @@ function Profile({ data, seek, pickTurn }: { data: Analysis; seek: (time: number
           <div className={models.status === 'validated' ? 'winner' : ''}><dt>ML guess</dt><dd>off by {seconds(models.validation.model.mae)} on average</dd></div>
           <div className={models.status === 'validated' ? '' : 'winner'}><dt>Your typical time</dt><dd>off by {seconds(models.validation.baseline.mae)} on average</dd></div>
         </dl>
-        <p className="eng-muted">Using: <b>{models.status === 'validated' ? 'the ML guess' : 'your typical time'}</b>. The ML switches on only when it's more accurate. Updates as you race more.</p>
+        <p className="eng-muted">Using: <b>{models.status === 'validated' ? 'the ML guess' : 'your typical time'}</b>.</p>
       </div>}
       <details className="corner-all"><summary>How the model is doing (for nerds)</summary>
         <p>{models.status[0].toUpperCase() + models.status.slice(1)} · Version {models.version} · {models.available} measured corners · {models.rows} prior observations · {models.runs ?? 0} earlier runs</p>

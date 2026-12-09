@@ -103,8 +103,7 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
     return { group, best, manual, last };
   }).sort((a, b) => b.last - a.last || a.group.name.localeCompare(b.group.name));
   return <div className="race-page">
-    <header className="page-header"><div className="page-title"><h1>Races</h1>
-      <p>Every race you have recorded, with your best time. Pick one to review it.</p></div></header>
+    <header className="page-header"><div className="page-title"><h1>Races</h1></div></header>
     {!rows.length ? <div className="empty roomy"><strong>{loading ? 'Loading races…' : 'No races yet'}</strong>
       {!loading && <span>Finish a race in Forza with Data Out on and it shows up here.</span>}</div>
       : <div className="race-table" role="table" aria-label="Recorded races">
@@ -121,7 +120,6 @@ function RaceIndex({ groups, historical, catalog, loading, select, fail, saved }
           <span role="cell">{last ? shortDate.format(last) : '—'}</span>
         </button>)}
       </div>}
-    <p className="muted race-footnote">Restarts and unfinished attempts are kept inside each race. To name a race that wasn't recognized, open the drive and choose Edit.</p>
     <HistoricalResults catalog={catalog} rows={historical} fail={fail} saved={rows => saved(rows)} />
   </div>;
 }

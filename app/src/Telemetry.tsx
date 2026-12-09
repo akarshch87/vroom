@@ -66,10 +66,10 @@ export function RecordingHud({ point, sample }: { point?: Point; sample?: Sample
   const lapTime = sample && sample.race_position > 0 && sample.current_lap_s > 0 ? sample.current_lap_s : 0;
   return <div className="recording-hud" aria-label="Recording telemetry">
     <div className="recording-hud-inputs">
-      <Meter label="Throttle" value={throttle} hue="#a4d11a" />
+      <Meter label="Throttle" value={throttle} hue="#6f8f00" />
       <Meter label="Brake" value={brake} hue="#d11a30" />
       {sample && Number.isFinite(sample.steering) &&
-        <Meter label="Steering" value={sample.steering / 1.27} hue="#34b795" center />}
+        <Meter label="Steering" value={sample.steering / 1.27} hue="#13866b" center />}
     </div>
     {(metrics.length > 0 || lapTime > 0) && <div className="recording-hud-extra">
       {metrics.map(({ label, value, unit, places }) => <span key={label}>{label} <b>{number(value, places)} {unit}</b></span>)}
@@ -106,11 +106,11 @@ export function Cockpit({ sample, point, trail = [], showSlip = false, show }: {
     {visible('engine') && <section className="card gauge-card">
       <h3><Gauge size={17} /> Engine</h3>
       <div className="shift-strip" aria-label="Shift lights">{Array.from({ length: 12 }, (_, i) =>
-        <i key={i} style={{ '--lamp': i > 9 ? '#d11a30' : i > 6 ? '#ca9120' : '#a4d11a' } as React.CSSProperties}
+        <i key={i} style={{ '--lamp': i > 9 ? '#d11a30' : i > 6 ? '#b06d00' : '#6f8f00' } as React.CSSProperties}
           className={(i + 1) / 12 <= ratio ? 'lit' : ''} />)}</div>
       <div className="tach">
         <svg viewBox="0 0 220 184" aria-hidden="true">
-          <defs><linearGradient id={id}><stop stopColor="#32b868" /><stop offset="0.7" stopColor="#a8d11a" /><stop offset="1" stopColor="#d11a3a" /></linearGradient></defs>
+          <defs><linearGradient id={id}><stop stopColor="#1e8f4e" /><stop offset="0.7" stopColor="#8a9a00" /><stop offset="1" stopColor="#d11a3a" /></linearGradient></defs>
           <path className="tach-track" d="M 49 155 A 86 86 0 1 1 171 155" pathLength="100" />
           <path className="tach-progress" d="M 49 155 A 86 86 0 1 1 171 155" pathLength="100"
             stroke={'url(#' + id + ')'} strokeDasharray={(ratio * 100) + ' 100'} />
@@ -121,10 +121,10 @@ export function Cockpit({ sample, point, trail = [], showSlip = false, show }: {
     </section>}
     {visible('inputs') && <section className="card controls-card">
       <h3>Driver inputs</h3>
-      <Meter label="Throttle" value={value('throttle', point?.throttle)} hue="#a4d11a" />
+      <Meter label="Throttle" value={value('throttle', point?.throttle)} hue="#6f8f00" />
       <Meter label="Brake" value={value('brake', point?.brake)} hue="#d11a30" />
       <Meter label="Clutch" value={value('clutch')} hue="#2279c9" />
-      <Meter label="Steering" center value={sample?.steering == null ? undefined : sample.steering / 1.27} hue="#34b795" />
+      <Meter label="Steering" center value={sample?.steering == null ? undefined : sample.steering / 1.27} hue="#13866b" />
       <div className="mini-metrics"><span>Power <b>{number(sample && sample.power_w / 745.7)} hp</b></span>
         <span>Torque <b>{number(sample?.torque_nm)} Nm</b></span></div>
     </section>}

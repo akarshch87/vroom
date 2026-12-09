@@ -16,8 +16,8 @@ function coordinate(x: number, y: number, connected = false) {
 /** Time gap colours: grey when even, fading to green the further ahead and to red the further behind. No yellow in between. */
 export function gapColor(shade: number) {
   const t = (shade - 15) / 15;
-  if (Math.abs(t) < .07) return 'hsl(0 0% 70%)';
-  return `hsl(${t > 0 ? 140 : 0} ${Math.round(25 + Math.abs(t) * 60)}% ${Math.round(70 - Math.abs(t) * 8)}%)`;
+  if (Math.abs(t) < .07) return 'hsl(40 6% 55%)';
+  return `hsl(${t > 0 ? 145 : 355} ${Math.round(35 + Math.abs(t) * 50)}% ${Math.round(48 - Math.abs(t) * 8)}%)`;
 }
 
 export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClock, size = [720, 300], deltas, selected, labelOf }: { data: Analysis; cursor: number;
@@ -147,7 +147,7 @@ export function CourseMap({ data, cursor, corner, mode, select, marker, ghostClo
   }}>
     <path className="eng-course-bed" d={view.line} />
     {[...view.bands].map(([shade, d]) => <path key={shade} className="eng-course-line" d={d}
-      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' ? gapColor(shade) : `hsl(${shade * 4} 78% 64%)`} />)}
+      stroke={mode === 'ideal' || shade < 0 ? 'var(--eng-pink)' : mode === 'delta' ? gapColor(shade) : `hsl(${shade * 4} 72% 42%)`} />)}
     <path className={`eng-course-reference ${mode === 'ideal' ? 'synthetic' : ''}`} d={mode === 'ideal' ? view.ghostLine : view.reference} />
     {deltas && corners.map((bend, index) => {
       const [x, y] = view.project(...route[bend.apex]);

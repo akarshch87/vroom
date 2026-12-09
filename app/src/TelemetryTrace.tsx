@@ -9,12 +9,12 @@ type Channel = { label: string; field: string; color: string; unit: string; scal
 type Series = Channel & { values: Datum[]; high: number; slipGain?: number };
 
 const channels: Channel[] = [
-  { label: 'Speed', field: 'speed_mph', color: '#1a98d1', unit: 'mph', fromPoints: true },
-  { label: 'Throttle', field: 'throttle', color: '#a4d11a', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
+  { label: 'Speed', field: 'speed_mph', color: '#1f78b4', unit: 'mph', fromPoints: true },
+  { label: 'Throttle', field: 'throttle', color: '#6f8f00', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
   { label: 'Brake', field: 'brake', color: '#d11a30', unit: '%', scale: 100, factor: 100 / 255, fromPoints: true },
-  { label: 'RPM', field: 'rpm', color: '#471ad1', unit: 'rpm' },
-  { label: 'Steering', field: 'steering', color: '#cc8b1f', unit: '%', scale: 100, factor: 100 / 127, signed: true },
-  { label: 'Power', field: 'power_w', color: '#32b958', unit: 'hp', factor: 1 / 745.7, signed: true },
+  { label: 'RPM', field: 'rpm', color: '#6a3fc1', unit: 'rpm' },
+  { label: 'Steering', field: 'steering', color: '#b06d00', unit: '%', scale: 100, factor: 100 / 127, signed: true },
+  { label: 'Power', field: 'power_w', color: '#1e8f4e', unit: 'hp', factor: 1 / 745.7, signed: true },
   { label: 'Slip', field: 'tire_combined_slip', color: '#c62568', unit: '', scale: 2 }
 ];
 

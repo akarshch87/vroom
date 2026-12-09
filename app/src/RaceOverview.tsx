@@ -174,7 +174,6 @@ export function RaceOverview({ data: everything, open, finishes, carName, embedd
         {theory != null ? <>
           <strong>{clock(theory, true)}</strong>
           <p>{Number.isFinite(realBest) ? <>Your real best is {clock(realBest, true)}. <b>You left {(realBest - theory).toFixed(2)} s on the table.</b></> : 'No full finish yet to compare it with.'}</p>
-          <small>Your fastest clean run through every corner and straight, stitched together. The pieces might not chain into one real lap.</small>
           <details><summary>Where each piece comes from</summary>
             <div className="theory-pieces">{stats.map(item => item && <button type="button" key={item.split.number} onClick={() => go(item.best)}
               title={`${splitName(item.split)}: ${item.best.seconds.toFixed(2)} s in run ${data.runs[item.best.run].number} (${raceDate(data.runs[item.best.run].date)})`}>
@@ -263,7 +262,6 @@ function DeepDive({ data, stats, chosen, pick, go }: { data: Overview; stats: (S
       <select aria-label="Corner or straight" value={chosen?.split.number ?? ''} onChange={event => pick(Number(event.target.value))}>
         {data.splits.map(split => <option key={split.number} value={split.number}>{splitName(split)}{split.rows.length < ENOUGH ? ' (not enough runs)' : ''}</option>)}
       </select>
-      <small className="eng-muted">Fastest and slowest here are your quickest and slowest clean runs through {chosen ? splitName(chosen.split) : 'this part'}, by time. Every other row shows what that same run did, so it isn't always the highest or lowest number. Middle value is the middle of all your runs for that row alone, so its run can change row to row. Exit speed in a turn is where you got back on the gas; on a straight it's the end line. Click a value to watch it.</small>
       <span className="deep-key"><i className="box" />Middle half of your runs<i className="tick" />Middle value<i className="dot best" />Fastest run here<i className="dot worst" />Slowest run here<i className="dot finish" />Your best finish</span>
     </header>
     {!chosen ? <p className="eng-muted">Nobody got cleanly through this part yet.</p>
