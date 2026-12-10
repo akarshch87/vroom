@@ -127,7 +127,7 @@ function rev() {
   });
 }
 
-// Click the wordmark seven times quickly and a car drives across the top bar.
+// Click the wordmark seven times quickly and a car drives across the top bar (no message, just the car).
 function wordmarkCar() {
   let clicks: number[] = [];
   document.addEventListener('click', event => {
@@ -136,7 +136,6 @@ function wordmarkCar() {
     clicks = [...clicks.filter(time => now - time < 2500), now];
     if (clicks.length < 7) return;
     clicks = [];
-    toast('ok ok, we get it, you like cars.');
     if (reduced()) return;
     const car = document.createElement('div');
     car.className = 'egg-car'; car.setAttribute('aria-hidden', 'true');
