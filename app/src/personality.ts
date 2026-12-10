@@ -40,7 +40,7 @@ const liveLine: Morph = (set, done) => {
 };
 const morphs: [(el: HTMLElement) => boolean, Morph[]][] = [
   [el => el.classList.contains('wordmark'), [roll('vr', 'o', 'm', 10)]],
-  [el => nav(el, 'races'), say('black', 'white', 'brown', 'really?', 'don\u2019t click', 'no need really')],
+  [el => nav(el, 'races'), say('really?', 'don\u2019t click', 'no need really')],
   [el => nav(el, 'live'), [liveLine]],
   [el => nav(el, 'stats'), say('nerd')],
   [el => nav(el, 'garage'), say('yeah see your made up garage', 'not real at all btw', 'what about your cars irl')],
