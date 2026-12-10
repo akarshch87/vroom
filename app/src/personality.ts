@@ -42,7 +42,7 @@ const morphs: [(el: HTMLElement) => boolean, Morph[]][] = [
   [el => el.classList.contains('wordmark'), [roll('vr', 'o', 'm', 10)]],
   [el => nav(el, 'races'), say('black', 'white', 'brown', 'really?', 'don\u2019t click', 'no need really')],
   [el => nav(el, 'live'), [liveLine]],
-  [el => nav(el, 'stats'), say('nerd', 'dork')],
+  [el => nav(el, 'stats'), say('nerd')],
   [el => nav(el, 'garage'), say('yeah see your made up garage', 'not real at all btw', 'what about your cars irl')],
   [el => text(el) === 'start drive', say('don\u2019t', 'for the sake of the pedestrians no', 'you\u2019re a danger', 'dude', 'oh god no',
     'stop raising rates for everyone else', 'awww that\u2019s cute')],
