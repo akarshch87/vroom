@@ -11,6 +11,7 @@ const tileUrl = 'https://tiles.mapgenie.io/games/forza-horizon-6/one/default-v2'
 const speedPalette = [[200, 30, 50], [214, 92, 24], [196, 140, 0], [112, 150, 20], [22, 138, 74]];
 const ownColor = '#e0357c', ghostColor = '#1f78b4';
 const followMargin = 128;
+const speedSteps = 40;
 
 export function speedColor(mph: number, top: number) {
   const shade = Math.max(0, Math.min(1, (Number.isFinite(mph) ? mph : 0) / Math.max(1, top))) * (speedPalette.length - 1);
@@ -130,11 +131,14 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
     const view = route.current;
     if (!view || !projection) return;
     const ratio = window.devicePixelRatio || 1;
-    view.width = Math.round(projection.width * ratio);
-    view.height = Math.round(projection.height * ratio);
+    // Resizing a canvas throws away its memory and makes the graphics card allocate a new one; only do it when the size changes.
+    const pixelWidth = Math.round(projection.width * ratio), pixelHeight = Math.round(projection.height * ratio);
+    if (view.width !== pixelWidth) view.width = pixelWidth;
+    if (view.height !== pixelHeight) view.height = pixelHeight;
     const ctx = view.getContext('2d');
     if (!ctx) return;
-    ctx.scale(ratio, ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, projection.width, projection.height);
     ctx.lineJoin = ctx.lineCap = 'round';
 
     function line(path: Point[], reference = false) {
@@ -162,27 +166,40 @@ export function RouteMap({ points, cursorPoints = points, time, seek, custom, ot
         ctx.setLineDash([]);
         return;
       }
+      // Speed is shown in small colour steps so the whole route draws as a few strokes, one per colour.
+      // Stroking every segment on its own (with its own blend) made the graphics card stall for a quarter
+      // of a second whenever the map followed the car, which froze the gameplay video too.
+      const top = projection.high;
       function color(index: number) {
         const point = path[index];
         const drift = differences?.[index] ?? 0;
-        return mode === 'delta' && differences ? (drift < -.06 ? '#0f9a57' : drift > .06 ? '#d11a34' : '#312f2b')
-          : mode === 'drive' ? ((point.brake ?? 0) > 20 ? '#d11a34' : (point.throttle ?? 0) > 180 ? '#138a5e' : '#5f748c')
-          : speedColor(point.speed_mph, projection!.high);
+        if (mode === 'delta' && differences) return drift < -.06 ? '#0f9a57' : drift > .06 ? '#d11a34' : '#312f2b';
+        if (mode === 'drive') return (point.brake ?? 0) > 20 ? '#d11a34' : (point.throttle ?? 0) > 180 ? '#138a5e' : '#5f748c';
+        const step = Math.round(Math.max(0, Math.min(1, (Number.isFinite(point.speed_mph) ? point.speed_mph : 0) / Math.max(1, top))) * speedSteps);
+        return speedColor(step / speedSteps * Math.max(1, top), top);
+      }
+      const strokes = new Map<string, { x: number; y: number }[][]>();
+      for (const points of sections) {
+        let run: { x: number; y: number }[] | null = null, runColor = '';
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1], b = points[i];
+          if (Math.max(a.x, b.x) < -5 || Math.min(a.x, b.x) > projection.width + 5 ||
+            Math.max(a.y, b.y) < -5 || Math.min(a.y, b.y) > projection.height + 5) { run = null; continue; }
+          const shade = color(b.index);
+          if (run && shade === runColor) { run.push(b); continue; }
+          run = [a, b]; runColor = shade;
+          const list = strokes.get(shade);
+          if (list) list.push(run); else strokes.set(shade, [run]);
+        }
       }
       ctx.lineWidth = 4.5;
-      for (const points of sections) for (let i = 1; i < points.length; i++) {
-        const a = points[i - 1], b = points[i];
-        if (Math.max(a.x, b.x) < -5 || Math.min(a.x, b.x) > projection.width + 5 ||
-          Math.max(a.y, b.y) < -5 || Math.min(a.y, b.y) > projection.height + 5) continue;
-        const start = color(a.index), end = color(b.index);
-        if (start === end || (a.x === b.x && a.y === b.y)) ctx.strokeStyle = end;
-        else {
-          const gradient = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-          gradient.addColorStop(0, start);
-          gradient.addColorStop(1, end);
-          ctx.strokeStyle = gradient;
+      for (const [shade, runs] of strokes) {
+        ctx.beginPath();
+        for (const run of runs) {
+          ctx.moveTo(run[0].x, run[0].y);
+          for (let i = 1; i < run.length; i++) ctx.lineTo(run[i].x, run[i].y);
         }
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.strokeStyle = shade; ctx.stroke();
       }
     }
     function dot(point: Point | undefined, color: string, radius: number) {
