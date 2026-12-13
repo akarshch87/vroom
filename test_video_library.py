@@ -99,6 +99,7 @@ class VideoLibraryTests(unittest.TestCase):
 
     def test_drive_for_desktop_confirms_upload_without_rclone(self):
         import sqlite3
+        from contextlib import closing
         root = Path(self.temp.name)
         mount = root / 'drive'
         mount.mkdir()
@@ -107,13 +108,13 @@ class VideoLibraryTests(unittest.TestCase):
         local.write_bytes(content)
         md5 = hashlib.md5(content, usedforsecurity=False).hexdigest()
         database = root / 'metadata_sqlite_db'
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute('CREATE TABLE items (stable_id INTEGER, id TEXT, local_title TEXT, file_size INTEGER, proto BLOB, trashed INTEGER)')
         storage = RecordingStorage(root)
         storage.select(mount)
 
         def row(cloud_id, proto, size=len(content)):
-            with sqlite3.connect(database) as db:
+            with closing(sqlite3.connect(database)) as db, db:  # Closed, so Windows can delete the folder.
                 db.execute('DELETE FROM items')
                 db.execute('INSERT INTO items VALUES (1, ?, ?, ?, ?, 0)', (cloud_id, local.name, size, proto))
 
