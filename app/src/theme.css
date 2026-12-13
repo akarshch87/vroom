@@ -78,14 +78,6 @@ button.danger-quiet:hover, button.danger:hover { animation: nope .4s ease-in-out
 @keyframes rec-pulse { 50% { transform: scale(1.6); box-shadow: 0 0 0 4px #e0357c33; } }
 @keyframes nope { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
 
-/* Margin note shown on hover */
-.margin-note { position: fixed; z-index: 1000; max-width: 250px; padding: 6px 11px 7px; pointer-events: none;
-  font: italic 500 14px/1.3 var(--serif); color: var(--ink); background: #fffdf8; border: 1px solid var(--rule);
-  box-shadow: 0 8px 24px #2a22141f; border-radius: 3px; opacity: 0; transform: translateY(4px) rotate(var(--tilt, 0deg));
-  transition: opacity .15s, transform .2s cubic-bezier(.2,.8,.2,1); }
-.margin-note::before { content: '\201C'; color: var(--accent); font-weight: 800; margin-right: 2px; }
-.margin-note.shown { opacity: 1; transform: translateY(0) rotate(var(--tilt, 0deg)); }
-
 /* Easter eggs */
 .egg-toast { position: fixed; z-index: 1001; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 18px;
   font: italic 600 17px/1.2 var(--serif); color: var(--paper); background: var(--ink); border-radius: 999px;
@@ -253,7 +245,7 @@ button[data-morph]::before { content: attr(data-morph); position: absolute; left
 .wordmark[data-morph] { z-index: 5; }
 .wordmark[data-morph]::before { background: var(--paper); padding: 4px 2px; }
 .topbar nav button[data-morph] { z-index: 4; }
-.topbar-status button[data-morph]::before { font-size: 18px; font-style: italic; font-weight: 700; }
+.topbar-status button[data-morph]::before { font-size: 18px; font-style: italic; font-weight: 700; left: auto; right: 0; }
 button[data-morph] { background: none !important; }
 button.primary[data-morph] { background: var(--accent) !important; }
 button.primary[data-morph]::before { background: var(--accent); color: #fff; font-style: italic; font-weight: 700; border-radius: 999px; }
