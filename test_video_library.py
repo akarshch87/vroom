@@ -97,6 +97,41 @@ class VideoLibraryTests(unittest.TestCase):
         self.assertFalse(staging.exists())
         self.assertEqual(lib.leftovers(), [])
 
+    def test_drive_for_desktop_confirms_upload_without_rclone(self):
+        import sqlite3
+        root = Path(self.temp.name)
+        mount = root / 'drive'
+        mount.mkdir()
+        local = root / (self.session + '.mp4')
+        content = b'finished replay'
+        local.write_bytes(content)
+        md5 = hashlib.md5(content, usedforsecurity=False).hexdigest()
+        database = root / 'metadata_sqlite_db'
+        with sqlite3.connect(database) as db:
+            db.execute('CREATE TABLE items (stable_id INTEGER, id TEXT, local_title TEXT, file_size INTEGER, proto BLOB, trashed INTEGER)')
+        storage = RecordingStorage(root)
+        storage.select(mount)
+
+        def row(cloud_id, proto, size=len(content)):
+            with sqlite3.connect(database) as db:
+                db.execute('DELETE FROM items')
+                db.execute('INSERT INTO items VALUES (1, ?, ?, ?, ?, 0)', (cloud_id, local.name, size, proto))
+
+        with patch('recording_storage.drive_app_databases', return_value=[database]):
+            storage.configure('', True)
+            self.assertTrue(storage.automatic)
+            self.assertIsNone(storage.archive(local))  # No row yet: still uploading.
+            row('local-12', b'\x12 ' + md5.encode())
+            self.assertIsNone(storage.archive(local))  # No cloud ID yet.
+            row('1PaqQ', b'\x12 ' + md5.encode(), size=3)
+            self.assertIsNone(storage.archive(local))  # Wrong size.
+            row('1PaqQ', b'\x12 ' + b'0' * 32)
+            self.assertIsNone(storage.archive(local))  # Google's fingerprint differs: keep it and wait.
+            self.assertEqual(local.read_bytes(), content)
+            row('1PaqQ', b'\x12 ' + md5.encode() + b'\x1a')
+            self.assertTrue(storage.archive(local).samefile(mount / local.name))
+            self.assertFalse(local.exists())
+
     def test_missing_ffmpeg_and_invalid_session_fail_safely(self):
         no_ffmpeg = VideoLibrary(self.temp.name, ffmpeg_finder=lambda: None, platform="nt")
         with self.assertRaisesRegex(OSError, "FFmpeg"):

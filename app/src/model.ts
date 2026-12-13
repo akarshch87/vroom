@@ -20,7 +20,7 @@ export type State = { receiving: boolean; recording: boolean; session_id: string
     done: number; archived: number; waiting?: number; transferred?: number; size?: number; message?: string | null } | null };
 export type MapImage = { src: string; bounds: number[] };
 export type RecordingStorage = { folder: string | null; reachable: boolean; installed: boolean; mount: string | null;
-  remote: string | null; automatic: boolean; verifier: boolean };
+  remote: string | null; automatic: boolean; verifier: boolean; drive_app?: boolean };
 export type EngineerProvider = 'auto' | 'ollama' | 'gemini' | 'openai' | 'anthropic' | 'off';
 export type EngineerAi = { settings: { provider: EngineerProvider; model: string; base_url: string; has_key: boolean };
   active: boolean; provider: Exclude<EngineerProvider, 'auto' | 'off'> | null; model: string | null; installed: string[];

@@ -18,6 +18,8 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
   const [copiedPhoneLink, setCopiedPhoneLink] = useState('');
   const archive = state?.archive;
   const archiving = archive?.state === 'running';
+  // Uploads can be confirmed through Google Drive for desktop (already signed in) or a configured rclone path.
+  const confirmable = !!storage && (!!storage.drive_app || (!!storage.remote && storage.verifier));
   const [tray, setTray] = useState(false);
   useEffect(() => { void window.vroom.login().then(setStartup).catch(fail); }, []);
   useEffect(() => { void window.vroom.keepInTray?.().then(setTray).catch(fail); }, []);
@@ -82,19 +84,20 @@ export function Settings({ state, custom, setCustom, fail }: { state: State | nu
       </div>
       {storage?.folder && <>
         <form className="storage-verification" onSubmit={event => {
-          event.preventDefault(); void configureStorage(remote, Boolean(storage.automatic && remote.trim()));
+          event.preventDefault(); void configureStorage(remote, Boolean(storage.automatic && (remote.trim() || storage.drive_app)));
         }}>
           <label htmlFor="drive-verification-path">Google Drive verification path</label>
           <div className="inline-form"><input id="drive-verification-path" value={remote} placeholder="drive:Vroom"
             disabled={storageBusy} onChange={event => setRemote(event.target.value)} />
             <button disabled={storageBusy || remote.trim() === (storage.remote ?? '')}>Save path</button></div>
-          <p>{storage.verifier ? 'Use the rclone path for the same folder you selected above.'
+          <p>{storage.drive_app ? 'Optional. Google Drive for desktop already confirms each upload.'
+            : storage.verifier ? 'Use the rclone path for the same folder you selected above.'
             : 'Install rclone and configure a Google Drive remote to verify uploads.'}</p>
         </form>
         <label className="settings-row"><div><b>Sync new recordings automatically</b><span>Starts after the video finishes saving.</span></div>
-          <input type="checkbox" checked={storage.automatic} disabled={storageBusy || !storage.remote || !storage.verifier}
+          <input type="checkbox" checked={storage.automatic} disabled={storageBusy || !confirmable}
             onChange={event => void configureStorage(storage.remote ?? '', event.target.checked)} /></label>
-        <button type="button" disabled={!storage.reachable || !storage.remote || !storage.verifier || storageBusy}
+        <button type="button" disabled={!storage.reachable || !confirmable || storageBusy}
           onClick={() => void call('archiveRecordings').catch(fail)}>Sync existing recordings</button>
         {archive && <div className="storage-progress" role="status" aria-live="polite">
           {archiving && <progress aria-label="Recording sync progress" max={determinate ? archive.size : undefined}
