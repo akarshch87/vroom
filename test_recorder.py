@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from recorder import Recorder, demo_packet, listen, run_demo
+from recorder import PAUSE_SECONDS, Recorder, demo_packet, listen, run_demo
 from test_telemetry import fixture
 
 
@@ -139,6 +139,32 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual([point['elapsed_seconds'] for point in points], [sample['elapsed_seconds'] for sample in telemetry])
         self.assertEqual(len(telemetry), 37)
         self.assertEqual(self.rec.telemetry_at(key, 0.497)['elapsed_seconds'], 0.5)
+
+    def test_pause_menu_keeps_the_drive_going(self):
+        self.rec.auto_record = True
+        self.rec.idle_seconds = 45
+        paused = bytearray(fixture())
+        struct.pack_into('<i', paused, 0, 0)  # Forza says "not driving" while paused or in a menu.
+        self.rec.accept(fixture(), current=100.0)
+        for second in range(101, 400, 5):
+            self.rec.accept(bytes(paused), current=float(second))
+        self.assertTrue(self.rec.status()['recording'])
+        self.rec.accept(fixture(), current=400.0)
+        self.assertEqual(len(self.rec.sessions()), 1)
+        # Paused for longer than PAUSE_SECONDS: the drive ends.
+        for second in range(401, 401 + PAUSE_SECONDS + 10, 30):
+            self.rec.accept(bytes(paused), current=float(second))
+        self.assertFalse(self.rec.status()['recording'])
+
+    def test_drive_waits_out_lost_data_while_a_video_records(self):
+        self.rec.auto_record = True
+        self.rec.idle_seconds = 45
+        self.rec.keep_alive = lambda: True
+        self.rec.accept(fixture(), current=100.0)
+        self.rec.tick(current=300.0)
+        self.assertTrue(self.rec.status()['recording'])
+        self.rec.tick(current=100.0 + PAUSE_SECONDS + 1)
+        self.assertFalse(self.rec.status()['recording'])
 
     def test_manually_stopped_auto_session_stays_stopped_until_idle(self):
         self.rec.auto_record = True

@@ -14,6 +14,7 @@ TIMESTAMPS = r'setpts=PTS-STARTPTS+if(eq(N\,0)\,0*print(RTCTIME\,24)\,0)'
 NVENC = ['-c:v', 'h264_nvenc', '-preset', 'p2', '-tune', 'ull', '-rc', 'vbr',
          '-cq', '21', '-b:v', '0', '-maxrate', '28M', '-bufsize', '14M',
          '-bf', '0', '-rc-lookahead', '0', '-zerolatency', '1', '-g', '60']
+FRAGMENTED = ['-movflags', '+frag_keyframe+empty_moov+default_base_moof', '-flush_packets', '1']
 SOFTWARE = ['-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
             '-threads', '2', '-crf', '23', '-g', '30', '-pix_fmt', 'yuv420p']
 
@@ -48,8 +49,10 @@ def primary_size():
 def capture_commands(ffmpeg, path, seconds, size):
     common = [ffmpeg, '-hide_banner', '-loglevel', 'warning', '-nostats', '-n',
               '-stats_period', '0.2', '-progress', 'pipe:1']
+    # Written in small self-contained pieces, flushed as they're made, so a crash or power cut leaves a file that
+    # can still be repaired. A clean stop turns it back into an ordinary MP4 (see VideoLibrary.finalize).
     output = ['-an', '-fps_mode', 'vfr', '-enc_time_base', '1/90000',
-              '-video_track_timescale', '90000']
+              '-video_track_timescale', '90000', *FRAGMENTED]
     if seconds is not None:
         output.extend(['-t', str(seconds)])
     output.append(str(path))

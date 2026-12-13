@@ -3,6 +3,7 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from datetime import datetime
 import json
 import math
 from pathlib import Path
@@ -63,7 +64,9 @@ class DesktopService:
         self.home = home or directory
         self.backups = Backups(directory)
         self.next_backup_check = 0
+        self.leftovers_checked = False
         self.recorder = Recorder(directory / 'drivebook.sqlite3', interval=0, auto_record=True, batch_writes=True)
+        self.recorder.keep_alive = lambda: self.capture is not None
         self.memories = Memories(self.recorder)
         self.garage = Garage(self.recorder)
         self.history = RaceHistory(self.recorder, directory / 'race-engineer.sqlite3')
@@ -115,6 +118,9 @@ class DesktopService:
 
     def maintain_once(self):
         self.recorder.record_music(self.monitor.snapshot())
+        if not self.leftovers_checked:
+            self.leftovers_checked = True
+            self.recover_videos()
         with self.recorder.lock:
             if self.capture and not self.saving and (
                     self.capture != self.recorder.session_id or not self.video.is_recording):
@@ -125,6 +131,29 @@ class DesktopService:
         if time.monotonic() >= self.next_backup_check:
             self.next_backup_check = time.monotonic() + 600
             self.backups.start_if_due()
+
+    def recover_videos(self):
+        """Repair videos that were cut off when vroom or Windows stopped mid-recording, and attach them to their drives."""
+        sessions = {row['id']: row for row in self.completed()}
+        repaired = 0
+        for session_id, staging, created in self.video.leftovers():
+            session = sessions.get(session_id)
+            if session is None or session_id == self.capture:
+                continue  # Its drive was deleted, or it's still recording: leave the file alone.
+            path = self.video.directory / f'{session_id}.mp4'
+            if not self.video.finalize(staging, path):
+                continue
+            try:
+                offset = created - datetime.fromisoformat(session['started_at']).timestamp()
+                offset = min(max(0.0, offset), session['duration_seconds'])
+            except (ValueError, TypeError, OverflowError):
+                offset = 0.0
+            self.recorder.set_video_offset(session_id, offset)
+            if self.recording_storage.automatic:
+                self.recording_storage.queue(path)
+            repaired += 1
+        if repaired:
+            self.notice = f'Recovered {repaired} video{"s" if repaired > 1 else ""} cut off by a crash'
 
     def state(self):
         with self.recorder.lock:
@@ -254,7 +283,7 @@ class DesktopService:
                     self.recording_storage.queue(path)
                     queued = True
                 rate = f' · {info.frames / info.duration:.1f} fps' if info.duration else ''
-                self.notice = f'Video saved{rate}'
+                self.notice = self.video.problem or f'Video saved{rate}'
             except (OSError, RuntimeError, sqlite3.Error) as error:
                 self.notice = str(error)
             finally:
@@ -484,9 +513,9 @@ class DesktopService:
             if self.cancel.is_set() or self.archive_task and self.archive_task.is_alive():
                 return
             storage = self.recording_storage
-            if not storage.destination or not storage.remote or not storage.destination.is_dir():
+            if not storage.destination or not storage.can_confirm() or not storage.destination.is_dir():
                 if manual:
-                    raise ValueError('Choose a reachable Drive folder and configure verification first.')
+                    raise ValueError('Choose a reachable Google Drive folder first.')
                 return
             folder = self.directory / 'videos'
             if not manual and not any(storage.queued(path) for path in folder.glob('*.mp4')):

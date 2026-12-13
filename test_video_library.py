@@ -25,6 +25,18 @@ class FakeProcess:
         return 0
 
 
+class FailingProcess(FakeProcess):
+    def wait(self, timeout=None):
+        self.returncode = 1
+        Path(self.args[-1]).write_bytes(b"pieces")
+        return 1
+
+
+def fake_remux(command, **kwargs):
+    Path(command[-1]).write_bytes(Path(command[command.index('-i') + 1]).read_bytes() + b"+fixed")
+    return CompletedProcess(command, 0)
+
+
 class VideoLibraryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -52,6 +64,76 @@ class VideoLibraryTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.lib.playback(self.session)
         self.assertEqual(self.opened, [str(output)])
+
+    def test_video_that_closes_badly_is_repaired_not_deleted(self):
+        lib = VideoLibrary(self.temp.name, popen=FailingProcess, ffmpeg_finder=lambda: "ffmpeg.exe",
+                           platform="nt", run=fake_remux)
+        lib.start(self.session)
+        output = lib.stop()
+        self.assertEqual(output.read_bytes(), b"pieces+fixed")
+        self.assertIn("problem", lib.problem)
+        self.assertEqual(list(Path(self.temp.name).glob(".*")), [])
+
+    def test_unrepairable_video_is_kept_on_disk(self):
+        def broken(command, **kwargs):
+            raise OSError("no ffmpeg")
+        lib = VideoLibrary(self.temp.name, popen=FailingProcess, ffmpeg_finder=lambda: "ffmpeg.exe",
+                           platform="nt", run=broken)
+        lib.start(self.session)
+        with self.assertRaisesRegex(RuntimeError, "kept"):
+            lib.stop()
+        kept = list(Path(self.temp.name).glob(".*.part.mp4"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_bytes(), b"pieces")
+
+    def test_recording_cut_off_by_a_crash_is_found_and_repaired(self):
+        lib = VideoLibrary(self.temp.name, ffmpeg_finder=lambda: "ffmpeg.exe", platform="nt", run=fake_remux)
+        staging = Path(self.temp.name) / f".{self.session}.{'b' * 32}.part.mp4"
+        staging.write_bytes(b"cut off")
+        (found_id, found_path, _), = lib.leftovers()
+        self.assertEqual((found_id, found_path), (self.session, staging))
+        self.assertTrue(lib.finalize(staging, Path(self.temp.name) / f"{self.session}.mp4"))
+        self.assertTrue(lib.has_video(self.session))
+        self.assertFalse(staging.exists())
+        self.assertEqual(lib.leftovers(), [])
+
+    def test_drive_for_desktop_confirms_upload_without_rclone(self):
+        import sqlite3
+        from contextlib import closing
+        root = Path(self.temp.name)
+        mount = root / 'drive'
+        mount.mkdir()
+        local = root / (self.session + '.mp4')
+        content = b'finished replay'
+        local.write_bytes(content)
+        md5 = hashlib.md5(content, usedforsecurity=False).hexdigest()
+        database = root / 'metadata_sqlite_db'
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute('CREATE TABLE items (stable_id INTEGER, id TEXT, local_title TEXT, file_size INTEGER, proto BLOB, trashed INTEGER)')
+        storage = RecordingStorage(root)
+        storage.select(mount)
+
+        def row(cloud_id, proto, size=len(content)):
+            with closing(sqlite3.connect(database)) as db, db:  # Closed, so Windows can delete the folder.
+                db.execute('DELETE FROM items')
+                # Like the real Drive for desktop database: proto is stored as text holding raw, non-UTF-8 bytes.
+                db.execute('INSERT INTO items VALUES (1, ?, ?, ?, CAST(? AS TEXT), 0)',
+                           (cloud_id, local.name, size, b'\xff\x0a' + proto))
+
+        with patch('recording_storage.drive_app_databases', return_value=[database]):
+            storage.configure('', True)
+            self.assertTrue(storage.automatic)
+            self.assertIsNone(storage.archive(local))  # No row yet: still uploading.
+            row('local-12', b'\x12 ' + md5.encode())
+            self.assertIsNone(storage.archive(local))  # No cloud ID yet.
+            row('1PaqQ', b'\x12 ' + md5.encode(), size=3)
+            self.assertIsNone(storage.archive(local))  # Wrong size.
+            row('1PaqQ', b'\x12 ' + b'0' * 32)
+            self.assertIsNone(storage.archive(local))  # Google's fingerprint differs: keep it and wait.
+            self.assertEqual(local.read_bytes(), content)
+            row('1PaqQ', b'\x12 ' + md5.encode() + b'\x1a')
+            self.assertTrue(storage.archive(local).samefile(mount / local.name))
+            self.assertFalse(local.exists())
 
     def test_missing_ffmpeg_and_invalid_session_fail_safely(self):
         no_ffmpeg = VideoLibrary(self.temp.name, ffmpeg_finder=lambda: None, platform="nt")
