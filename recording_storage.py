@@ -94,7 +94,8 @@ def drive_app_checksums(name, size, databases=None):
                     columns = {row[1] for row in db.execute('PRAGMA table_info(items)')}
                     trashed = ' AND NOT trashed' if 'trashed' in columns else ''
                     # CAST: a title or size stored as a different SQLite type would otherwise silently not match.
-                    rows = db.execute(f'''SELECT id, proto FROM items WHERE CAST(local_title AS TEXT)=?
+                    # proto is stored as text but holds raw bytes, so read it as a blob or SQLite can't decode it.
+                    rows = db.execute(f'''SELECT CAST(id AS TEXT), CAST(proto AS BLOB) FROM items WHERE CAST(local_title AS TEXT)=?
                         AND CAST(file_size AS INTEGER)=?{trashed}''', (name, size)).fetchall()
             except (OSError, sqlite3.Error):
                 continue
