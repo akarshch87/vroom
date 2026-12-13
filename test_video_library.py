@@ -25,6 +25,18 @@ class FakeProcess:
         return 0
 
 
+class FailingProcess(FakeProcess):
+    def wait(self, timeout=None):
+        self.returncode = 1
+        Path(self.args[-1]).write_bytes(b"pieces")
+        return 1
+
+
+def fake_remux(command, **kwargs):
+    Path(command[-1]).write_bytes(Path(command[command.index('-i') + 1]).read_bytes() + b"+fixed")
+    return CompletedProcess(command, 0)
+
+
 class VideoLibraryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -52,6 +64,38 @@ class VideoLibraryTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.lib.playback(self.session)
         self.assertEqual(self.opened, [str(output)])
+
+    def test_video_that_closes_badly_is_repaired_not_deleted(self):
+        lib = VideoLibrary(self.temp.name, popen=FailingProcess, ffmpeg_finder=lambda: "ffmpeg.exe",
+                           platform="nt", run=fake_remux)
+        lib.start(self.session)
+        output = lib.stop()
+        self.assertEqual(output.read_bytes(), b"pieces+fixed")
+        self.assertIn("problem", lib.problem)
+        self.assertEqual(list(Path(self.temp.name).glob(".*")), [])
+
+    def test_unrepairable_video_is_kept_on_disk(self):
+        def broken(command, **kwargs):
+            raise OSError("no ffmpeg")
+        lib = VideoLibrary(self.temp.name, popen=FailingProcess, ffmpeg_finder=lambda: "ffmpeg.exe",
+                           platform="nt", run=broken)
+        lib.start(self.session)
+        with self.assertRaisesRegex(RuntimeError, "kept"):
+            lib.stop()
+        kept = list(Path(self.temp.name).glob(".*.part.mp4"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_bytes(), b"pieces")
+
+    def test_recording_cut_off_by_a_crash_is_found_and_repaired(self):
+        lib = VideoLibrary(self.temp.name, ffmpeg_finder=lambda: "ffmpeg.exe", platform="nt", run=fake_remux)
+        staging = Path(self.temp.name) / f".{self.session}.{'b' * 32}.part.mp4"
+        staging.write_bytes(b"cut off")
+        (found_id, found_path, _), = lib.leftovers()
+        self.assertEqual((found_id, found_path), (self.session, staging))
+        self.assertTrue(lib.finalize(staging, Path(self.temp.name) / f"{self.session}.mp4"))
+        self.assertTrue(lib.has_video(self.session))
+        self.assertFalse(staging.exists())
+        self.assertEqual(lib.leftovers(), [])
 
     def test_missing_ffmpeg_and_invalid_session_fail_safely(self):
         no_ffmpeg = VideoLibrary(self.temp.name, ffmpeg_finder=lambda: None, platform="nt")

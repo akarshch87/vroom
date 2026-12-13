@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parent
 MPH_PER_MPS = 2.2369362921
 WRITE_INTERVAL = 0.1
 MAX_BATCH = 64
+# Forza keeps sending data while paused or in menus, just marked "not driving". A pause that long or shorter
+# stays part of the same drive. With no data at all (game closed, Data Out off) a drive ends after idle_seconds.
+PAUSE_SECONDS = 15 * 60
 
 
 def now_iso():
@@ -82,6 +85,8 @@ class Recorder:
         self.latest = None
         self.latest_packet = None
         self.last_packet = None
+        self.last_signal = None
+        self.keep_alive = lambda: False  # The desktop service says when a video is recording.
         self.receiver_error = None
         self.storage_error = None
         self.forward_error = None
@@ -117,15 +122,18 @@ class Recorder:
 
     def accept(self, packet, current=None):
         data = parse_packet(packet)
-        if not data['active']:
-            return
         current = time.monotonic() if current is None else current
+        if not data['active']:
+            with self.lock:
+                self.last_signal = current
+                self.tick(current)
+            return
         point = {'x': data['position_x_m'], 'z': data['position_z_m'],
                  'speed_mph': data['speed_mps'] * MPH_PER_MPS, 'gear': data['gear'],
                  'throttle': data['throttle'], 'brake': data['brake'], 'rpm': data['rpm']}
         with self.lock:
             self.tick(current)
-            self.last_packet = current
+            self.last_packet = self.last_signal = current
             self.latest = point
             self.latest_packet = data
             if self.auto_record and not self.session_id and not self.auto_paused:
@@ -191,10 +199,20 @@ class Recorder:
         with self.lock:
             if self._pending_since is not None and current - self._pending_since >= WRITE_INTERVAL:
                 self._flush_samples()
-            if self.last_packet is None or current - self.last_packet < self.idle_seconds:
+            if self.last_packet is None:
                 return
+            quiet = current - self.last_packet  # Not driving: paused, in a menu, or no data at all.
+            silent = current - max(self.last_packet, self.last_signal or 0)  # No data at all.
             if self.session_id and self.automatic_session:
+                # Paused or in a menu: the game is still sending, so allow a longer break. While a video is
+                # recording, the drive also waits out a short loss of data instead of cutting the video.
+                limit = PAUSE_SECONDS if self.keep_alive() else self.idle_seconds
+                if silent < limit and quiet < PAUSE_SECONDS:
+                    return
                 self.stop(pause_auto=False)
+            elif quiet < self.idle_seconds:
+                return
+            # A break after "Stop drive" switches auto-record back on for the next drive.
             self.auto_paused = False
             self.last_packet = None
             self.latest = None

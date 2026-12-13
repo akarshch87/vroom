@@ -353,6 +353,9 @@ function App() {
   const filtered = sessions.filter(s => (!filter || s.favorite) &&
     (displayName(s) + ' ' + (s.car || '') + ' ' + date(s.started_at)).toLowerCase().includes(search.toLowerCase()));
   const connection = state?.receiver_error ? 'Port unavailable' : state?.receiving ? 'Forza connected' : 'Waiting for Forza';
+  // Said in the top bar, where it's seen while driving, not only in Settings.
+  const recordingNote = state?.storage_error ? ' · not saving!' : state?.recording ? ' · recording'
+    : state?.auto_paused && state.receiving ? ' · auto-record paused' : '';
   const selectDrive = (id: string, time?: number) => {
     replayPosition.current = time;
     setReplay({ id, time });
@@ -384,7 +387,7 @@ function App() {
     } catch (error) { fail(error); }
     finally { setBusy(false); }
   };
-  const note = error || state?.notice;
+  const note = error || state?.storage_error || state?.notice;
   const days = groupByDay(filtered);
   return <>
     <header className="topbar">
@@ -393,8 +396,11 @@ function App() {
       <nav aria-label="vroom screens">{nav.filter(name => name !== 'Drives').map(name => <button key={name} type="button" className={page === name ? 'nav-active' : ''}
         aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>{name}</button>)}</nav>
       <div className="topbar-status">
-        <span className={'status ' + (state?.receiving ? 'online' : state?.receiver_error ? 'offline' : '')} title={`Data Out on 127.0.0.1:${state?.port ?? 5301}`}>
-          <i />{connection}{state?.recording ? ' · recording' : ''}</span>
+        <span className={'status ' + (state?.storage_error || state?.receiver_error ? 'offline' : state?.receiving ? 'online' : '')}
+          title={state?.storage_error ?? (state?.auto_paused && !state.recording
+            ? 'You stopped the drive, so vroom isn\'t recording. It records again by itself after a break, or press Start drive.'
+            : `Data Out on 127.0.0.1:${state?.port ?? 5301}`)}>
+          <i />{connection}{recordingNote}</span>
         <button type="button" className="quiet" disabled={busy || !state?.ffmpeg || state.saving} onClick={() => command('video')}>
           <span className={'rec-dot ' + (state?.capture ? 'on' : '')} />{state?.saving ? 'Saving video…' : state?.capture ? 'Stop video' : 'Record video'}</button>
         <button type="button" className="quiet" disabled={busy || !state || !!state.receiver_error} onClick={() => command('record')}>
