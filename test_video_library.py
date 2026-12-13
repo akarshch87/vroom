@@ -114,7 +114,7 @@ class VideoLibraryTests(unittest.TestCase):
         storage.select(mount)
 
         def row(cloud_id, proto, size=len(content)):
-            with closing(sqlite3.connect(database)) as db, db:
+            with closing(sqlite3.connect(database)) as db, db:  # Closed, so Windows can delete the folder.
                 db.execute('DELETE FROM items')
                 # Like the real Drive for desktop database: proto is stored as text holding raw, non-UTF-8 bytes.
                 db.execute('INSERT INTO items VALUES (1, ?, ?, ?, CAST(? AS TEXT), 0)',
