@@ -6,7 +6,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sqlite3
 import tempfile
+from contextlib import closing
 
 
 def _read_json(file):
@@ -61,6 +63,47 @@ def _google_drive_status():
     return installed, None
 
 
+MD5_TEXT = re.compile(rb'(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])')
+
+
+def drive_app_databases():
+    """Google Drive for desktop's own file lists, one per signed-in account."""
+    base = os.environ.get('LOCALAPPDATA')
+    if os.name != 'nt' or not base:
+        return []
+    return sorted(Path(base, 'Google', 'DriveFS').glob('*/metadata_sqlite_db'))
+
+
+def drive_app_checksums(name, size, databases=None):
+    """Google's MD5s for a file Drive for desktop says it has uploaded: it has a cloud ID and this exact size.
+
+    Drive for desktop keeps its file list in a database that it has open, so a copy is read, never the original.
+    A file still waiting to upload has no row with a cloud ID yet. Returns an empty set when nothing confirms it.
+    """
+    found = set()
+    for database in drive_app_databases() if databases is None else databases:
+        with tempfile.TemporaryDirectory(prefix='vroom-drive-check-') as folder:
+            copy = Path(folder) / 'metadata.db'
+            try:
+                shutil.copyfile(database, copy)
+                for suffix in ('-wal', '-shm'):
+                    extra = database.with_name(database.name + suffix)
+                    if extra.is_file():
+                        shutil.copyfile(extra, copy.with_name(copy.name + suffix))
+                with closing(sqlite3.connect(copy)) as db:
+                    columns = {row[1] for row in db.execute('PRAGMA table_info(items)')}
+                    trashed = ' AND NOT trashed' if 'trashed' in columns else ''
+                    # CAST: a title or size stored as a different SQLite type would otherwise silently not match.
+                    rows = db.execute(f'''SELECT id, proto FROM items WHERE CAST(local_title AS TEXT)=?
+                        AND CAST(file_size AS INTEGER)=?{trashed}''', (name, size)).fetchall()
+            except (OSError, sqlite3.Error):
+                continue
+            for cloud_id, proto in rows:
+                if isinstance(cloud_id, str) and cloud_id and not cloud_id.startswith('local') and isinstance(proto, bytes):
+                    found.update(match.decode('ascii') for match in MD5_TEXT.findall(proto))
+    return found
+
+
 class RecordingStorage:
     def __init__(self, directory):
         self.settings = Path(directory) / 'recording-storage.json'
@@ -79,6 +122,10 @@ class RecordingStorage:
         local = self.settings.parent / 'tools' / 'rclone.exe'
         return shutil.which('rclone') or (str(local) if local.is_file() else None)
 
+    def can_confirm(self):
+        """Whether vroom can ask Google if an upload finished: through rclone, or Google Drive for desktop."""
+        return bool(self.remote and self._verifier() or drive_app_databases())
+
     def status(self):
         installed, mount = _google_drive_status()
         try:
@@ -87,7 +134,8 @@ class RecordingStorage:
             reachable = False
         return {'folder': str(self.destination) if self.destination else None,
                 'reachable': reachable, 'installed': installed, 'mount': mount,
-                'remote': self.remote, 'automatic': self.automatic, 'verifier': bool(self._verifier())}
+                'remote': self.remote, 'automatic': self.automatic, 'verifier': bool(self._verifier()),
+                'drive_app': bool(drive_app_databases())}
 
     def select(self, folder):
         destination = Path(folder).resolve(strict=True) if folder else None
@@ -108,8 +156,8 @@ class RecordingStorage:
         remote = remote.strip() if isinstance(remote, str) else ''
         if remote and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. -]*:[^\r\n\\]*', remote):
             raise ValueError('Enter the configured rclone path, such as drive:Vroom.')
-        if automatic and (not remote or not self.destination or not self._verifier()):
-            raise ValueError('Choose a Drive folder and configure rclone before enabling automatic sync.')
+        if automatic and (not self.destination or not (remote and self._verifier() or drive_app_databases())):
+            raise ValueError('Choose a Google Drive folder before turning on automatic sync.')
         self._save(self.destination, remote or None, bool(automatic))
         return self.status()
 
@@ -145,7 +193,11 @@ class RecordingStorage:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise OSError('Google Drive verification is unavailable. The local video is safe.') from error
 
-    def _verify(self, executable, remote, local, size, cancel, progress):
+    def _cloud_hashes(self, executable, remote, local, size):
+        """Google's MD5s for this recording, once Google has all of it. Empty while it's still uploading."""
+        if not (remote and executable):
+            # No rclone: ask Google Drive for desktop, which is already signed in.
+            return drive_app_checksums(local.name, size), False
         name, subpath = remote.split(':', 1)
         path = name + ':' + '/'.join(part for part in (subpath.strip('/'), local.name) if part)
         result = self._rclone(executable, 'lsjson', path, '--stat', '--hash', '--hash-type', 'MD5',
@@ -154,8 +206,14 @@ class RecordingStorage:
             item = json.loads(result.stdout) if result.returncode == 0 else {}
             cloud_hash = item.get('Hashes', {}).get('MD5', '')
             if item.get('IsDir') or item.get('Size') != size or not re.fullmatch(r'[a-fA-F0-9]{32}', cloud_hash):
-                return False
+                return set(), True
         except (AttributeError, TypeError, ValueError):
+            return set(), True
+        return {cloud_hash.lower()}, True
+
+    def _verify(self, executable, remote, local, size, cancel, progress):
+        hashes, exact = self._cloud_hashes(executable, remote, local, size)
+        if not hashes:
             return False
         digest = hashlib.md5(usedforsecurity=False)
         progress('checking', 0, size)
@@ -165,9 +223,11 @@ class RecordingStorage:
                     raise InterruptedError('The transfer was interrupted.')
                 digest.update(chunk)
                 progress('checking', stream.tell(), size)
-        if digest.hexdigest() != cloud_hash.lower():
+        if digest.hexdigest() in hashes:
+            return True
+        if exact:
             raise OSError('Google Drive returned a different checksum. The local video is safe.')
-        return True
+        return False  # Drive for desktop hasn't recorded Google's checksum for it yet: try again later.
 
     def archive(self, local, *, estimated_offset=None, cancel=None, progress=lambda *args: None):
         destination = self.destination
@@ -177,15 +237,16 @@ class RecordingStorage:
         saved = destination / local.name
         temporary = None
         try:
-            if not remote or not verifier:
-                raise OSError('Configure rclone verification before syncing recordings.')
             if not destination.is_dir():
                 raise OSError('The Google Drive folder is unavailable.')
-            remote_name = remote.split(':', 1)[0] + ':'
-            profiles = self._rclone(verifier, 'listremotes', '--long')
-            if profiles.returncode != 0 or not any(line.rstrip().split()[-1:] == ['drive'] and
-                    line.lstrip().startswith(remote_name + ' ') for line in profiles.stdout.splitlines()):
-                raise OSError('Choose a configured Google Drive remote in rclone.')
+            if remote and verifier:
+                remote_name = remote.split(':', 1)[0] + ':'
+                profiles = self._rclone(verifier, 'listremotes', '--long')
+                if profiles.returncode != 0 or not any(line.rstrip().split()[-1:] == ['drive'] and
+                        line.lstrip().startswith(remote_name + ' ') for line in profiles.stdout.splitlines()):
+                    raise OSError('Choose a configured Google Drive remote in rclone.')
+            elif not drive_app_databases():
+                raise OSError('Sign in to Google Drive for desktop, or configure rclone, to confirm uploads.')
             original = local.stat()
             size = original.st_size
             if saved.exists():

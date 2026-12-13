@@ -513,9 +513,9 @@ class DesktopService:
             if self.cancel.is_set() or self.archive_task and self.archive_task.is_alive():
                 return
             storage = self.recording_storage
-            if not storage.destination or not storage.remote or not storage.destination.is_dir():
+            if not storage.destination or not storage.can_confirm() or not storage.destination.is_dir():
                 if manual:
-                    raise ValueError('Choose a reachable Drive folder and configure verification first.')
+                    raise ValueError('Choose a reachable Google Drive folder first.')
                 return
             folder = self.directory / 'videos'
             if not manual and not any(storage.queued(path) for path in folder.glob('*.mp4')):
